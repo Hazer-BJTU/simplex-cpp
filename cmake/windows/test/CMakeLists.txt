@@ -16,6 +16,10 @@ add_test(NAME windows_plugin_unicode_paths COMMAND "${CMAKE_COMMAND}"
 
 # No other executable or module stages packages in this host directory.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standalone/bin")
+if(CMAKE_CONFIGURATION_TYPES)
+    # Select the host's configuration directory before deriving its plugins/ path.
+    string(APPEND CMAKE_RUNTIME_OUTPUT_DIRECTORY "/$<CONFIG>")
+endif()
 simplex_add_plugin(options_plugin options_plugin.cpp)
 set_target_properties(options_plugin PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/plugins")
