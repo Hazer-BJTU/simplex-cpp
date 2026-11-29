@@ -11,6 +11,19 @@ complete local Git diff and derives all native producer/consumer decisions.
 | Independent docs/panel/PTC | Skip | Skip | Skip | Skip |
 | Content-verified version-only | Skip | Skip | Skip | Skip |
 
+## Manual Windows x64 baseline
+
+In **Actions → Windows x64 baseline → Run workflow**, select the branch and
+start the run. GitHub displays the dispatch button once the workflow file is on
+the default branch. This standalone workflow has one trigger, `workflow_dispatch`.
+Ordinary PR/main CI and release workflows run independently of it.
+
+One standard Windows Server 2025 x64 runner builds and tests both Debug and
+Release. The `use_cache` input defaults to true and caches compiled vcpkg
+packages for the runner image and dependency recipes. Clear it to exercise a
+cold build. Every run checks out the selected revision and builds the three
+dependency tests. See the [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
+
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary
