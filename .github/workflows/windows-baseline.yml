@@ -1,0 +1,40 @@
+name: Windows x64 baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      use_cache:
+        description: Reuse and save compiled vcpkg packages
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: MSVC dependencies (Debug and Release)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Identify the Windows runner image
+        if: inputs.use_cache
+        id: image
+        run: Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$env:ImageVersion" -Encoding utf8
+
+      - name: Restore and save vcpkg binary packages
+        if: inputs.use_cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/simplex/binary-cache
+          key: windows-2025-x64-vcpkg-${{ steps.image.outputs.version }}-${{ hashFiles('cmake/windows/vcpkg*.json', 'cmake/windows/triplets/**', 'cmake/windows/ports/**') }}
+
+      - name: Configure, build and test both configurations
+        run: .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration Debug,Release

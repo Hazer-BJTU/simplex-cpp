@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     # The parent of the tool checkout, caches and installed libraries for this project.
-    [string]$DependencyRoot = $env:SIMPLEX_DEPS
+    [string]$DependencyRoot = $env:SIMPLEX_DEPS,
+    [ValidateSet('Debug', 'Release')]
+    [string[]]$Configuration = @('Debug')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,9 +51,12 @@ try {
     # CMake probes cl /showIncludes using the console code page. Match Ninja's
     # UTF-8 output so localized compiler messages produce header dependencies.
     Invoke-Checked chcp.com @('65001')
-    Invoke-Checked cmake @('--preset', 'windows-msvc')
-    Invoke-Checked cmake @('--build', '--preset', 'windows-dependencies')
-    Invoke-Checked ctest @('--preset', 'windows-dependencies')
+    foreach ($buildType in $Configuration) {
+        $suffix = if ($buildType -eq 'Release') { '-release' } else { '' }
+        Invoke-Checked cmake @('--preset', "windows-msvc$suffix")
+        Invoke-Checked cmake @('--build', '--preset', "windows-dependencies$suffix")
+        Invoke-Checked ctest @('--preset', "windows-dependencies$suffix")
+    }
 } finally {
     if ($originalCodePage) { chcp.com $originalCodePage | Out-Null }
     Pop-Location

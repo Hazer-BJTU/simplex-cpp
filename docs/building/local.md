@@ -30,10 +30,12 @@ The custom triplet builds yaml-cpp 0.9.0 and json-schema-validator 2.4.1
 statically with the shared MSVC runtime. The SQLite port supplies the original
 3.54.0 amalgamation to the project's existing source checks and FTS5 build.
 
-The script configures the project, builds the SQLite and YAML wrappers and
-runs their tests alongside a dependency linkage test. Subsequent runs reuse
-the installed packages. To repeat individual steps in an x64 Developer
-PowerShell, set `SIMPLEX_DEPS` to the same dependency root and run:
+The script defaults to Debug. Pass `-Configuration Debug,Release` to run the
+same two configurations as the manual Windows CI workflow. Each builds the
+SQLite and YAML wrappers and runs their tests alongside a dependency linkage
+test. Subsequent runs reuse the installed packages. To repeat individual steps
+in an x64 Developer PowerShell, set `SIMPLEX_DEPS` to the same dependency root
+and run:
 
 ```powershell
 chcp.com 65001
@@ -46,9 +48,9 @@ The UTF-8 console code page lets Ninja track headers with localized MSVC
 diagnostics. For a Release check, use a separate build tree:
 
 ```powershell
-cmake --preset windows-msvc -B build-windows-msvc-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-windows-msvc-release --target test_sqlite test_yaml_json test_windows_dependencies
-ctest --test-dir build-windows-msvc-release -R '^(test_sqlite|test_yaml_json|test_windows_dependencies)$' --output-on-failure --no-tests=error
+cmake --preset windows-msvc-release
+cmake --build --preset windows-dependencies-release
+ctest --preset windows-dependencies-release
 ```
 
 Project binaries and CTest logs live in `build-windows-msvc/`. Use a fresh

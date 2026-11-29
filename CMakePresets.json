@@ -21,6 +21,13 @@
         "VCPKG_INSTALLED_DIR": "$env{SIMPLEX_DEPS}/installed",
         "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=$env{SIMPLEX_DEPS}/buildtrees;--x-packages-root=$env{SIMPLEX_DEPS}/packages"
       }
+    },
+    {
+      "name": "windows-msvc-release",
+      "displayName": "Windows x64 MSVC (Release)",
+      "inherits": "windows-msvc",
+      "binaryDir": "${sourceDir}/build-windows-msvc-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
@@ -28,6 +35,11 @@
       "name": "windows-dependencies",
       "configurePreset": "windows-msvc",
       "targets": ["test_sqlite", "test_yaml_json", "test_windows_dependencies"]
+    },
+    {
+      "name": "windows-dependencies-release",
+      "inherits": "windows-dependencies",
+      "configurePreset": "windows-msvc-release"
     }
   ],
   "testPresets": [
@@ -36,7 +48,12 @@
       "configurePreset": "windows-msvc",
       "filter": { "include": { "name": "^(test_sqlite|test_yaml_json|test_windows_dependencies)$" } },
       "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
+      "execution": { "noTestsAction": "error", "timeout": 120 }
+    },
+    {
+      "name": "windows-dependencies-release",
+      "inherits": "windows-dependencies",
+      "configurePreset": "windows-msvc-release"
     }
   ]
 }
