@@ -34,12 +34,13 @@ add_library(extensions_iface INTERFACE)
 target_include_directories(extensions_iface INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(extensions_iface INTERFACE
+    textformat_iface
     boost_dll_iface
     logging_lib
     simplex_thirdparty_iface
     simplex_versioning)
 if(WIN32)
-    add_library(extensions_windows_loader STATIC src/windows_loader.cpp)
+    add_library(extensions_windows_loader STATIC src/windows_loader.cpp src/windows_schema_root.cpp)
     target_link_libraries(extensions_windows_loader PRIVATE boost_dll_iface)
     target_include_directories(extensions_windows_loader PRIVATE include)
     target_link_libraries(extensions_iface INTERFACE extensions_windows_loader)

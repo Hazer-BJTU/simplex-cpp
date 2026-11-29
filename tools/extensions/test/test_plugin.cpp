@@ -90,13 +90,15 @@ BOOST_AUTO_TEST_CASE(config_override_and_strict_validation) {
     auto directory = tools::extensions::schema_directory("noop_toolset");
     BOOST_TEST(directory == scratch.root / "noop_toolset");
     BOOST_CHECK_THROW((void)tools::extensions::schema_directory("../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)tools::extensions::load_config(directory, "noop_toolset"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)tools::extensions::load_config(directory, "noop_toolset"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
 
     scratch.write("config.yaml", valid_config);
     auto config = tools::extensions::load_config(directory, "noop_toolset");
     BOOST_TEST(config.name == "noop_toolset");
     BOOST_CHECK_THROW((void)tools::extensions::load_tool(config, "../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)tools::extensions::load_tool(config, "missing"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)tools::extensions::load_tool(config, "missing"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
 
     tools::extensions::ToolSetExtensionLoader loader;
     BOOST_TEST(loader.load_default() >= 1u);
@@ -152,15 +154,15 @@ BOOST_AUTO_TEST_CASE(directory_status_errors_are_visible) {
 BOOST_AUTO_TEST_CASE(plugin_execute_preserves_original_ownership_across_suspension) {
     Scratch scratch;
     const auto directory = scratch.root / "ownership_probe";
-    const auto marker = scratch.root / "destroyed";
+    const auto marker = directory / "destroyed";
     fs::create_directories(directory);
     {
-        // JSON is valid YAML and safely quotes arbitrary temporary paths.
+        // The plugin resolves the marker relative to its configuration directory.
         std::ofstream config(directory / "config.yaml");
         config << nlohmann::json{
             {"name", "ownership_probe"},
             {"description", "Ownership regression fixture"},
-            {"config", {{"destruction_marker", marker.string()}}}};
+            {"config", {{"destruction_marker", "destroyed"}}}};
         BOOST_REQUIRE(config.good());
     }
 
@@ -184,7 +186,7 @@ BOOST_AUTO_TEST_CASE(plugin_execute_preserves_original_ownership_across_suspensi
 
     // Start a second call, then discard every external owner while it is
     // suspended. The coroutine's host carrier must keep the plugin alive.
-    const auto started = fs::path(marker.string() + ".started");
+    const auto started = fs::path(marker).concat(".started");
     BOOST_REQUIRE(fs::remove(started));
     auto handle = set->prepare(query);
     io.restart();

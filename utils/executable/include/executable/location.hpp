@@ -47,7 +47,7 @@ inline std::filesystem::path location(std::error_code& error)
     }
 #endif
     const auto path = boost::dll::program_location(error);
-    return error ? std::filesystem::path{} : std::filesystem::path(path.string());
+    return error ? std::filesystem::path{} : std::filesystem::path(path.native());
 }
 
 } // namespace executable

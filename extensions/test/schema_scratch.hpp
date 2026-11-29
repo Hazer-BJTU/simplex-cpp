@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace extension_test {
 
@@ -15,14 +16,20 @@ public:
     std::filesystem::path root;
 
     SchemaScratch(const char* variable, const char* plugin) : variable_(variable) {
-        if (const auto* previous = std::getenv(variable_)) previous_ = previous;
+#ifdef _WIN32
+        const auto* previous = _wgetenv(variable_.c_str());
+#else
+        const auto* previous = std::getenv(variable_.c_str());
+#endif
+        if (previous) previous_ = previous;
         do {
-            root = std::filesystem::temp_directory_path() /
-                boost::filesystem::unique_path("simplex-plugin-%%%%-%%%%-%%%%").native();
+            auto leaf = std::filesystem::path(u8"simplex-plugin-\U0001F408-");
+            leaf += boost::filesystem::unique_path("%%%%-%%%%-%%%%").native();
+            root = std::filesystem::temp_directory_path() / leaf;
         } while (!std::filesystem::create_directory(root));
         try {
             std::filesystem::create_directory(root / plugin);
-            if (set(root.string().c_str()) != 0) throw std::runtime_error("cannot set schema directory");
+            if (set(root.c_str()) != 0) throw std::runtime_error("cannot set schema directory");
         } catch (...) {
             std::filesystem::remove_all(root);
             throw;
@@ -35,16 +42,22 @@ public:
     }
     SchemaScratch(const SchemaScratch&) = delete;
     SchemaScratch& operator=(const SchemaScratch&) = delete;
+
+    bool named_in(const std::exception& diagnostic) const {
+        const auto leaf = root.filename().u8string();
+        return std::string_view(diagnostic.what()).find(std::string(leaf.begin(), leaf.end()))
+            != std::string_view::npos;
+    }
 private:
-    int set(const char* value) const {
+    int set(const std::filesystem::path::value_type* value) const {
 #ifdef _WIN32
-        return _putenv_s(variable_, value ? value : "");
+        return _wputenv_s(variable_.c_str(), value ? value : L"");
 #else
-        return value ? ::setenv(variable_, value, 1) : ::unsetenv(variable_);
+        return value ? ::setenv(variable_.c_str(), value, 1) : ::unsetenv(variable_.c_str());
 #endif
     }
-    const char* variable_;
-    std::optional<std::string> previous_;
+    std::filesystem::path variable_;
+    std::optional<std::filesystem::path::string_type> previous_;
 };
 
 } // namespace extension_test

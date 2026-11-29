@@ -114,7 +114,7 @@ SIMPLEX_YAMLCONFIG_API nlohmann::json parse(std::string_view yaml_text);
  * @brief Load and convert a YAML config file.
  *
  * @param file Path to the config document (one document; empty -> null).
- * @throws YamlConfigError if the file cannot be read (wrapped BadFile), or
+ * @throws YamlConfigError if the file cannot be read, or
  *         for any reason parse() would reject. Diagnostics identify the file
  *         once and preserve conversion field paths and available source marks.
  */

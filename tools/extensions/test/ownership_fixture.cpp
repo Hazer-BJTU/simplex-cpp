@@ -24,7 +24,7 @@ private:
 class ProbeSet final : public tools::ToolSet {
 public:
     explicit ProbeSet(const tools::extensions::ToolSetConfig& config)
-        : destruction_marker_(config.config.at("destruction_marker").get<std::string>()),
+        : destruction_marker_(config.schema_directory / config.config.at("destruction_marker").get<std::string>()),
           storage_(std::make_shared<Storage>()) {}
 
     ~ProbeSet() override {
@@ -66,7 +66,7 @@ public:
         };
         const bool matched_before = matches();
         {
-            std::ofstream started(destruction_marker_.string() + ".started");
+            std::ofstream started(std::filesystem::path(destruction_marker_).concat(".started"));
             started << "executing";
         }
         co_await boost::asio::post(boost::asio::use_awaitable);

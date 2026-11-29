@@ -1,5 +1,6 @@
 #include "tools/intrinsic/skill_declaration.hpp"
 
+#include "textformat/path.hpp"
 #include <cstddef>
 #include <format>
 #include <string>
@@ -24,7 +25,7 @@ using nlohmann::json;
                        std::string_view reason)
 {
     throw SkillDeclarationError(std::format(
-        "in {}: at {}: {}", file.string(),
+        "in {}: at {}: {}", textformat::diagnostic_path(file),
         path.empty() ? std::string_view("/") : path, reason));
 }
 
@@ -139,7 +140,7 @@ tools::ToolSetSkill load_skill_declaration(const std::filesystem::path& file)
         // has one thing to catch and the file is still named.
         throw SkillDeclarationError(
             std::format("in {}: cannot read the skill declaration ({})",
-                        file.string(), failure.what()));
+                        textformat::diagnostic_path(file), failure.what()));
     }
 
     if (!document.is_object()) {

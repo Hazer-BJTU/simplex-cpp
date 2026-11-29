@@ -67,7 +67,8 @@ BOOST_AUTO_TEST_CASE(config_override_and_validation) {
     const auto path = loop::extensions::config_file("noop_hook");
     BOOST_TEST(path == scratch.root / "noop_hook" / "config.yaml");
     BOOST_CHECK_THROW((void)loop::extensions::config_file("../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)loop::extensions::load_config(path, "noop_hook"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)loop::extensions::load_config(path, "noop_hook"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
     scratch.write(valid_config);
     BOOST_TEST(loop::extensions::load_config(path, "noop_hook").name == "noop_hook");
 

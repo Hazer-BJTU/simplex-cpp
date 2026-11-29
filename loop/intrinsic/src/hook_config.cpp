@@ -1,5 +1,6 @@
 #include "loop/intrinsic/hook_config.hpp"
 
+#include "textformat/path.hpp"
 #include "executable/location.hpp"
 #include "logging/logger.hpp"
 #include "yamlconfig/yaml_json.hpp"
@@ -22,7 +23,7 @@ using nlohmann::json;
                        std::string_view field,
                        std::string_view reason) {
     throw HookConfigError(std::format(
-        "in {}: at /{}: {}", file.string(), field, reason));
+        "in {}: at /{}: {}", textformat::diagnostic_path(file), field, reason));
 }
 
 std::string required_text(const json& document,
@@ -99,7 +100,7 @@ HookConfig load_hook_config(const std::filesystem::path& file,
         throw HookConfigError(failure.what());
     } catch (const std::exception& failure) {
         throw HookConfigError(std::format(
-            "in {}: cannot read hook config ({})", file.string(), failure.what()));
+            "in {}: cannot read hook config ({})", textformat::diagnostic_path(file), failure.what()));
     }
 
     if (!document.is_object()) {

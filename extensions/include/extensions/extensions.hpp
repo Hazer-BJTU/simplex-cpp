@@ -100,6 +100,7 @@
 
 #include "extensions/plugin_magic.hpp"
 #include "logging/logger.hpp"
+#include "textformat/path.hpp"
 
 #ifdef _WIN32
 #include "extensions/detail/windows_loader.hpp"
@@ -108,14 +109,7 @@
 namespace extension {
 
 namespace detail {
-inline std::string diagnostic_path(const std::filesystem::path& path) {
-#ifdef _WIN32
-    const auto utf8 = path.u8string();
-    return std::string(utf8.begin(), utf8.end());
-#else
-    return path.native();
-#endif
-}
+using textformat::diagnostic_path;
 } // namespace detail
 
 // =============================================================================

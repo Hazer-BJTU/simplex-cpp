@@ -1,10 +1,10 @@
 #include "loop/extensions/plugin.hpp"
 
 #include "executable/location.hpp"
+#include "extensions/schema_root.hpp"
 #include "logging/logger.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -45,9 +45,8 @@ std::filesystem::path config_file(std::string_view name) {
     if (!portable(name)) {
         throw std::invalid_argument("invalid loop plugin name");
     }
-    if (const char* root = std::getenv("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR");
-        root && *root) {
-        return std::filesystem::path(root) / name / "config.yaml";
+    if (auto root = extension::schema_root_override("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR"); !root.empty()) {
+        return root / name / "config.yaml";
     }
     return executable_directory() / "schemas" / "loop" / "extensions" / name / "config.yaml";
 }
