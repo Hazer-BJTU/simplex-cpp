@@ -7,6 +7,7 @@ target_link_libraries(test_windows_dependencies PRIVATE
 add_test(NAME test_windows_dependencies COMMAND test_windows_dependencies)
 
 add_test(NAME windows_plugin_unicode_paths COMMAND "${CMAKE_COMMAND}"
+    "-DYAML_TEST=$<TARGET_FILE:test_yaml_json>"
     "-DTOOL_HOST=$<TARGET_FILE:test_tool_extensions>"
     "-DLOOP_HOST=$<TARGET_FILE:test_loop_extensions>"
     "-DTOOL_PLUGIN=$<TARGET_FILE:tools_extension_noop>"

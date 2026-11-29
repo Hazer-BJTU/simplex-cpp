@@ -39,6 +39,10 @@ struct scoped_yaml_file {
         std::error_code ec;
         std::filesystem::remove(p, ec);
     }
+    std::string expected_origin() const {
+        const auto utf8 = std::filesystem::weakly_canonical(p).u8string();
+        return "in " + std::string(utf8.begin(), utf8.end());
+    }
 };
 
 } // namespace
@@ -299,7 +303,7 @@ BOOST_AUTO_TEST_CASE(file_conversion_errors_preserve_origin_field_and_mark)
             "config:\n  max_file_bytes: " + scalar + "\n"
             "  private_note: distinctive-secret\n"
         };
-        const auto origin = "in " + std::filesystem::weakly_canonical(file.p).string() + ": ";
+        const auto origin = file.expected_origin() + ": ";
         BOOST_CHECK_EXCEPTION((void)yamlconfig::load_file(file.p),
             yamlconfig::YamlConfigError, [&](const auto& error) {
                 const std::string message = error.what();
@@ -317,7 +321,7 @@ BOOST_AUTO_TEST_CASE(file_syntax_and_document_errors_have_one_origin_prefix)
 {
     for (const std::string contents : {"a: [unclosed\n", "a: 1\n---\nb: 2\n"}) {
         const scoped_yaml_file file{contents};
-        const auto origin = "in " + std::filesystem::weakly_canonical(file.p).string();
+        const auto origin = file.expected_origin();
         BOOST_CHECK_EXCEPTION((void)yamlconfig::load_file(file.p),
             yamlconfig::YamlConfigError, [&](const auto& error) {
                 const std::string message = error.what();

@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Launch real hosts in a relocated layout from a different working directory.
-# Both the installation path and the independent schema override used by each
-# suite contain a character outside the legacy Windows code pages.
+# Run the YAML suite with a Unicode TEMP. The relocated plugin hosts also
+# exercise executable-relative discovery and independent Unicode schema roots.
 string(RANDOM LENGTH 12 suffix)
 set(root "${CMAKE_CURRENT_BINARY_DIR}/plugin-paths-${suffix}")
 set(bin "${root}/install 🐈/bin")
@@ -15,7 +14,7 @@ endfunction()
 
 get_filename_component(original_bin "${TOOL_HOST}" DIRECTORY)
 file(GLOB dlls "${original_bin}/*.dll")
-foreach(file IN ITEMS "${TOOL_HOST}" "${LOOP_HOST}" ${dlls})
+foreach(file IN ITEMS "${YAML_TEST}" "${TOOL_HOST}" "${LOOP_HOST}" ${dlls})
     stage("${file}" "${bin}")
 endforeach()
 stage("${TOOL_PLUGIN}" "${bin}/plugins/tools")
@@ -25,7 +24,7 @@ set(ENV{TEMP} "${temp}")
 set(ENV{TMP} "${temp}")
 unset(ENV{SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR})
 unset(ENV{SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR})
-foreach(host IN ITEMS "${TOOL_HOST}" "${LOOP_HOST}")
+foreach(host IN ITEMS "${YAML_TEST}" "${TOOL_HOST}" "${LOOP_HOST}")
     get_filename_component(name "${host}" NAME)
     execute_process(COMMAND "${bin}/${name}" WORKING_DIRECTORY "${root}"
         RESULT_VARIABLE result)
