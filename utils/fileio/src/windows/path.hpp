@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -10,7 +11,7 @@ namespace fileio::win {
 inline void require_leaf(std::wstring_view name) {
     if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
         name.find_first_of(L"<>:\"/\\|?*") != name.npos ||
-        name.find(L'\0') != name.npos)
+        std::ranges::any_of(name, [](wchar_t c) { return c < L' '; }))
         throw std::invalid_argument("invalid Windows file name");
     std::wstring stem(name.substr(0, name.find(L'.')));
     while (!stem.empty() && stem.back() == L' ') stem.pop_back();

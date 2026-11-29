@@ -3,7 +3,10 @@
 ## Windows x64
 
 The native backend uses wide filesystem paths and non-inheritable handles.
-Persistence child names use UTF-8. The Windows tests exercise local NTFS.
+Persistence child names use UTF-8. Child-path resolution rejects Windows
+filename control characters (U+0000 through U+001F). Atomic writes validate
+the destination name before creating parent directories or calling the writer.
+The Windows tests exercise local NTFS.
 Publication requires a writable parent directory and support for flushing
 that directory. A candidate starts with a protected owner-only DACL. It is
 created exclusively in the opened parent and renamed relative to that same

@@ -103,3 +103,15 @@ BOOST_FIXTURE_TEST_CASE(directory_junction_is_refused_by_lock_and_export_pins_pa
     BOOST_CHECK_THROW(fileio::child_path(root, "a:stream"), std::invalid_argument);
     BOOST_CHECK_THROW(fileio::child_path(root, "sub/NUL.log"), std::invalid_argument);
 }
+
+BOOST_FIXTURE_TEST_CASE(control_characters_are_rejected_before_writing, fileio_test::ScratchDir) {
+    for (char c = 1; c <= 31; ++c) {
+        const std::string leaf = std::string("bad") + c + ".txt";
+        BOOST_CHECK_THROW(fileio::child_path(root, "nested/" + leaf), std::invalid_argument);
+        bool called = false;
+        BOOST_CHECK_THROW(fileio::atomic_write(root / "missing" / leaf, [&](auto&) { called = true; }),
+                          std::invalid_argument);
+        BOOST_CHECK(!called);
+    }
+    BOOST_CHECK(fs::is_empty(root));
+}

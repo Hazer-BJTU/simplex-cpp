@@ -40,7 +40,7 @@ void rename_and_flush(Handle& file, HANDLE directory, const std::wstring& leaf, 
 // also uses the open handle, so a stale pathname cannot delete a different file.
 class Candidate {
 public:
-    Candidate(const std::filesystem::path& destination, const wchar_t* prefix);
+    Candidate(const std::filesystem::path& destination, const wchar_t* prefix, bool create_parents = false);
     ~Candidate();
     Candidate(const Candidate&) = delete;
     Candidate& operator=(const Candidate&) = delete;

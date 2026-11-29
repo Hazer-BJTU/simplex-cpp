@@ -186,10 +186,11 @@ Handle Candidate::open_destination() const {
     return Handle(opened);
 }
 
-Candidate::Candidate(const fs::path& destination, const wchar_t* prefix) {
+Candidate::Candidate(const fs::path& destination, const wchar_t* prefix, bool create_parents) {
     const auto path = absolute_path(destination);
     leaf_ = path.filename().native();
     require_leaf(leaf_);
+    if (create_parents) fs::create_directories(path.parent_path());
     directory_ = Handle(CreateFileW(path.parent_path().c_str(), GENERIC_READ | GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS, nullptr));

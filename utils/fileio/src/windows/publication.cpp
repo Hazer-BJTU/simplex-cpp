@@ -35,14 +35,12 @@ private:
 }
 
 struct StagedWrite::Impl : win::Candidate {
-    explicit Impl(const fs::path& path) : Candidate(path, L".simplex-write-") {}
+    explicit Impl(const fs::path& path) : Candidate(path, L".simplex-write-", /*create_parents=*/true) {}
 };
 
 StagedWrite::StagedWrite(const fs::path& file, const std::function<void(std::ostream&)>& write) {
     if (!write) throw std::invalid_argument("atomic_write requires a writer callback");
-    const auto path = win::absolute_path(file);
-    fs::create_directories(path.parent_path());
-    impl_ = std::make_unique<Impl>(path);
+    impl_ = std::make_unique<Impl>(file);
     FileBuffer buffer(impl_->get());
     std::ostream output(&buffer);
     output.exceptions(std::ios::badbit | std::ios::failbit);
