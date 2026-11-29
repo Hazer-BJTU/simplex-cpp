@@ -78,9 +78,16 @@ target_link_libraries(tools_intrinsic PUBLIC
 )
 # Compile the Draft 7 validator into this shared library only. Its headers and
 # symbols are implementation details of the YAML declaration loader.
-target_link_libraries(tools_intrinsic PRIVATE yamlconfig_iface textformat_iface
-    "${SIMPLEX_THIRDPARTY_DIR}/libs/libnlohmann_json_schema_validator.a")
-target_link_options(tools_intrinsic PRIVATE "LINKER:--exclude-libs,libnlohmann_json_schema_validator.a")
+target_link_libraries(tools_intrinsic PRIVATE yamlconfig_iface textformat_iface)
+if(WIN32)
+    find_package(nlohmann_json_schema_validator 2.4.1 EXACT CONFIG REQUIRED)
+    target_link_libraries(tools_intrinsic PRIVATE
+        nlohmann_json_schema_validator::validator)
+else()
+    target_link_libraries(tools_intrinsic PRIVATE
+        "${SIMPLEX_THIRDPARTY_DIR}/libs/libnlohmann_json_schema_validator.a")
+    target_link_options(tools_intrinsic PRIVATE "LINKER:--exclude-libs,libnlohmann_json_schema_validator.a")
+endif()
 target_compile_options(tools_intrinsic PRIVATE
     $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
 )

@@ -8,6 +8,14 @@
 #include <string>
 #include <string_view>
 
+#if defined(_WIN32) && defined(sqlite_lib_EXPORTS)
+#define SIMPLEX_SQLITE_API __declspec(dllexport)
+#elif defined(_WIN32)
+#define SIMPLEX_SQLITE_API __declspec(dllimport)
+#else
+#define SIMPLEX_SQLITE_API
+#endif
+
 namespace sqlite {
 
 namespace detail {
@@ -20,7 +28,7 @@ struct PreparedStatement;
  * SQL, bound values or database paths. Misuse of the wrapper throws standard
  * invalid_argument, out_of_range or logic_error exceptions instead.
  */
-class Error : public std::runtime_error {
+class SIMPLEX_SQLITE_API Error : public std::runtime_error {
 public:
     Error(std::string_view operation, int extended_code);
     ~Error() override;
@@ -32,9 +40,9 @@ private:
     int _extended_code;
 };
 
-class Statement;
-class Transaction;
-class ExecutionBudget;
+class SIMPLEX_SQLITE_API Statement;
+class SIMPLEX_SQLITE_API Transaction;
+class SIMPLEX_SQLITE_API ExecutionBudget;
 
 /** How a connection may use its database file. */
 enum class OpenMode {
@@ -60,7 +68,7 @@ enum class OpenMode {
  * Objects are neither copyable nor movable. Statements and transaction guards
  * retain the native connection if the Database facade is destroyed first.
  */
-class Database {
+class SIMPLEX_SQLITE_API Database {
 public:
     explicit Database(
         std::string_view path, OpenMode mode = OpenMode::ReadWriteCreate);
@@ -113,7 +121,7 @@ private:
  * must outlive all statements being executed under its budget. Destruction clears
  * both handlers; this wrapper exposes no independently installed busy handler.
  */
-class ExecutionBudget {
+class SIMPLEX_SQLITE_API ExecutionBudget {
 public:
     ExecutionBudget(Database& database, std::chrono::milliseconds timeout,
                     std::stop_token stop = {});
@@ -139,7 +147,7 @@ enum class StepResult { Row, Done };
  * executes a statement once; prepare a new statement to run it again. Values
  * returned by column_text() are owning copies, valid after the next step.
  */
-class Statement {
+class SIMPLEX_SQLITE_API Statement {
 public:
     ~Statement();
 
@@ -186,7 +194,7 @@ private:
  * Explicit commit/rollback report failures; failed commit leaves this guard
  * responsible for rollback. SQLite may itself roll back on certain errors.
  */
-class Transaction {
+class SIMPLEX_SQLITE_API Transaction {
 public:
     explicit Transaction(Database& database);
     ~Transaction() noexcept;

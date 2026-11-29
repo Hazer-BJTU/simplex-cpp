@@ -76,13 +76,21 @@
 
 #include <nlohmann/json.hpp>
 
+#if defined(_WIN32) && defined(yamlconfig_lib_EXPORTS)
+#define SIMPLEX_YAMLCONFIG_API __declspec(dllexport)
+#elif defined(_WIN32)
+#define SIMPLEX_YAMLCONFIG_API __declspec(dllimport)
+#else
+#define SIMPLEX_YAMLCONFIG_API
+#endif
+
 namespace yamlconfig {
 
 /// Everything this header rejects, as one type: unsupported YAML richness,
 /// non-finite numbers, multi-document input, parse failures, unreadable
 /// files, cyclic aliases. The message identifies the origin, with an
 /// in-document path for conversion errors and a source mark when available.
-class YamlConfigError : public std::runtime_error {
+class SIMPLEX_YAMLCONFIG_API YamlConfigError : public std::runtime_error {
 public:
     explicit YamlConfigError(const std::string& what_arg)
         : std::runtime_error(what_arg) {}
@@ -100,7 +108,7 @@ public:
  * @throws YamlConfigError on a syntax error, multiple documents, or YAML
  *         richness JSON cannot carry (see the file header).
  */
-nlohmann::json parse(std::string_view yaml_text);
+SIMPLEX_YAMLCONFIG_API nlohmann::json parse(std::string_view yaml_text);
 
 /**
  * @brief Load and convert a YAML config file.
@@ -110,6 +118,6 @@ nlohmann::json parse(std::string_view yaml_text);
  *         for any reason parse() would reject. Diagnostics identify the file
  *         once and preserve conversion field paths and available source marks.
  */
-nlohmann::json load_file(const std::filesystem::path& file);
+SIMPLEX_YAMLCONFIG_API nlohmann::json load_file(const std::filesystem::path& file);
 
 } // namespace yamlconfig

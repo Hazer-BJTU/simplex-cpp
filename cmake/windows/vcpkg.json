@@ -1,0 +1,26 @@
+{
+  "name": "simplex-windows-dependencies",
+  "version-string": "1",
+  "builtin-baseline": "b62515d30d8dad5a3b075754ff4401ea01e8aa5c",
+  "dependencies": [
+    "boost-asio",
+    "boost-beast",
+    "boost-dll",
+    "boost-filesystem",
+    "boost-headers",
+    "boost-optional",
+    "boost-process",
+    "boost-program-options",
+    "boost-regex",
+    "boost-scope",
+    "boost-signals2",
+    "boost-system",
+    "boost-test",
+    "boost-uuid",
+    "json-schema-validator",
+    "nlohmann-json",
+    "openssl",
+    "simplex-sqlite-source",
+    "yaml-cpp"
+  ]
+}

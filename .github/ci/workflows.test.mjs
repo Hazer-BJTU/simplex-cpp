@@ -78,6 +78,14 @@ test('the version bypass is confined to ordinary CI, not release or documentatio
     }
 });
 
+test('Windows dependency validation runs only on manual dispatch', () => {
+    const windows = workflows.find(({ name }) => name === 'windows-baseline.yml').text;
+    const triggers = windows.split(/^on:\s*$/m)[1].split(/^\S/m)[0];
+    const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
+    assert.deepEqual(events, ['workflow_dispatch']);
+    assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
+});
+
 test('musl validation stays manual for development and is reusable for releases', () => {
     const musl = workflows.find((workflow) => workflow.name === 'musl-portable.yml').text;
     const triggers = musl.slice(musl.indexOf('\non:\n'), musl.indexOf('\npermissions:\n'));
