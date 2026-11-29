@@ -87,14 +87,27 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-# A scanned plugin directory contains only modules. vcpkg stages runtime DLLs
-# beside their owners in bin/; copying them beside a MODULE would make them
-# candidates for plugin admission too.
+# Plugin DLLs live in scanned directories; their runtime imports belong beside
+# the host executable, including imports used exclusively by a plugin.
 function(simplex_add_plugin target)
-    if(WIN32)
+    if(WIN32 AND VCPKG_APPLOCAL_DEPS)
         set(VCPKG_APPLOCAL_DEPS OFF)
+        add_library(${target} MODULE ${ARGN})
+        set(host_bin "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        if(CMAKE_CONFIGURATION_TYPES AND NOT host_bin MATCHES "\\$<")
+            string(APPEND host_bin "/$<CONFIG>")
+        endif()
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}"
+                "-DPLUGIN=$<TARGET_FILE:${target}>"
+                "-DHOST_BIN=${host_bin}"
+                "-DVCPKG=${Z_VCPKG_EXECUTABLE}"
+                "-DINSTALLED_BIN=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/bin"
+                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/windows/deploy-plugin-deps.cmake"
+            VERBATIM)
+    else()
+        add_library(${target} MODULE ${ARGN})
     endif()
-    add_library(${target} MODULE ${ARGN})
 endfunction()
 
 # ---- Bundled third-party tree ----------------------------------------------

@@ -18,9 +18,10 @@ plugins and compiled dependencies must use one compatible build context.
 
 Copy an example into a new package, choose a unique descriptor name, and add its
 subdirectory to the corresponding CMake build. Use `simplex_add_plugin` to
-create the CMake `MODULE` target. On Windows this keeps vcpkg runtime DLLs out
-of the scanned plugin directory. Set the domain's plugin output directory so install rules can
-collect the module.
+create the CMake `MODULE` target. On Windows, vcpkg deploys the module's runtime
+dependencies beside the host executable, including libraries used only by that
+plugin. Set the domain's plugin output directory so discovery and install rules
+can find the module.
 
 ## Export the contract
 
