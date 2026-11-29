@@ -37,10 +37,10 @@ add_test(NAME test_async_event_bus COMMAND test_async_event_bus)
 # A separate domain publishing/subscribing through its own call to
 # default_async_bus(), proving the SHARED-lib singleton and the event-type
 # routing both hold across the dlopen boundary.
-add_library(async_eventbus_plugin MODULE async_eventbus_plugin.cpp)
+simplex_add_plugin(async_eventbus_plugin async_eventbus_plugin.cpp)
 target_include_directories(async_eventbus_plugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(async_eventbus_plugin PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
-target_link_libraries(async_eventbus_plugin PRIVATE async_eventbus_iface)
+target_link_libraries(async_eventbus_plugin PRIVATE async_eventbus_iface extensions_iface)
 set_target_properties(async_eventbus_plugin PROPERTIES
     PREFIX "lib"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/async_eventbus_test_modules")
@@ -51,7 +51,7 @@ target_compile_options(test_async_eventbus_dso PRIVATE ${SIMPLEX_PTHREAD_COMPILE
 target_link_libraries(test_async_eventbus_dso PRIVATE
     async_eventbus_iface
     Boost::unit_test_framework
-    ${CMAKE_DL_LIBS}
+    extensions_iface
 )
 target_compile_definitions(test_async_eventbus_dso PRIVATE
     "ASYNC_EVENTBUS_PLUGIN_PATH=\"$<TARGET_FILE:async_eventbus_plugin>\"")
@@ -61,6 +61,9 @@ target_compile_definitions(test_async_eventbus_dso PRIVATE
 set_target_properties(test_async_eventbus_dso PROPERTIES ENABLE_EXPORTS ON)
 add_dependencies(test_async_eventbus_dso async_eventbus_plugin)
 add_test(NAME test_async_eventbus_dso COMMAND test_async_eventbus_dso)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_tests_properties(test_async_eventbus_dso PROPERTIES ENVIRONMENT "LD_BIND_NOW=1")
+endif()
 
 # A deadlock regression in these tests manifests as a hang; give CTest a
 # timeout so a stuck run fails cleanly instead of hanging the job forever.

@@ -134,6 +134,22 @@ consteval std::uint64_t plugin_toolchain_fingerprint() {
     h *= 0x100000001b3ull;
     h ^= static_cast<std::uint64_t>(SIMPLEX_PLUGIN_BUILD_PROFILE);
     h *= 0x100000001b3ull;
+#ifdef _MSC_VER
+    // Derive these from the compiling TU in addition to the generated build
+    // identity. STL object layout and allocation cross the Windows DLL boundary.
+    h ^= _MSC_FULL_VER;
+    h *= 0x100000001b3ull;
+    h ^= _MSVC_STL_UPDATE;
+    h *= 0x100000001b3ull;
+    h ^= _ITERATOR_DEBUG_LEVEL;
+    h *= 0x100000001b3ull;
+#ifdef _DLL
+    h = fnv1a("shared-crt", h);
+#endif
+#ifdef _DEBUG
+    h = fnv1a("debug-crt", h);
+#endif
+#endif
     return h;
 }
 
@@ -177,7 +193,9 @@ consteval PluginMagic make_plugin_magic() {
 // Export macro — one per plugin DSO
 // =============================================================================
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32)
+#define SIMPLEX_PLUGIN_MAGIC_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
 #define SIMPLEX_PLUGIN_MAGIC_EXPORT __attribute__((visibility("default")))
 #else
 #define SIMPLEX_PLUGIN_MAGIC_EXPORT // repo pins g++ on Linux; out of scope elsewhere

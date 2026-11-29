@@ -1,4 +1,4 @@
-add_library(tools_extension_noop MODULE plugin.cpp)
+simplex_add_plugin(tools_extension_noop plugin.cpp)
 target_link_libraries(tools_extension_noop PRIVATE tools_extensions boost_dll_iface)
 set_target_properties(tools_extension_noop PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/plugins/tools")

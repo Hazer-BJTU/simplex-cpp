@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/chat_completions/export.hpp"
+
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,7 +23,7 @@ namespace llm::chat_completions {
  * contents or the duplicate ID's value. This is an assembly failure rather
  * than an HTTP transport failure, so endpoint::complete propagates it directly.
  */
-class ChatCompletionsAssemblyException final : public std::runtime_error {
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsAssemblyException final : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
@@ -44,7 +46,7 @@ public:
  * identity diagnostic. clear() resets both successful and failed assemblies
  * for a fresh exchange, under the base reader's serialization contract.
  */
-class ChatCompletionsReader final
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsReader final
     : public endpoint::ModelResponseReader<ChatCompletionsDelta> {
 public:
     explicit ChatCompletionsReader(

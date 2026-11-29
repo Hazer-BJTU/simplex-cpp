@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 #include <iosfwd>
 
 namespace llm::responses {
@@ -20,6 +22,6 @@ enum class ResponseStatus {
     Aborted,
 };
 
-std::ostream& operator<<(std::ostream& os, ResponseStatus status);
+SIMPLEX_RESPONSES_API std::ostream& operator<<(std::ostream& os, ResponseStatus status);
 
 } // namespace llm::responses

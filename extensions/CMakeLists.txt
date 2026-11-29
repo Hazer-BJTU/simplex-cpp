@@ -6,7 +6,7 @@
 # successor to (and eventual replacement for) the older `plugin/` framework,
 # collapsing the loading pipeline into a single header, extensions.hpp.
 #
-# Header-only (templates + a few inline free functions), exposed as the
+# Generic templates and inline functions, exposed as the
 # `extensions_iface` INTERFACE target so a consumer links it once and
 # gets the include path plus every transitive dependency.
 #
@@ -38,6 +38,12 @@ target_link_libraries(extensions_iface INTERFACE
     logging_lib
     simplex_thirdparty_iface
     simplex_versioning)
+if(WIN32)
+    add_library(extensions_windows_loader STATIC src/windows_loader.cpp)
+    target_link_libraries(extensions_windows_loader PRIVATE boost_dll_iface)
+    target_include_directories(extensions_windows_loader PRIVATE include)
+    target_link_libraries(extensions_iface INTERFACE extensions_windows_loader)
+endif()
 # Build profile for the plugin admission fingerprint (plugin_magic.hpp):
 # Debug hashes 0, every other configuration 1, and a TU compiled outside this
 # CMake (no define at all) hashes 2 — which never matches a host built here.

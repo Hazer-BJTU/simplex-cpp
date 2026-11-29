@@ -7,7 +7,8 @@ if(MSVC)
     set(SIMPLEX_NO_DEPRECATION_WARNINGS /wd4996)
     set(SIMPLEX_PTHREAD_COMPILE_OPTION "")
 
-    add_compile_options(/utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+    # Provider and coroutine translation units exceed the default COFF section limit.
+    add_compile_options(/utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus;/bigobj>")
 else()
     set(SIMPLEX_DEBUG_COMPILE_OPTIONS "$<$<CONFIG:Debug>:-g;-Wall;-Wextra;-O0>")
     set(SIMPLEX_STRICT_WARNINGS -Wall -Wextra -Wpedantic)

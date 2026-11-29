@@ -21,6 +21,7 @@
 # publisher untouched.
 # =============================================================================
 add_library(eventbus_lib SHARED src/default_bus.cpp)
+target_link_libraries(eventbus_lib PRIVATE Boost::headers)
 target_include_directories(eventbus_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_target_properties(eventbus_lib PROPERTIES OUTPUT_NAME eventbus)
 target_compile_options(eventbus_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")

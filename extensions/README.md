@@ -6,8 +6,10 @@ modules — knowing nothing about *what* those plugins are (languages, commands,
 greeters, …). A new domain plugs in by including one header and supplying two
 callables.
 
-It is **header-only**: the entire framework lives in
+The generic framework lives in
 [`include/extensions/extensions.hpp`](include/extensions/extensions.hpp).
+On Windows its loader uses a small compiled helper for DLL search, error
+reporting and process residency.
 It depends on Boost.DLL (loading), nlohmann/json (`extras()`), and the project
 logger (`verify_after_loaded` diagnostics). Consumers link the
 `extensions_iface` INTERFACE target.

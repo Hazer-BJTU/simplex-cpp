@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loop/export.hpp"
+
 #include "eventbus/event_bus.hpp"
 
 #include <memory>
@@ -8,7 +10,7 @@
 
 namespace loop {
 
-class LoopHookInterface;
+class SIMPLEX_LOOP_API LoopHookInterface;
 
 /**
  * Owns one hook's synchronous event subscriptions and its plugin instance.
@@ -22,7 +24,7 @@ class LoopHookInterface;
  * bus permits concurrent disconnect, but that alone does not join an in-flight
  * callback or make destruction of the plugin's state safe.
  */
-class LoopHookBinding {
+class SIMPLEX_LOOP_API LoopHookBinding {
 public:
     LoopHookBinding(LoopHookBinding&&) noexcept = default;
     LoopHookBinding& operator=(LoopHookBinding&& other) noexcept;
@@ -65,7 +67,7 @@ private:
  *
  * The interface does not depend on extensions or a process-wide event bus.
  */
-class LoopHookInterface {
+class SIMPLEX_LOOP_API LoopHookInterface {
 public:
     using Subscriptions = std::vector<eventbus::EventBus::ScopedSubscription>;
 

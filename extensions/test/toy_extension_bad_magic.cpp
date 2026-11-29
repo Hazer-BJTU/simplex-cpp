@@ -58,6 +58,6 @@ BOOST_DLL_ALIAS(ext_test_badmagic::create_toy_extension, create_toy_extension)
 
 // The deliberately-wrong admission block: same layout, same identity strings,
 // flipped fingerprint bits.
-extern "C" __attribute__((visibility("default")))
+extern "C" SIMPLEX_PLUGIN_MAGIC_EXPORT
 extension::PluginMagic const simplex_plugin_magic =
     ext_test_badmagic::corrupted_magic();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/export.hpp"
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,7 +18,7 @@ namespace tools::intrinsic {
  * No Markdown headings or fences are added. Output is not escaped, so its text
  * can resemble metadata; the markers are visual cues, not a trust boundary.
  */
-class ToolResult {
+class SIMPLEX_INTRINSIC_TOOLS_API ToolResult {
 public:
     /**
      * Append a metadata field in insertion order. Empty strings/containers and

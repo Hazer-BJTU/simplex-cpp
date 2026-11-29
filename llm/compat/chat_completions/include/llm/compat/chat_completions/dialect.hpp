@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/chat_completions/export.hpp"
+
 #include <memory>
 #include <string_view>
 
@@ -11,7 +13,7 @@
 namespace llm::chat_completions {
 
 /** Provider spelling around the OpenAI-compatible Chat Completions protocol. */
-class ChatCompletionsDialect {
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsDialect {
 public:
     virtual ~ChatCompletionsDialect() = default;
 

@@ -87,6 +87,16 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
+# A scanned plugin directory contains only modules. vcpkg stages runtime DLLs
+# beside their owners in bin/; copying them beside a MODULE would make them
+# candidates for plugin admission too.
+function(simplex_add_plugin target)
+    if(WIN32)
+        set(VCPKG_APPLOCAL_DEPS OFF)
+    endif()
+    add_library(${target} MODULE ${ARGN})
+endfunction()
+
 # ---- Bundled third-party tree ----------------------------------------------
 # Single source of truth for the vendored headers/static libs shared across
 # modules. Exposed as a variable (propagates to every add_subdirectory child)
@@ -187,7 +197,7 @@ add_subdirectory(versioning)
 add_subdirectory(utils)
 add_subdirectory(textedit)
 # extensions after utils' logging + the top-level interface targets:
-# it is a header-only module (extensions_iface) that links
+# its public interface target (extensions_iface) links
 # boost_dll_iface, logging_lib, and simplex_thirdparty_iface.
 add_subdirectory(extensions)
 # endpoint after utils: endpoint_lib links logging_lib (the public

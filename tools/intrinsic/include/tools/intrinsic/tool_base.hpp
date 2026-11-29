@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/export.hpp"
+
 //
 // tool_base.hpp — what every intrinsic tool shares
 // =================================================
@@ -106,7 +108,7 @@ namespace tools::intrinsic {
  * Domain-neutral on purpose — see the file header for what a toolset's own
  * base adds on top.
  */
-class IntrinsicTool : public tools::ToolInterface {
+class SIMPLEX_INTRINSIC_TOOLS_API IntrinsicTool : public tools::ToolInterface {
 public:
     /**
      * @param bus the bus a RequireConfirm call publishes its
@@ -294,7 +296,7 @@ private:
  * file format, and for what is deliberately NOT loaded from it (`type` and
  * `security` among it).
  */
-class DeclaredTool : public IntrinsicTool {
+class SIMPLEX_INTRINSIC_TOOLS_API DeclaredTool : public IntrinsicTool {
 public:
     /**
      * Refuse registration after declaration/configuration failure. Tools that

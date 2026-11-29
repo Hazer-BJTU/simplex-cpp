@@ -1,5 +1,5 @@
 # Thin provider plugin on the shared Chat Completions runtime.
-add_library(llm_qwen MODULE src/qwen_plugin.cpp)
+simplex_add_plugin(llm_qwen src/qwen_plugin.cpp)
 target_include_directories(llm_qwen PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(llm_qwen PUBLIC llm_chat_completions boost_dll_iface)
 target_compile_options(llm_qwen PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")

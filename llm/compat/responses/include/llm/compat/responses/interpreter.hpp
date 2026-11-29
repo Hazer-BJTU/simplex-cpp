@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 //
 // responses/interpreter.hpp — ModelRequestInterpreter for POST /responses
 // ========================================================================
@@ -106,7 +108,7 @@ namespace llm::responses {
  * See the header block for the body layout and the round-trip conventions
  * shared with ResponsesStreamHandler.
  */
-class ResponsesInterpreter : public endpoint::ModelRequestInterpreter {
+class SIMPLEX_RESPONSES_API ResponsesInterpreter : public endpoint::ModelRequestInterpreter {
 public:
     explicit ResponsesInterpreter(ResponsesDialectPtr dialect = default_dialect())
         : _dialect(dialect ? std::move(dialect) : default_dialect()) {}

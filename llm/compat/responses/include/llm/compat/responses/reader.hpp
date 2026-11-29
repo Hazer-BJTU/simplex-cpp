@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 //
 // responses/reader.hpp — Responses-API stream consumer: accumulate + assemble
 // ===========================================================================
@@ -78,7 +80,7 @@ using StreamStatus = ResponseStatus;
  * adopts) the ResponsesStreamHandler whose stream it is the sole consumer
  * of — hand reader->handler() to sse_request on the producer side.
  */
-class ResponsesReader
+class SIMPLEX_RESPONSES_API ResponsesReader
     : public endpoint::ModelResponseReader<ResponsesDelta> {
 public:
     /// Create the decoder this reader will drain, and adopt it.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/export.hpp"
+
 //
 // toolset_base.hpp — the routing and lifecycle every intrinsic toolset repeats
 // ===========================================================================
@@ -87,7 +89,7 @@ namespace tools::intrinsic {
  * constructor. See the file header for what is deliberately left to the
  * ToolSet base (prepare/execute) and why.
  */
-class IntrinsicToolSet : public tools::ToolSet {
+class SIMPLEX_INTRINSIC_TOOLS_API IntrinsicToolSet : public tools::ToolSet {
 public:
     ~IntrinsicToolSet() override;
 

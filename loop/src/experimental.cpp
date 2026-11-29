@@ -28,7 +28,7 @@ bool add(std::uint64_t& sum, std::uint64_t value) {
 
 std::optional<Json> experimental_report(const model_io::AgentInputState& state) {
     if (!state.extras || !state.extras->contains(key)) return std::nullopt;
-    return state.extras->at(key);
+    return std::optional<Json>(std::in_place, state.extras->at(key));
 }
 
 void reset_experimental(model_io::AgentInputState& state, const ExperimentalControl& control) {

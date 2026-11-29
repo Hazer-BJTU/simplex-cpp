@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 #include <chrono>
 #include <stdexcept>
 #include <string>
@@ -14,7 +16,7 @@
 
 namespace llm::responses {
 
-class ResponsesApiException : public std::runtime_error {
+class SIMPLEX_RESPONSES_API ResponsesApiException : public std::runtime_error {
 public:
     ResponsesApiException(ResponseStatus status, nlohmann::json details,
                           std::string message);
@@ -70,7 +72,7 @@ private:
  * streaming events on the process-wide bus yet; the exchange id is still
  * minted and reported so hosts can correlate uniformly once it does.
  */
-class ResponsesModel : public llm::LLMModel {
+class SIMPLEX_RESPONSES_API ResponsesModel : public llm::LLMModel {
 public:
     LLMModelType model_type() const noexcept final {
         return LLMModelType::Conversation;

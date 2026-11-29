@@ -75,12 +75,24 @@ add_test(NAME test_deepseek_plugin COMMAND test_deepseek_plugin)
 # asserts is the relationship between THREE parties — the host executable, the
 # provider plugins and the two shared adapters — and neither adapter owns it
 # alone.
-add_test(NAME llm_plugin_boundary_hygiene COMMAND ${CMAKE_COMMAND}
-    -DDEEPSEEK_SO=$<TARGET_FILE:llm_deepseek>
-    -DOPENAI_SO=$<TARGET_FILE:llm_openai>
-    -DCUSTOM_CHAT_SO=$<TARGET_FILE:llm_custom_chat>
-    -DQWEN_SO=$<TARGET_FILE:llm_qwen>
-    -DHOST_EXE=$<TARGET_FILE:test_deepseek_plugin>
-    -DCHAT_LIB=$<TARGET_FILE:llm_chat_completions>
-    -DRESPONSES_LIB=$<TARGET_FILE:llm_responses>
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/plugin_boundary_hygiene.cmake)
+if(WIN32)
+    add_test(NAME llm_plugin_boundary_hygiene COMMAND ${CMAKE_COMMAND}
+        "-DLINKER=${CMAKE_LINKER}"
+        "-DCHAT_PLUGINS=$<TARGET_FILE:llm_deepseek>;$<TARGET_FILE:llm_qwen>;$<TARGET_FILE:llm_glm>;$<TARGET_FILE:llm_custom_chat>"
+        -DOPENAI=$<TARGET_FILE:llm_openai>
+        -DCHAT=$<TARGET_FILE:llm_chat_completions>
+        -DRESPONSES=$<TARGET_FILE:llm_responses>
+        -DASIO=$<TARGET_FILE_NAME:asio_lib>
+        -DHOST=$<TARGET_FILE:test_deepseek_plugin>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/plugin_boundary_windows.cmake)
+else()
+    add_test(NAME llm_plugin_boundary_hygiene COMMAND ${CMAKE_COMMAND}
+        -DDEEPSEEK_SO=$<TARGET_FILE:llm_deepseek>
+        -DOPENAI_SO=$<TARGET_FILE:llm_openai>
+        -DCUSTOM_CHAT_SO=$<TARGET_FILE:llm_custom_chat>
+        -DQWEN_SO=$<TARGET_FILE:llm_qwen>
+        -DHOST_EXE=$<TARGET_FILE:test_deepseek_plugin>
+        -DCHAT_LIB=$<TARGET_FILE:llm_chat_completions>
+        -DRESPONSES_LIB=$<TARGET_FILE:llm_responses>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/plugin_boundary_hygiene.cmake)
+endif()

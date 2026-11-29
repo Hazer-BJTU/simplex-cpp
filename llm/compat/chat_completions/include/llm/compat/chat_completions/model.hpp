@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/chat_completions/export.hpp"
+
 #include <chrono>
 #include <stdexcept>
 #include <string>
@@ -11,7 +13,7 @@
 
 namespace llm::chat_completions {
 
-class ChatCompletionsApiException : public std::runtime_error {
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsApiException : public std::runtime_error {
 public:
     ChatCompletionsApiException(ChatCompletionStatus status,
                                 nlohmann::json details,
@@ -39,7 +41,7 @@ private:
  * duration of each exchange and folds concurrent results into separate
  * AgentInputState objects — see the LLMModel class doc for the full contract.
  */
-class ChatCompletionsModel : public llm::LLMModel {
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsModel : public llm::LLMModel {
 public:
     LLMModelType model_type() const noexcept final {
         return LLMModelType::Conversation;

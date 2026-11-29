@@ -10,12 +10,15 @@
  */
 
 #include "cross_event.hpp"
+#include "extensions/plugin_magic.hpp"
 
 #include <boost/asio.hpp>
 
 #include <atomic>
 
 namespace asio = boost::asio;
+
+SIMPLEX_EXPORT_PLUGIN_MAGIC;
 
 namespace {
 
@@ -29,7 +32,7 @@ extern "C" {
 /// Publish a CrossEvent through the process-wide bus, driven on a local
 /// io_context. Any host-side subscriber runs inside this call (the fold is
 /// driven to completion synchronously on the caller's thread).
-void ab_plugin_publish(int value) {
+BOOST_SYMBOL_EXPORT void ab_plugin_publish(int value) {
     asio::io_context io;
     asio::co_spawn(io, [value]() -> asio::awaitable<void> {
         async_eventbus_test::CrossEvent ev;
@@ -41,7 +44,7 @@ void ab_plugin_publish(int value) {
 
 /// Subscribe a handler on the process-wide bus; the handler increments a
 /// plugin-local counter so the host can observe the reverse direction.
-void ab_plugin_subscribe() {
+BOOST_SYMBOL_EXPORT void ab_plugin_subscribe() {
     static eventbus::AsyncEventBus::ScopedSubscription sub =
         eventbus::default_async_bus().subscribe<async_eventbus_test::CrossEvent>(
             [](const async_eventbus_test::CrossEvent& e)
@@ -53,7 +56,7 @@ void ab_plugin_subscribe() {
 }
 
 /// Number of times the plugin's subscriber has run (after ab_plugin_subscribe).
-int ab_plugin_calls() {
+BOOST_SYMBOL_EXPORT int ab_plugin_calls() {
     return g_plugin_calls.load();
 }
 

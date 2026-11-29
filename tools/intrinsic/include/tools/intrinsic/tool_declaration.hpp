@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/export.hpp"
+
 //
 // tool_declaration.hpp — a tool's Invocable, declared in YAML
 // ===========================================================
@@ -164,7 +166,7 @@ struct ToolDeclaration {
  * shape problem, the in-document path) so a packaging mistake names the file it
  * is in.
  */
-class ToolDeclarationError : public std::runtime_error {
+class SIMPLEX_INTRINSIC_TOOLS_API ToolDeclarationError : public std::runtime_error {
 public:
     explicit ToolDeclarationError(const std::string& what_arg)
         : std::runtime_error(what_arg) {}
@@ -188,7 +190,7 @@ public:
  *         without applying the argument-schema vocabulary. Other unrecognized
  *         top-level keys are ignored (see the file header).
  */
-[[nodiscard]] ToolDeclaration load_tool_declaration(
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API ToolDeclaration load_tool_declaration(
     const std::filesystem::path& file);
 
 /**
@@ -202,7 +204,7 @@ public:
  * schema nobody could find, and the operator has one error line saying which
  * file failed and why.
  */
-[[nodiscard]] std::optional<ToolDeclaration> try_load_tool_declaration(
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API std::optional<ToolDeclaration> try_load_tool_declaration(
     const std::filesystem::path& file);
 
 } // namespace tools::intrinsic

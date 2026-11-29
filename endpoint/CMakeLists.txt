@@ -1,6 +1,10 @@
 # endpoint: provider-neutral HTTP/HTTPS and SSE transport only. Protocol
 # adapters belong to their model package (the Responses adapter is in llm).
 add_library(endpoint_lib INTERFACE)
+if(WIN32)
+    # GDI's ERROR macro collides with the public SSEHandlerState::ERROR.
+    target_compile_definitions(endpoint_lib INTERFACE NOGDI)
+endif()
 
 target_include_directories(endpoint_lib INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"

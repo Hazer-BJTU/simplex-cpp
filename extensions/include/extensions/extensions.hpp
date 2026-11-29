@@ -101,7 +101,22 @@
 #include "extensions/plugin_magic.hpp"
 #include "logging/logger.hpp"
 
+#ifdef _WIN32
+#include "extensions/detail/windows_loader.hpp"
+#endif
+
 namespace extension {
+
+namespace detail {
+inline std::string diagnostic_path(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+#else
+    return path.native();
+#endif
+}
+} // namespace detail
 
 // =============================================================================
 // Concepts — vocabulary requirements for the template policies/types below
@@ -203,15 +218,19 @@ concept AliasGenerator = requires(G& generator, const std::filesystem::path& pat
  */
 inline bool is_likely_dynamic_library(const std::filesystem::path& library_path) noexcept {
     try {
+#ifdef _WIN32
+        auto extension = library_path.extension().wstring();
+        for (auto& c : extension) {
+            if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+        }
+        return extension == L".dll" || extension == L".ocx";
+#else
         auto filename  = library_path.filename().string();
         auto extension = library_path.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](unsigned char c) { return std::tolower(c); });
 
-#if defined(_WIN32)
-        return extension == ".dll" || extension == ".ocx";
-
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
         return extension == ".dylib" || extension == ".so" || extension == ".bundle";
 
 #elif defined(__linux__) || defined(__unix__) || defined(__unix)
@@ -225,6 +244,7 @@ inline bool is_likely_dynamic_library(const std::filesystem::path& library_path)
                extension == ".dylib"  ||
                extension == ".bundle" ||
                (filename.find(".so.") != std::string::npos);
+#endif
 #endif
     } catch (...) {
         return false;
@@ -268,8 +288,10 @@ struct same_tag_always {
  * Uses the non-throwing `std::filesystem::exists` overload (with an error_code
  * sink) for the existence check, so a permission error or an unconvertible path
  * is reported as "doesn't exist" instead of propagating a `filesystem_error`.
- * The actual load uses `boost::dll::load_mode::append_decorations`, so a bare
- * stem ("foo") and a fully-decorated name ("libfoo.so") both work.
+ * Windows opens the exact discovered DLL and searches for runtime dependencies
+ * in the application and system directories. Admitted DLLs stay mapped until
+ * process exit because host registries can retain module-instantiated types.
+ * On POSIX the loader retains Boost.DLL's decorated-name lookup.
  *
  * `rtld_local` is stated explicitly even though it matches Boost.DLL's POSIX
  * default: it makes the loading semantics a written mechanism rather than an
@@ -303,27 +325,23 @@ inline std::shared_ptr<boost::dll::shared_library> get_library_ref(
     std::error_code exists_ec;
     if (!std::filesystem::exists(target_path, exists_ec)) {
         throw std::runtime_error(
-            std::format("target path doesn't exist: {}", target_path.string())
+            std::format("target path doesn't exist: {}", detail::diagnostic_path(target_path))
         );
     }
 
-    // RTLD_NODELETE where the loader offers it (glibc, musl); a plain 0
-    // widens nothing elsewhere, so the residency rule degrades to "handles
-    // decide" only on platforms without the flag.
-#ifdef RTLD_NODELETE
-    constexpr auto nodelete =
-        static_cast<boost::dll::load_mode::type>(RTLD_NODELETE);
-#else
-    constexpr auto nodelete = boost::dll::load_mode::default_mode;
-#endif
-
     try {
-        auto library_ref = std::make_shared<boost::dll::shared_library>(
-            target_path,
-            boost::dll::load_mode::rtld_local
-                | boost::dll::load_mode::append_decorations
-                | nodelete
-        );
+#ifdef _WIN32
+        auto library_ref = detail::load_windows_plugin(target_path);
+#else
+#ifdef RTLD_NODELETE
+        constexpr auto nodelete = static_cast<boost::dll::load_mode::type>(RTLD_NODELETE);
+#else
+        constexpr auto nodelete = boost::dll::load_mode::default_mode;
+#endif
+        constexpr auto mode = boost::dll::load_mode::rtld_local
+            | boost::dll::load_mode::append_decorations | nodelete;
+        auto library_ref = std::make_shared<boost::dll::shared_library>(target_path, mode);
+#endif
 
         // Admission gate, before any alias is resolved or factory called:
         // the module's toolchain magic block must match this build's own
@@ -339,16 +357,19 @@ inline std::shared_ptr<boost::dll::shared_library> get_library_ref(
         case MagicVerdict::Absent:
         case MagicVerdict::Mismatch:
             throw std::runtime_error(std::format(
-                "{}: {}", target_path.string(), magic_diagnostic
+                "{}: {}", detail::diagnostic_path(target_path), magic_diagnostic
             ));
         }
 
+#ifdef _WIN32
+        detail::pin_windows_plugin(*library_ref);
+#endif
         return library_ref;
     } catch (const std::exception& e) {
         throw std::runtime_error(
             std::format(
                 "failed to load library from: {} due to exception: {}",
-                target_path.string(),
+                detail::diagnostic_path(target_path),
                 e.what()
             )
         );
@@ -400,7 +421,7 @@ FactorySignature* resolve_factory_alias(
             std::format(
                 "symbol or alias name {} not found in library: {}",
                 field,
-                library_ref->location(loc_ec).string()
+                detail::diagnostic_path(library_ref->location(loc_ec))
             )
         );
     }
@@ -415,7 +436,7 @@ FactorySignature* resolve_factory_alias(
         throw std::runtime_error(
             std::format(
                 "library: {} import error: {}",
-                library_ref->location(loc_ec).string(),
+                detail::diagnostic_path(library_ref->location(loc_ec)),
                 e.what()
             )
         );
@@ -527,7 +548,7 @@ std::shared_ptr<ExtensionObject> create_object_from_library(
         throw std::runtime_error(
             std::format(
                 "library: {} import error: {}",
-                library_ref->location(loc_ec).string(),
+                detail::diagnostic_path(library_ref->location(loc_ec)),
                 e.what()
             )
         );
@@ -809,7 +830,7 @@ inline std::vector<std::shared_ptr<ExtensionContext>> verify_after_loaded(
         std::string msg = std::format(
             "extension context: {} from library: {} loaded successfully",
             loaded[i]->name(),
-            library_ref->location(loc_ec).string()
+            detail::diagnostic_path(library_ref->location(loc_ec))
         );
         logging::Logger::info(msg);
         verified_loaded.push_back(std::move(loaded[i]));

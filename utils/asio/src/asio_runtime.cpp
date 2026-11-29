@@ -27,7 +27,5 @@
 
 #define BOOST_ASIO_SEPARATE_COMPILATION
 
-#include <boost/asio/ssl.hpp>  // config + SSL surface (OpenSSL via openssl_iface)
-
 #include <boost/asio/impl/src.hpp>
 #include <boost/asio/ssl/impl/src.hpp>

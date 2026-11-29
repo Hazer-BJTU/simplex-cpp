@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 //
 // responses/stream_handler.hpp — Responses-API SSE stream decoder
 // ===============================================================
@@ -72,7 +74,7 @@ namespace llm::responses {
  * final by design: the consumer half of this layer is ResponsesReader, not
  * a subclass.
  */
-class ResponsesStreamHandler
+class SIMPLEX_RESPONSES_API ResponsesStreamHandler
     : public endpoint::SSEResponseHandler<ResponsesDelta> {
 public:
     explicit ResponsesStreamHandler(

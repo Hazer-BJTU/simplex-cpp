@@ -13,7 +13,7 @@
 # converse() exchange against a loopback server, so this directory needs the
 # test subdirectory gated like every other module.
 # =============================================================================
-add_library(llm_glm MODULE src/glm_plugin.cpp)
+simplex_add_plugin(llm_glm src/glm_plugin.cpp)
 target_include_directories(llm_glm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # PUBLIC, not PRIVATE: this plugin's own public header
 # (include/llm/glm/dialect.hpp) includes the adapter's

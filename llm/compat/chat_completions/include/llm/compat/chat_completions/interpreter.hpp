@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/chat_completions/export.hpp"
+
 #include <utility>
 
 #include <nlohmann/json.hpp>
@@ -11,7 +13,7 @@
 namespace llm::chat_completions {
 
 /** Builds a streaming POST /chat/completions request for one ReAct exchange. */
-class ChatCompletionsInterpreter : public endpoint::ModelRequestInterpreter {
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsInterpreter : public endpoint::ModelRequestInterpreter {
 public:
     explicit ChatCompletionsInterpreter(
         ChatCompletionsDialectPtr dialect = default_dialect())
