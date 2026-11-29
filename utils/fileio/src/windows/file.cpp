@@ -10,6 +10,9 @@
 #include <cstring>
 #include <vector>
 
+extern "C" NTSYSAPI NTSTATUS NTAPI NtSetSecurityObject(
+    HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR);
+
 namespace fileio::win {
 namespace fs = std::filesystem;
 
@@ -136,13 +139,16 @@ void preserve_security(HANDLE source, HANDLE candidate) {
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision{};
     if (!GetSecurityDescriptorControl(sd, &control, &revision)) fail("read editable file DACL control");
-    error = SetSecurityInfo(candidate, SE_FILE_OBJECT, fields | ((control & SE_DACL_PROTECTED)
-        ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION),
-        owner, group, dacl, nullptr);
-    if (error != ERROR_SUCCESS) fail("preserve editable file security", error);
-    // Unprotecting a DACL can reapply inherited ACEs from the current parent.
-    // A moved file can have a different inherited policy. Fail before rename
-    // if Windows assigned different access to the candidate.
+    // SetSecurityInfo recomputes inheritance from the candidate's parent and
+    // can set SE_DACL_AUTO_INHERITED even when the source never had that flag.
+    // Assign the source descriptor to the open file and verify before rename.
+    // NT persists AUTO_INHERITED on assignment when AUTO_INHERIT_REQ is also
+    // set in the input. The request bit is consumed by the assignment.
+    if ((control & SE_DACL_AUTO_INHERITED) &&
+        !SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ))
+        fail("prepare editable file DACL inheritance");
+    const auto status = NtSetSecurityObject(candidate, fields, sd);
+    if (status < 0) fail("preserve editable file security", RtlNtStatusToDosError(status));
     PSID assigned_owner{}, assigned_group{};
     PACL assigned_acl{};
     PSECURITY_DESCRIPTOR assigned{};
@@ -150,7 +156,12 @@ void preserve_security(HANDLE source, HANDLE candidate) {
         &assigned_group, &assigned_acl, nullptr, &assigned);
     if (error != ERROR_SUCCESS) fail("verify replacement security", error);
     LocalMemory assigned_memory(assigned, LocalFree);
-    if (!EqualSid(owner, assigned_owner) || !EqualSid(group, assigned_group) || !same_acl(dacl, assigned_acl))
+    SECURITY_DESCRIPTOR_CONTROL assigned_control{};
+    if (!GetSecurityDescriptorControl(assigned, &assigned_control, &revision))
+        fail("verify replacement DACL control");
+    constexpr auto inheritance = SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED;
+    if (((control ^ assigned_control) & inheritance) || !EqualSid(owner, assigned_owner)
+            || !EqualSid(group, assigned_group) || !same_acl(dacl, assigned_acl))
         fail("replacement would change file ownership or access", ERROR_ACCESS_DENIED);
 
     const auto basic = info<FILE_BASIC_INFO>(source, FileBasicInfo);

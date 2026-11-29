@@ -21,7 +21,9 @@ publication. Crash durability depends on the filesystem and storage device.
 
 An edit records the original file's volume and 128-bit file ID, attributes,
 link count, size and change/write timestamps. It verifies original bytes and
-copies the owner's SID, group and DACL before replacing the entry. Editing
+copies the owner's SID, group and DACL before replacing the entry. The
+replacement preserves ACE order, DACL protection and the auto-inherited flag.
+Editing
 rejects EFS-encrypted files and refuses to publish over additional named data
 streams, including `Zone.Identifier`. Streaming
 verification uses bounded buffers; copying a prefix reads it through a

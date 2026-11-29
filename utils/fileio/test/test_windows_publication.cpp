@@ -13,14 +13,14 @@
 
 namespace fs = std::filesystem;
 namespace {
-std::wstring security(const fs::path& file) {
+std::string security(const fs::path& file) {
     constexpr DWORD fields = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     PSECURITY_DESCRIPTOR sd{};
     BOOST_REQUIRE_EQUAL(GetNamedSecurityInfoW(file.c_str(), SE_FILE_OBJECT, fields,
         nullptr, nullptr, nullptr, nullptr, &sd), ERROR_SUCCESS);
     std::unique_ptr<void, decltype(&LocalFree)> memory(sd, LocalFree);
-    wchar_t* text{};
-    BOOST_REQUIRE(ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, fields, &text, nullptr));
+    char* text{};
+    BOOST_REQUIRE(ConvertSecurityDescriptorToStringSecurityDescriptorA(sd, SDDL_REVISION_1, fields, &text, nullptr));
     std::unique_ptr<void, decltype(&LocalFree)> string(text, LocalFree);
     return text;
 }
@@ -41,7 +41,7 @@ BOOST_FIXTURE_TEST_CASE(sharing_conflict_preserves_old_contents_and_allows_retry
     }
     staged.publish();
     BOOST_CHECK_EQUAL(fileio::read_editable_file(path, 8).bytes, "new");
-    BOOST_CHECK(security(path).find(L"D:P(A;;FA;;;OW)") != std::wstring::npos);
+    BOOST_CHECK(security(path).find("D:P(A;;FA;;;OW)") != std::string::npos);
 }
 
 BOOST_FIXTURE_TEST_CASE(existing_file_checks_content_identity_and_preserves_acl, fileio_test::ScratchDir) {
@@ -54,7 +54,7 @@ BOOST_FIXTURE_TEST_CASE(existing_file_checks_content_identity_and_preserves_acl,
     wrong.bytes[0] = 'X';
     BOOST_CHECK_THROW(fileio::replace_existing_file(path, wrong, "no"), fileio::ReplaceConflict);
     fileio::replace_existing_file(path, initial, "changed");
-    BOOST_CHECK(security(path) == acl);
+    BOOST_CHECK_EQUAL(security(path), acl);
     BOOST_CHECK(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_HIDDEN);
     BOOST_CHECK_THROW(fileio::replace_existing_file(path, initial, "stale"), fileio::ReplaceConflict);
     BOOST_CHECK_EQUAL(fileio::read_editable_file(path, 20).bytes, "changed");
@@ -66,6 +66,29 @@ BOOST_FIXTURE_TEST_CASE(existing_file_checks_content_identity_and_preserves_acl,
     BOOST_CHECK_EQUAL(fileio::read_editable_file(path, 20).bytes, "changed");
     fs::create_hard_link(path, root / "second");
     BOOST_CHECK_THROW((void)fileio::read_editable_file(path, 20), std::system_error);
+}
+
+BOOST_FIXTURE_TEST_CASE(replacement_preserves_dacl_inheritance_modes, fileio_test::ScratchDir) {
+    struct Mode { const char* requested; const char* stored; };
+    const std::string entries = "(A;;FA;;;OW)(A;ID;FR;;;SY)";
+    for (Mode mode : {Mode{"", ""}, Mode{"ARAI", "AI"}, Mode{"P", "P"}, Mode{"PARAI", "PAI"}}) {
+        const auto path = root / (std::string("acl-") + mode.requested);
+        std::ofstream(path) << "before";
+        const auto sddl = std::string("D:") + mode.requested + entries;
+        PSECURITY_DESCRIPTOR sd{};
+        BOOST_REQUIRE(ConvertStringSecurityDescriptorToSecurityDescriptorA(
+            sddl.c_str(), SDDL_REVISION_1, &sd, nullptr));
+        std::unique_ptr<void, decltype(&LocalFree)> descriptor(sd, LocalFree);
+        // Seed the exact ACL independently of the host TEMP directory's policy.
+        BOOST_REQUIRE(SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, sd));
+        const auto original = security(path);
+        BOOST_REQUIRE(original.ends_with(std::string("D:") + mode.stored + entries));
+
+        auto snapshot = fileio::read_editable_file(path, 16);
+        fileio::replace_existing_file(path, snapshot, "after");
+        BOOST_CHECK_EQUAL(security(path), original);
+        BOOST_CHECK_EQUAL(fileio::read_editable_file(path, 16).bytes, "after");
+    }
 }
 
 BOOST_FIXTURE_TEST_CASE(directory_flush_failure_reports_already_published, fileio_test::ScratchDir) {
