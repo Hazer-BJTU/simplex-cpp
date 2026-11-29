@@ -1,7 +1,7 @@
 # Build in a local environment
 
 Use a consistent C++ execution context for the worker and its native plugins.
-The supported reference toolchain is GCC 14.3.0 with C++20. A binary built against
+The Linux reference toolchain is GCC 14.3.0 with C++20. A binary built against
 a newer host glibc is not automatically portable to older machines; use the
 [portable build image](docker.md#portable-release-build) for release artifacts.
 
@@ -38,12 +38,15 @@ Windows CI workflow with the same dependency root, run:
 ```
 
 Each configuration tests the SQLite and YAML wrappers, native dependency
-linkage, file publication, streaming I/O and cross-process locks.
+linkage, file publication, streaming I/O, cross-process locks and native plugin
+loading. Plugin hosts and modules are built in the same configuration. Their
+shared runtime DLLs live in the build's `bin/` directory, alongside the test
+executables. Bundled plugin DLLs live under `bin/plugins/{llm,tools,loop}/`.
 Subsequent runs reuse installed packages. Project
 binaries and CTest logs live in `build-windows-msvc/` for Debug and
 `build-windows-msvc-release/` for Release. Use a fresh
-CMake build tree when changing compilers or dependency roots. The full worker,
-native plugins and Hub lifecycle still require Windows platform work.
+CMake build tree when changing compilers or dependency roots. Full worker and
+Hub lifecycle support is tracked separately.
 
 ### Linux reference environment
 

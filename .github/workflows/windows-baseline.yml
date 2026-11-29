@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   baseline:
-    name: MSVC dependencies and file I/O (Debug and Release)
+    name: MSVC dependencies, file I/O and plugins (Debug and Release)
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
