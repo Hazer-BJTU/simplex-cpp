@@ -3,6 +3,7 @@
 #include "fileio/directory_tree_lock.hpp"
 #include "fileio/session_lock.hpp"
 
+#include <pathcch.h>
 #include <sddl.h>
 #include <format>
 
@@ -33,35 +34,45 @@ win::Handle directory_lease(HANDLE directory, bool exclusive, SECURITY_ATTRIBUTE
     if (!lease.valid()) win::fail("acquire directory lease", error);
     return lease;
 }
+
+win::Handle open_directory(const fs::path& path) {
+    win::Handle file(CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!file.valid()) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return file;
+        if (error == ERROR_SHARING_VIOLATION) busy();
+        win::fail("open directory ancestor", error);
+    }
+    FILE_ATTRIBUTE_TAG_INFO attrs{};
+    if (!GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attrs, sizeof(attrs)))
+        win::fail("inspect directory ancestor");
+    if (!(attrs.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (attrs.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::invalid_argument("directory lock requires ancestors that are ordinary directories");
+    return file;
+}
+
+void release_chain(std::vector<HANDLE>& handles) noexcept {
+    // Drop descendant pins while their ancestors still have shared leases.
+    while (!handles.empty()) {
+        CloseHandle(handles.back());
+        handles.pop_back();
+    }
+}
 }
 
 DirectoryTreeLock::DirectoryTreeLock(const fs::path& directory) {
     if (!directory.is_absolute() || directory != directory.lexically_normal() ||
         directory.native().find(L'\0') != std::wstring::npos)
         throw std::invalid_argument("directory lock requires a normalized absolute path");
-    std::vector<win::Handle> directories;
-    auto current = directory.root_path();
-    auto remaining = directory.relative_path();
-    auto part = remaining.begin();
-    for (;;) {
-        win::Handle file(CreateFileW(current.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (!file.valid()) {
-            const auto error = GetLastError();
-            if (error == ERROR_FILE_NOT_FOUND && !directories.empty()) break;
-            if (error == ERROR_SHARING_VIOLATION) busy();
-            win::fail("open directory ancestor", error);
-        }
-        FILE_ATTRIBUTE_TAG_INFO attrs{};
-        if (!GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attrs, sizeof(attrs)))
-            win::fail("inspect directory ancestor");
-        if (!(attrs.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (attrs.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-            throw std::invalid_argument("directory lock requires ancestors that are ordinary directories");
-        directories.push_back(std::move(file));
-        if (part == remaining.end() || part->empty()) break;
-        win::require_leaf(part->native());
-        current /= *part++;
-    }
+    auto path = directory;
+    path.make_preferred();
+    PCWSTR root_end{};
+    if (FAILED(PathCchSkipRoot(path.c_str(), &root_end)))
+        throw std::invalid_argument("directory lock requires a complete Windows filesystem root");
+    fs::path current(path.c_str(), root_end);
+    const fs::path remaining(root_end);
 
     PSECURITY_DESCRIPTOR sd{};
     // Cooperating accounts may open an existing reader object across logon sessions.
@@ -69,15 +80,39 @@ DirectoryTreeLock::DirectoryTreeLock(const fs::path& directory) {
             SDDL_REVISION_1, &sd, nullptr)) win::fail("create directory lease security");
     std::unique_ptr<void, decltype(&LocalFree)> memory(sd, LocalFree);
     SECURITY_ATTRIBUTES access{sizeof(access), sd, FALSE};
-    std::vector<win::Handle> leases;
-    for (std::size_t i = 0; i < directories.size(); ++i)
-        leases.push_back(directory_lease(directories[i].get(), i + 1 == directories.size(), access));
-    handles_.reserve(directories.size() + leases.size());
-    for (auto& file : directories) handles_.push_back(file.release());
-    for (auto& lease : leases) handles_.push_back(lease.release());
+    try {
+        auto file = open_directory(current);
+        if (!file.valid()) win::fail("open directory root", ERROR_PATH_NOT_FOUND);
+        auto part = remaining.begin();
+        for (;;) {
+            const bool last = part == remaining.end() || part->empty();
+            auto lease = directory_lease(file.get(), last, access);
+            win::Handle child;
+            if (!last) {
+                win::require_leaf(part->native());
+                current /= *part++;
+                child = open_directory(current);
+                if (!child.valid()) {
+                    // Convert this deepest existing ancestor to exclusive. If
+                    // another creator filled the gap, let the caller retry.
+                    lease = win::Handle{};
+                    lease = directory_lease(file.get(), true, access);
+                    if (open_directory(current).valid()) busy();
+                }
+            }
+            handles_.insert(handles_.end(), {file.get(), lease.get()});
+            file.release();
+            lease.release();
+            if (!child.valid()) break;
+            file = std::move(child);
+        }
+    } catch (...) {
+        release_chain(handles_);
+        throw;
+    }
 }
 DirectoryTreeLock::~DirectoryTreeLock() {
-    for (auto it = handles_.rbegin(); it != handles_.rend(); ++it) CloseHandle(*it);
+    release_chain(handles_);
 }
 
 SessionLock::SessionLock(const fs::path& path, Mode mode) {

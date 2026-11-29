@@ -25,8 +25,11 @@ verification uses bounded buffers; copying a prefix reads it through a
 separate handle to preserve the scan cursor.
 
 Session leases use a nonblocking byte-range lock on a stable file. Directory
-leases pin ordinary ancestors and reject reparse points. Processes coordinate
-through named Windows kernel objects keyed by volume and directory ID.
+locking starts at the volume root and takes each ancestor's shared lease before
+opening its child. An exclusive owner can therefore remove descendants during
+contention. The deepest existing directory is locked exclusively. Both drive
+paths and their extended-length spellings use the same volume and directory
+IDs for the named kernel objects. Reparse points are rejected.
 Readers share one event. An exclusive holder creates a mutex in the same
 namespace and requires the name to be unused. Closing the last handle,
 including on process exit, releases the lease. The scheme coordinates

@@ -4,10 +4,13 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/process/process.hpp>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -18,6 +21,10 @@ static int probe(std::string_view mode, const fs::path& path) {
     try {
         if (mode == "tree") {
             fileio::DirectoryTreeLock lock(fs::absolute(path));
+#ifdef _WIN32
+        } else if (mode == "extended-tree") {
+            fileio::DirectoryTreeLock lock(LR"(\\?\)" + fs::absolute(path).native());
+#endif
         } else {
             fileio::SessionLock lock(path, mode == "shared" ? fileio::SessionLock::Mode::Shared
                                                            : fileio::SessionLock::Mode::Exclusive);
@@ -31,6 +38,14 @@ static int probe(std::string_view mode, const fs::path& path) {
 }
 
 int main(int argc, char** argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "contend") {
+        if (probe("tree", argv[2]) != busy) return 1;
+        fs::create_directory("contender-ready");
+        do {
+            if (probe("tree", argv[2]) != busy) return 1;
+        } while (!fs::exists("deletion-done"));
+        return 0;
+    }
     if (argc == 3) return probe(argv[1], argv[2]);
     const auto executable = boost::dll::program_location();
     const auto previous = fs::current_path();
@@ -73,6 +88,40 @@ int main(int argc, char** argv) try {
         check("tree", "b", 0);
     }
     check("tree", "a", 0);
+    {
+        fileio::DirectoryTreeLock owner(fs::absolute("a"));
+        const std::string target = "a/victim/child/grandchild";
+        fs::create_directories(target);
+        bp::process contender(io, bp::v2::filesystem::path(executable.native()),
+            std::vector<std::string>{"contend", target});
+        while (!fs::exists("contender-ready")) {
+            if (!contender.running()) throw std::runtime_error("contender exited before its first busy result");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (int i = 0; i < 64; ++i) {
+            if (fs::remove_all("a/victim") != 3) throw std::runtime_error("incomplete removal by lock owner");
+            fs::create_directories(target);
+        }
+        fs::create_directory("deletion-done");
+        if (contender.wait() != 0) throw std::runtime_error("contender did not consistently report busy");
+
+        // Detect descent even when the scheduler never overlaps two opens:
+        // the ancestor lease must win before inspecting the non-directory.
+        std::ofstream("a/plain-file") << "data";
+        check("tree", "a/plain-file", busy);
+    }
+#ifdef _WIN32
+    check("extended-tree", "a", 0);
+    {
+        fileio::DirectoryTreeLock ordinary(fs::absolute("a"));
+        check("extended-tree", "a", busy);
+    }
+    {
+        fileio::DirectoryTreeLock extended(LR"(\\?\)" + fs::absolute("a").native());
+        check("tree", "a", busy);
+        check("tree", "b", 0);
+    }
+#endif
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
