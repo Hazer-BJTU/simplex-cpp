@@ -3,7 +3,7 @@
 #include "fileio/atomic_write.hpp"
 #include "fileio/cancellation.hpp"
 
-#include "posix_identity.hpp"
+#include "replacement_compare.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -24,95 +24,6 @@ namespace {
 
 constexpr std::size_t kMinBufferBytes = 4;
 constexpr std::size_t kMaxBufferBytes = 1024 * 1024;
-// FileWork executes on pthreads, whose default stack may be only 128 KiB
-// (musl). Keep these fixed-size IO buffers on the heap: two comparison buffers
-// alone would otherwise consume that entire stack before caller/Asio frames.
-constexpr std::size_t kCompareChunk = 64 * 1024;
-
-/** Read from both descriptors and require identical bytes. */
-void compare_exact(
-    int left, int right, std::uintmax_t bytes, std::uintmax_t base,
-    SourceObserver* observer, std::stop_token stop)
-{
-    std::vector<char> first(kCompareChunk);
-    std::vector<char> second(kCompareChunk);
-    std::uintmax_t compared = 0;
-    while (compared < bytes) {
-        check_cancelled(stop);
-        const auto want = static_cast<std::size_t>(
-            std::min<std::uintmax_t>(first.size(), bytes - compared));
-        const auto left_count = detail::read_some(left, first.data(), want);
-        const auto right_count = detail::read_some(right, second.data(), want);
-        if (left_count != right_count || left_count == 0) {
-            throw ReplaceConflict("file changed before replacement");
-        }
-        if (std::memcmp(first.data(), second.data(), left_count) != 0) {
-            throw ReplaceConflict("file contents changed before replacement");
-        }
-        if (observer != nullptr) {
-            observer->observe(base + compared, {first.data(), left_count});
-        }
-        compared += left_count;
-    }
-}
-
-/** Require `bytes` bytes of `descriptor` to equal `expected`. */
-void compare_expected(
-    int descriptor, std::uintmax_t bytes, std::string_view expected, std::stop_token stop)
-{
-    std::vector<char> chunk(kCompareChunk);
-    std::uintmax_t consumed = 0;
-    while (consumed < bytes) {
-        check_cancelled(stop);
-        const auto want = static_cast<std::size_t>(
-            std::min<std::uintmax_t>(chunk.size(), bytes - consumed));
-        const auto count = detail::read_some(descriptor, chunk.data(), want);
-        if (count == 0 ||
-            std::memcmp(chunk.data(), expected.data() + consumed, count) != 0) {
-            throw ReplaceConflict("matched region changed before replacement");
-        }
-        consumed += count;
-    }
-}
-
-/** Require both descriptors to end together with identical remaining bytes. */
-void compare_to_end(
-    int left, int right, std::uintmax_t base, SourceObserver* observer, std::stop_token stop)
-{
-    std::vector<char> first(kCompareChunk);
-    std::vector<char> second(kCompareChunk);
-    std::uintmax_t compared = 0;
-    for (;;) {
-        check_cancelled(stop);
-        const auto left_count = detail::read_some(left, first.data(), first.size());
-        const auto right_count = detail::read_some(right, second.data(), second.size());
-        if (left_count != right_count) {
-            throw ReplaceConflict("file length changed before replacement");
-        }
-        if (left_count == 0) return;
-        if (std::memcmp(first.data(), second.data(), left_count) != 0) {
-            throw ReplaceConflict("file contents changed before replacement");
-        }
-        if (observer != nullptr) observer->observe(base + compared, {first.data(), left_count});
-        compared += left_count;
-    }
-}
-
-/** Discard exactly `bytes` bytes from one descriptor. */
-void skip_bytes(int descriptor, std::uintmax_t bytes, std::stop_token stop)
-{
-    std::vector<char> chunk(kCompareChunk);
-    std::uintmax_t skipped = 0;
-    while (skipped < bytes) {
-        check_cancelled(stop);
-        const auto want = static_cast<std::size_t>(
-            std::min<std::uintmax_t>(chunk.size(), bytes - skipped));
-        const auto count = detail::read_some(descriptor, chunk.data(), want);
-        if (count == 0) throw ReplaceConflict("replacement region is missing");
-        skipped += count;
-    }
-}
-
 } // namespace
 
 StagedReplacement::StagedReplacement(
@@ -261,7 +172,7 @@ void StagedReplacement::copy_prefix(std::uintmax_t bytes)
     while (copied < bytes) {
         check_cancelled(stop_);
         const auto want = static_cast<std::size_t>(
-            std::min<std::uintmax_t>(bytes - copied, kCompareChunk));
+            std::min<std::uintmax_t>(bytes - copied, detail::kCompareChunk));
         auto offset = static_cast<off_t>(copied);
         const auto count = ::copy_file_range(source_, &offset, candidate_, nullptr, want, 0);
         if (count > 0) {
@@ -275,7 +186,7 @@ void StagedReplacement::copy_prefix(std::uintmax_t bytes)
     if (copied < bytes) {
         // Fallback for filesystems without copy_file_range; pread keeps the
         // source scan position untouched.
-        std::vector<char> chunk(kCompareChunk);
+        std::vector<char> chunk(detail::kCompareChunk);
         while (copied < bytes) {
             check_cancelled(stop_);
             const auto want = static_cast<std::size_t>(
@@ -299,7 +210,7 @@ void StagedReplacement::write(std::string_view bytes)
     ensure_candidate();
     while (!bytes.empty()) {
         check_cancelled(stop_);
-        const auto count = std::min(bytes.size(), kCompareChunk);
+        const auto count = std::min(bytes.size(), detail::kCompareChunk);
         detail::write_all(candidate_, bytes.substr(0, count));
         candidate_bytes_ += count;
         bytes.remove_prefix(count);
@@ -364,10 +275,10 @@ void StagedReplacement::verify_against_source(
     confirm_source_unchanged(reopened.get());
 
     detail::Descriptor candidate(detail::open_source(temporary_path_));
-    compare_exact(reopened.get(), candidate.get(), match_byte, 0, observer, stop_);
-    skip_bytes(candidate.get(), replaced, stop_);
-    compare_expected(reopened.get(), matched_source.size(), matched_source, stop_);
-    compare_to_end(reopened.get(), candidate.get(), match_byte + matched_source.size(),
+    detail::compare_exact(reopened.get(), candidate.get(), match_byte, 0, observer, stop_);
+    detail::skip_bytes(candidate.get(), replaced, stop_);
+    detail::compare_expected(reopened.get(), matched_source.size(), matched_source, stop_);
+    detail::compare_to_end(reopened.get(), candidate.get(), match_byte + matched_source.size(),
                    observer, stop_);
 
     struct stat after {};

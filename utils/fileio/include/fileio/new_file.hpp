@@ -1,4 +1,6 @@
 #pragma once
+
+#include "fileio/export.hpp"
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -9,7 +11,7 @@ namespace fileio {
  * a storage executor. The opened directory pins publication and cleanup even
  * when its pathname changes. Destruction removes unpublished temporary data.
  */
-class NewFile {
+class SIMPLEX_FILEIO_API NewFile {
 public:
     explicit NewFile(const std::filesystem::path& destination);
     ~NewFile();

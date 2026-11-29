@@ -1,5 +1,10 @@
 #define BOOST_TEST_MODULE FileioStreaming
 #include <boost/test/unit_test.hpp>
+#include "scratch.hpp"
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "fileio/streaming.hpp"
 
@@ -8,28 +13,11 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace {
 namespace fs = std::filesystem;
 
-struct Scratch {
-    fs::path root;
-
-    Scratch()
-    {
-        auto pattern = (fs::temp_directory_path() / "simplex-stream-XXXXXX").string();
-        const auto directory = ::mkdtemp(pattern.data());
-        if (!directory) throw std::runtime_error("cannot create streaming test directory");
-        root = directory;
-    }
-
-    ~Scratch()
-    {
-        std::error_code ignored;
-        fs::remove_all(root, ignored);
-    }
+struct Scratch : fileio_test::ScratchDir {
 
     fs::path write(const std::string& bytes) const
     {
@@ -87,10 +75,12 @@ BOOST_FIXTURE_TEST_CASE(non_regular_targets_and_missing_paths_throw, Scratch)
     const auto path = write("data");
     BOOST_CHECK_THROW((void)fileio::SequentialFile::open(root), std::system_error);
     BOOST_CHECK_THROW((void)fileio::SequentialFile::open(root / "missing"), std::system_error);
+#ifndef _WIN32
     BOOST_REQUIRE(::mkfifo((root / "fifo").c_str(), 0600) == 0);
     BOOST_CHECK_THROW((void)fileio::SequentialFile::open(root / "fifo"), std::system_error);
+#endif
 
-    fs::create_symlink(path, root / "link");
+    if (!fileio_test::make_symlink(path, root / "link")) return;
     auto file = fileio::SequentialFile::open(root / "link", 4);
     BOOST_TEST(drain(file) == "data");
 }

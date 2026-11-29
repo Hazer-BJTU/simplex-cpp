@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -34,7 +36,7 @@ inline constexpr std::size_t kStreamBufferBytes = 64 * 1024;
  * an embedded NUL in the path throws std::invalid_argument. Memory use is the
  * fixed buffer plus caller state and never scales with file size.
  */
-class SequentialFile {
+class SIMPLEX_FILEIO_API SequentialFile {
 public:
     /**
      * Open `path` for one bounded scan.
@@ -64,11 +66,14 @@ public:
     [[nodiscard]] const FileIdentity& identity() const noexcept;
 
 private:
+#ifdef _WIN32
+    SequentialFile(void* handle, FileIdentity identity, std::size_t buffer_bytes);
+    void* handle_;
+#else
     SequentialFile(int descriptor, FileIdentity identity, std::size_t buffer_bytes);
-
-    [[nodiscard]] std::string_view fill();
-
     int descriptor_ = -1;
+    [[nodiscard]] std::string_view fill();
+#endif
     FileIdentity identity_;
     std::vector<char> buffer_;
     std::uintmax_t observed_bytes_ = 0;

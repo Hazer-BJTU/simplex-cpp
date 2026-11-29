@@ -1,5 +1,6 @@
 #define BOOST_TEST_MODULE FileioPaths
 #include <boost/test/unit_test.hpp>
+#include "scratch.hpp"
 
 #include "fileio/child_path.hpp"
 #include "fileio/directory_tree_lock.hpp"
@@ -9,28 +10,12 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
 namespace {
 
-/** Each test owns a private tree and restores permissions before cleanup. */
-struct Scratch {
-    fs::path root;
-    Scratch() {
-        std::string pattern = (fs::temp_directory_path() / "simplex-fileio-XXXXXX").string();
-        const auto* created = ::mkdtemp(pattern.data());
-        if (!created) throw std::runtime_error("mkdtemp failed");
-        root = created;
-    }
-    ~Scratch() {
-        std::error_code ignored;
-        fs::permissions(root, fs::perms::owner_all, fs::perm_options::add, ignored);
-        fs::remove_all(root, ignored);
-    }
-};
+using Scratch = fileio_test::ScratchDir;
 
 }
 
@@ -54,7 +39,7 @@ BOOST_FIXTURE_TEST_CASE(directory_tree_lock_names_a_symlinked_ancestor, Scratch)
     const auto real = root / "real";
     fs::create_directories(real / "child");
     const auto link = root / "link";
-    fs::create_directory_symlink(real, link);
+    if (!fileio_test::make_symlink(real, link, true)) return;
     const auto target = link / "child";
     BOOST_CHECK_EXCEPTION(fileio::DirectoryTreeLock lock(target), std::invalid_argument,
         [](const auto& error) {
@@ -65,8 +50,9 @@ BOOST_FIXTURE_TEST_CASE(directory_tree_lock_names_a_symlinked_ancestor, Scratch)
 BOOST_FIXTURE_TEST_CASE(shared_session_lock_opens_a_read_only_file, Scratch) {
     const auto lock = root / "session.lock";
     { std::ofstream(lock) << ""; }
-    BOOST_REQUIRE(::chmod(lock.c_str(), 0444) == 0);
+    fs::permissions(lock, fs::perms::owner_read, fs::perm_options::replace);
     BOOST_CHECK_NO_THROW(fileio::SessionLock reader(lock, fileio::SessionLock::Mode::Shared));
+    fs::permissions(lock, fs::perms::owner_write, fs::perm_options::add);
 }
 
 BOOST_FIXTURE_TEST_CASE(shared_session_lock_blocks_exclusive_ownership, Scratch) {
