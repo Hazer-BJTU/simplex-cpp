@@ -47,17 +47,35 @@ if (-not (Test-Path -LiteralPath (Join-Path $toolRoot 'vcpkg.exe'))) {
 
 Push-Location -LiteralPath $projectRoot
 $originalCodePage = (chcp.com) -replace '\D', ''
+$previousDownloads = $env:VCPKG_DOWNLOADS
+$previousBinaryCache = $env:VCPKG_DEFAULT_BINARY_CACHE
 try {
     # CMake probes cl /showIncludes using the console code page. Match Ninja's
     # UTF-8 output so localized compiler messages produce header dependencies.
     Invoke-Checked chcp.com @('65001')
+    $deps = $env:SIMPLEX_DEPS.Replace('\', '/')
+    $env:VCPKG_DOWNLOADS = Join-Path $deps 'downloads'
+    $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $deps 'binary-cache'
+    $configureArgs = @(
+        '-S', $projectRoot, '-G', 'Ninja'
+        '-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl'
+        "-DCMAKE_TOOLCHAIN_FILE=$deps/vcpkg/scripts/buildsystems/vcpkg.cmake"
+        "-DVCPKG_MANIFEST_DIR=$PSScriptRoot"
+        "-DVCPKG_INSTALLED_DIR=$deps/installed"
+        '-DVCPKG_TARGET_TRIPLET=x64-windows-simplex', '-DVCPKG_HOST_TRIPLET=x64-windows'
+        "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=$deps/buildtrees;--x-packages-root=$deps/packages"
+    )
+    $tests = @('test_sqlite', 'test_yaml_json', 'test_windows_dependencies')
+    $testFilter = '^(' + ($tests -join '|') + ')$'
     foreach ($buildType in $Configuration) {
-        $suffix = if ($buildType -eq 'Release') { '-release' } else { '' }
-        Invoke-Checked cmake @('--preset', "windows-msvc$suffix")
-        Invoke-Checked cmake @('--build', '--preset', "windows-dependencies$suffix")
-        Invoke-Checked ctest @('--preset', "windows-dependencies$suffix")
+        $buildDir = if ($buildType -eq 'Release') { 'build-windows-msvc-release' } else { 'build-windows-msvc' }
+        Invoke-Checked cmake ($configureArgs + @('-B', $buildDir, "-DCMAKE_BUILD_TYPE=$buildType"))
+        Invoke-Checked cmake (@('--build', $buildDir, '--target') + $tests)
+        Invoke-Checked ctest @('--test-dir', $buildDir, '-R', $testFilter, '--output-on-failure', '--no-tests=error', '--timeout', '120')
     }
 } finally {
+    $env:VCPKG_DOWNLOADS = $previousDownloads
+    $env:VCPKG_DEFAULT_BINARY_CACHE = $previousBinaryCache
     if ($originalCodePage) { chcp.com $originalCodePage | Out-Null }
     Pop-Location
 }

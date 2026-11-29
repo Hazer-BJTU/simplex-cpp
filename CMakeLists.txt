@@ -27,7 +27,7 @@ cmake_minimum_required(VERSION 3.20)
 # The project targets g++-14. Pin it here so a bare `cmake ..` picks the right
 # compiler without requiring -DCMAKE_CXX_COMPILER on the command line. This
 # must be set before project() to take effect.
-if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX} AND NOT CMAKE_TOOLCHAIN_FILE)
+if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER)
     set(CMAKE_CXX_COMPILER g++-14)
 endif()
 # SQLite's amalgamation is C. Toolchain files and explicit compiler selections

@@ -30,30 +30,17 @@ The custom triplet builds yaml-cpp 0.9.0 and json-schema-validator 2.4.1
 statically with the shared MSVC runtime. The SQLite port supplies the original
 3.54.0 amalgamation to the project's existing source checks and FTS5 build.
 
-The script defaults to Debug. Pass `-Configuration Debug,Release` to run the
-same two configurations as the manual Windows CI workflow. Each builds the
-SQLite and YAML wrappers and runs their tests alongside a dependency linkage
-test. Subsequent runs reuse the installed packages. To repeat individual steps
-in an x64 Developer PowerShell, set `SIMPLEX_DEPS` to the same dependency root
-and run:
+The script defaults to Debug. To reproduce both configurations of the manual
+Windows CI workflow with the same dependency root, run:
 
 ```powershell
-chcp.com 65001
-cmake --preset windows-msvc
-cmake --build --preset windows-dependencies
-ctest --preset windows-dependencies
+.\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp') -Configuration Debug,Release
 ```
 
-The UTF-8 console code page lets Ninja track headers with localized MSVC
-diagnostics. For a Release check, use a separate build tree:
-
-```powershell
-cmake --preset windows-msvc-release
-cmake --build --preset windows-dependencies-release
-ctest --preset windows-dependencies-release
-```
-
-Project binaries and CTest logs live in `build-windows-msvc/`. Use a fresh
+Each configuration builds and tests the SQLite and YAML wrappers and runs a
+dependency linkage test. Subsequent runs reuse installed packages. Project
+binaries and CTest logs live in `build-windows-msvc/` for Debug and
+`build-windows-msvc-release/` for Release. Use a fresh
 CMake build tree when changing compilers or dependency roots. The full worker,
 native plugins and Hub lifecycle still require Windows platform work.
 
