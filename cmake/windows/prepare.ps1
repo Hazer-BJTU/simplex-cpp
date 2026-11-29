@@ -65,7 +65,11 @@ try {
         '-DVCPKG_TARGET_TRIPLET=x64-windows-simplex', '-DVCPKG_HOST_TRIPLET=x64-windows'
         "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=$deps/buildtrees;--x-packages-root=$deps/packages"
     )
-    $tests = @('test_sqlite', 'test_yaml_json', 'test_windows_dependencies')
+    $tests = @(
+        'test_sqlite', 'test_yaml_json', 'test_windows_dependencies',
+        'test_atomic_write', 'test_base64', 'test_fileio_paths', 'test_fileio_streaming',
+        'test_staged_replace', 'test_fileio_lock_process'
+    )
     $testFilter = '^(' + ($tests -join '|') + ')$'
     foreach ($buildType in $Configuration) {
         $buildDir = if ($buildType -eq 'Release') { 'build-windows-msvc-release' } else { 'build-windows-msvc' }

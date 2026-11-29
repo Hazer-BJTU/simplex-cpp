@@ -37,8 +37,9 @@ Windows CI workflow with the same dependency root, run:
 .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp') -Configuration Debug,Release
 ```
 
-Each configuration builds and tests the SQLite and YAML wrappers and runs a
-dependency linkage test. Subsequent runs reuse installed packages. Project
+Each configuration tests the SQLite and YAML wrappers, native dependency
+linkage, file publication, streaming I/O and cross-process locks.
+Subsequent runs reuse installed packages. Project
 binaries and CTest logs live in `build-windows-msvc/` for Debug and
 `build-windows-msvc-release/` for Release. Use a fresh
 CMake build tree when changing compilers or dependency roots. The full worker,

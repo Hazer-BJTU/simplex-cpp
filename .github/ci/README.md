@@ -21,8 +21,9 @@ Ordinary PR/main CI and release workflows run independently of it.
 One standard Windows Server 2025 x64 runner builds and tests both Debug and
 Release. The `use_cache` input defaults to true and caches compiled vcpkg
 packages for the runner image and dependency recipes. Clear it to exercise a
-cold build. Every run checks out the selected revision and builds the three
-dependency tests. See the [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
+cold build. Each run checks out the selected revision and runs the dependency
+and file I/O suites, including cross-process locking. See the
+[local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
 ## Separate manual musl validation
 
