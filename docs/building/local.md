@@ -7,6 +7,56 @@ a newer host glibc is not automatically portable to older machines; use the
 
 ## Dependencies
 
+### Windows x64 dependency build
+
+From PowerShell in the checkout, run the following with Git, CMake 3.20+,
+Ninja, MSVC x64 Build Tools and the Windows SDK installed:
+
+```powershell
+.\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp')
+```
+
+Choose a writable, project-specific directory on any drive. Omitting the
+argument uses `SIMPLEX_DEPS` if set, otherwise `.local-deps/windows` in the
+checkout. The script activates the x64 developer environment and bootstraps
+vcpkg at the manifest's pinned commit. Git and vcpkg inherit proxy settings
+from the invoking process, including `HTTPS_PROXY` and `HTTP_PROXY`.
+
+The dependency root contains `vcpkg/` (tool and registry), `downloads/`
+(source archives and build tools), `binary-cache/` (compiled packages),
+`buildtrees/`, `packages/` and `installed/`. The Windows manifest selects
+Boost 1.91.0 shared libraries, OpenSSL 3 and nlohmann/json 3.12.0.
+The custom triplet builds yaml-cpp 0.9.0 and json-schema-validator 2.4.1
+statically with the shared MSVC runtime. The SQLite port supplies the original
+3.54.0 amalgamation to the project's existing source checks and FTS5 build.
+
+The script configures the project, builds the SQLite and YAML wrappers and
+runs their tests alongside a dependency linkage test. Subsequent runs reuse
+the installed packages. To repeat individual steps in an x64 Developer
+PowerShell, set `SIMPLEX_DEPS` to the same dependency root and run:
+
+```powershell
+chcp.com 65001
+cmake --preset windows-msvc
+cmake --build --preset windows-dependencies
+ctest --preset windows-dependencies
+```
+
+The UTF-8 console code page lets Ninja track headers with localized MSVC
+diagnostics. For a Release check, use a separate build tree:
+
+```powershell
+cmake --preset windows-msvc -B build-windows-msvc-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-windows-msvc-release --target test_sqlite test_yaml_json test_windows_dependencies
+ctest --test-dir build-windows-msvc-release -R '^(test_sqlite|test_yaml_json|test_windows_dependencies)$' --output-on-failure --no-tests=error
+```
+
+Project binaries and CTest logs live in `build-windows-msvc/`. Use a fresh
+CMake build tree when changing compilers or dependency roots. The full worker,
+native plugins and Hub lifecycle still require Windows platform work.
+
+### Linux reference environment
+
 | Dependency | Reference version / requirement |
 | --- | --- |
 | CMake | 3.20 or newer |

@@ -1,0 +1,6 @@
+{
+  "name": "simplex-sqlite-source",
+  "version": "3.54.0",
+  "description": "Pinned SQLite amalgamation for the Simplex SQLite runtime",
+  "license": "blessing"
+}

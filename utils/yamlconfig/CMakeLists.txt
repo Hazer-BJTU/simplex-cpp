@@ -45,10 +45,16 @@
 add_library(yamlconfig_lib SHARED src/yaml_json.cpp)
 target_include_directories(yamlconfig_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_target_properties(yamlconfig_lib PROPERTIES OUTPUT_NAME yamlconfig)
-target_link_libraries(yamlconfig_lib PRIVATE simplex_thirdparty_iface yaml-cpp)
-target_link_options(yamlconfig_lib PRIVATE "LINKER:--exclude-libs,ALL")
+target_link_libraries(yamlconfig_lib PRIVATE simplex_thirdparty_iface)
+if(WIN32)
+    find_package(yaml-cpp 0.9.0 EXACT CONFIG REQUIRED)
+    target_link_libraries(yamlconfig_lib PRIVATE yaml-cpp::yaml-cpp)
+else()
+    target_link_libraries(yamlconfig_lib PRIVATE yaml-cpp)
+    target_link_options(yamlconfig_lib PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
 target_compile_options(yamlconfig_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
+    $<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-g -Wall -Wextra -O0>
 )
 if(LTO_SUPPORT)
     set_target_properties(yamlconfig_lib PROPERTIES

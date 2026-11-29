@@ -1,0 +1,11 @@
+{
+  "name": "json-schema-validator",
+  "version": "2.4.1",
+  "description": "Draft 7 validator for nlohmann/json",
+  "license": "MIT",
+  "dependencies": [
+    "nlohmann-json",
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true }
+  ]
+}

@@ -27,12 +27,12 @@ cmake_minimum_required(VERSION 3.20)
 # The project targets g++-14. Pin it here so a bare `cmake ..` picks the right
 # compiler without requiring -DCMAKE_CXX_COMPILER on the command line. This
 # must be set before project() to take effect.
-if(NOT CMAKE_CXX_COMPILER)
+if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX} AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_CXX_COMPILER g++-14)
 endif()
 # SQLite's amalgamation is C. Toolchain files and explicit compiler selections
 # still take precedence over the local GCC 14 default.
-if(NOT CMAKE_C_COMPILER AND NOT DEFINED ENV{CC} AND NOT CMAKE_TOOLCHAIN_FILE)
+if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_C_COMPILER AND NOT DEFINED ENV{CC} AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_C_COMPILER gcc-14)
 endif()
 
@@ -65,18 +65,19 @@ if(SIMPLEX_ENABLE_LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
-set(SIMPLEX_RELEASE_OPTIMIZATION "-Os" CACHE STRING
-    "Release optimization level (-O3 or -Os)")
-set_property(CACHE SIMPLEX_RELEASE_OPTIMIZATION PROPERTY STRINGS "-O3" "-Os")
-if(NOT SIMPLEX_RELEASE_OPTIMIZATION MATCHES "^-O(3|s)$")
-    message(FATAL_ERROR
-        "SIMPLEX_RELEASE_OPTIMIZATION must be -O3 or -Os")
+if(MSVC)
+    # UTF-8 literals and the standard __cplusplus value are used in our headers.
+    add_compile_options(/utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+else()
+    set(SIMPLEX_RELEASE_OPTIMIZATION "-Os" CACHE STRING
+        "Release optimization level (-O3 or -Os)")
+    set_property(CACHE SIMPLEX_RELEASE_OPTIMIZATION PROPERTY STRINGS "-O3" "-Os")
+    if(NOT SIMPLEX_RELEASE_OPTIMIZATION MATCHES "^-O(3|s)$")
+        message(FATAL_ERROR "SIMPLEX_RELEASE_OPTIMIZATION must be -O3 or -Os")
+    endif()
+    # Override CMake's default -O3 for all Release targets.
+    add_compile_options($<$<CONFIG:Release>:${SIMPLEX_RELEASE_OPTIMIZATION}>)
 endif()
-# CMake's built-in Release flags include -O3 and -DNDEBUG. Append the chosen
-# optimization level after them for every target, including targets that never
-# declared their own compile options. Module-level Release flag duplicates are
-# deliberately absent so they cannot override this choice.
-add_compile_options($<$<CONFIG:Release>:${SIMPLEX_RELEASE_OPTIMIZATION}>)
 
 # ---- Language standard (shared) --------------------------------------------
 set(CMAKE_CXX_STANDARD 20)
@@ -110,10 +111,15 @@ if(NOT SIMPLEX_THIRDPARTY_DIR)
 endif()
 
 add_library(simplex_thirdparty_iface INTERFACE)
-target_include_directories(simplex_thirdparty_iface INTERFACE
-    "${SIMPLEX_THIRDPARTY_DIR}/include")
-target_link_directories(simplex_thirdparty_iface INTERFACE
-    "${SIMPLEX_THIRDPARTY_DIR}/libs")
+if(WIN32)
+    find_package(nlohmann_json 3.12.0 EXACT CONFIG REQUIRED)
+    target_link_libraries(simplex_thirdparty_iface INTERFACE nlohmann_json::nlohmann_json)
+else()
+    target_include_directories(simplex_thirdparty_iface INTERFACE
+        "${SIMPLEX_THIRDPARTY_DIR}/include")
+    target_link_directories(simplex_thirdparty_iface INTERFACE
+        "${SIMPLEX_THIRDPARTY_DIR}/libs")
+endif()
 
 # ---- Shared dependency: OpenSSL ---------------------------------------------
 # Used by modules that need TLS/SSL connectivity (HTTPS clients, secure IPC,
@@ -140,7 +146,11 @@ target_link_libraries(openssl_iface INTERFACE OpenSSL::SSL OpenSSL::Crypto)
 # its own private copy of the compiled components again.
 set(Boost_USE_STATIC_LIBS OFF)
 
-find_package(Boost REQUIRED COMPONENTS unit_test_framework filesystem process program_options)
+if(WIN32)
+    # The Windows dependency manifest installs Boost's own component packages.
+    set(_simplex_boost_lookup 1.91.0 EXACT CONFIG)
+endif()
+find_package(Boost ${_simplex_boost_lookup} REQUIRED COMPONENTS unit_test_framework filesystem process program_options)
 
 # Boost.DLL is header-only (no compiled component / CMake config), but it
 # depends on Boost.Filesystem, Boost.System and, on Linux, libdl. Bundle those
@@ -251,6 +261,10 @@ add_subdirectory(persistence)
 # Worker runtime and the public simplex command router.
 add_subdirectory(manager)
 add_subdirectory(core)
+
+if(WIN32 AND BUILD_TESTS)
+    add_subdirectory(cmake/windows/test)
+endif()
 
 # ---- Release install rules --------------------------------------------------
 # Included AFTER every add_subdirectory() above: it derives the release set by
