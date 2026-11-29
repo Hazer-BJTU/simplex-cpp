@@ -65,19 +65,7 @@ if(SIMPLEX_ENABLE_LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
-if(MSVC)
-    # UTF-8 literals and the standard __cplusplus value are used in our headers.
-    add_compile_options(/utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
-else()
-    set(SIMPLEX_RELEASE_OPTIMIZATION "-Os" CACHE STRING
-        "Release optimization level (-O3 or -Os)")
-    set_property(CACHE SIMPLEX_RELEASE_OPTIMIZATION PROPERTY STRINGS "-O3" "-Os")
-    if(NOT SIMPLEX_RELEASE_OPTIMIZATION MATCHES "^-O(3|s)$")
-        message(FATAL_ERROR "SIMPLEX_RELEASE_OPTIMIZATION must be -O3 or -Os")
-    endif()
-    # Override CMake's default -O3 for all Release targets.
-    add_compile_options($<$<CONFIG:Release>:${SIMPLEX_RELEASE_OPTIMIZATION}>)
-endif()
+include(cmake/SimplexCompilerOptions.cmake)
 
 # ---- Language standard (shared) --------------------------------------------
 set(CMAKE_CXX_STANDARD 20)

@@ -7,8 +7,7 @@ target_link_libraries(tools_intrinsic_reading PUBLIC tools_intrinsic)
 target_link_libraries(tools_intrinsic_reading PRIVATE textedit_lib)
 target_compile_definitions(tools_intrinsic_reading PRIVATE
     SIMPLEX_READING_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schemas")
-target_compile_options(tools_intrinsic_reading PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>)
+target_compile_options(tools_intrinsic_reading PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(tools_intrinsic_reading PROPERTIES OUTPUT_NAME intrinsic_reading_tools)
 install(DIRECTORY schemas/ DESTINATION bin/schemas/reading)
 if(BUILD_TESTS)

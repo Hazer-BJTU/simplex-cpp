@@ -1,7 +1,7 @@
 add_executable(test_loop_context_statistic test_context_statistic.cpp)
 target_link_libraries(test_loop_context_statistic PRIVATE
     loop_intrinsic_context_statistic Boost::unit_test_framework)
-target_compile_options(test_loop_context_statistic PRIVATE -pthread)
+target_compile_options(test_loop_context_statistic PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION})
 add_test(NAME test_loop_context_statistic COMMAND test_loop_context_statistic)
 
 # Build the real loader and hook with no source fallback for this lookup test.

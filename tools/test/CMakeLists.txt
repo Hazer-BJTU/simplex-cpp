@@ -41,9 +41,7 @@
 # subscription before it ends, so the process-wide bus is left clean.
 function(tools_add_test name)
     add_executable(${name} ${name}.cpp)
-    target_compile_options(${name} PRIVATE
-        $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-    )
+    target_compile_options(${name} PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
     target_link_libraries(${name} PRIVATE
         tools_iface
         Boost::unit_test_framework
@@ -55,9 +53,5 @@ tools_add_test(test_invoke_exception)
 tools_add_test(test_security_check)
 tools_add_test(test_toolsets)
 tools_add_test(test_registry)
-# One case drives a batch of parallel calls on a four-thread io_context — the
-# case that makes the registry's report channel a concurrent_channel — so this
-# test needs pthread: the plain compile option, matching utils/eventbus/test and
-# llm/compat/chat_completions/test's concurrency test, which preserves the
-# per-config option sets above.
-target_compile_options(test_registry PRIVATE -pthread)
+# The registry test drives parallel calls on a four-thread io_context.
+target_compile_options(test_registry PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION})

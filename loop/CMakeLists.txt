@@ -13,9 +13,7 @@ target_link_libraries(loop_lib PUBLIC
     tools_iface
     logging_lib)
 set_target_properties(loop_lib PROPERTIES OUTPUT_NAME agent_loop)
-target_compile_options(loop_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(loop_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 if(BUILD_TESTS)
     add_subdirectory(test)

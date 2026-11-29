@@ -24,9 +24,7 @@ add_library(llm_responses SHARED
 target_include_directories(llm_responses PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(llm_responses PUBLIC llm_iface endpoint_lib)
-target_compile_options(llm_responses PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(llm_responses PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 if(LTO_SUPPORT)
     set_target_properties(llm_responses PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE

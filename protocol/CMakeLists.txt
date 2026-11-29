@@ -14,16 +14,12 @@ add_library(protocol_lib SHARED src/wire.cpp)
 target_include_directories(protocol_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(protocol_lib PUBLIC simplex_thirdparty_iface)
 set_target_properties(protocol_lib PROPERTIES OUTPUT_NAME simplex_protocol)
-target_compile_options(protocol_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(protocol_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 add_library(protocol_manifest_lib SHARED src/manifest.cpp)
 target_link_libraries(protocol_manifest_lib PUBLIC protocol_lib PRIVATE openssl_iface)
 set_target_properties(protocol_manifest_lib PROPERTIES OUTPUT_NAME simplex_protocol_manifest)
-target_compile_options(protocol_manifest_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(protocol_manifest_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 # The only supported way to produce schemas/worker-protocol.json. It is a normal
 # executable built from the same sources, so there is no generation cycle: the

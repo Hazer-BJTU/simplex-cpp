@@ -20,9 +20,7 @@
 # extensions, and the generated versioning header.
 
 add_executable(test_llm_models test_models.cpp)
-target_compile_options(test_llm_models PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_llm_models PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_llm_models PRIVATE llm_iface Boost::unit_test_framework)
 add_test(NAME test_llm_models COMMAND test_llm_models)
 

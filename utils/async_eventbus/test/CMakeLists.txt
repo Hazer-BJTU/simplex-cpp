@@ -21,17 +21,12 @@
 # libstdc++ name-comparison fallback), mirroring the deepseek plugin test.
 #
 # async_eventbus_iface carries asio_iface (Boost headers + BOOST_ASIO_SEPARATE
-# COMPILATION + libasio.so) transitively. std::thread (the churn/in-flight cases)
-# needs pthread: -pthread is a plain compile option, preserving the
-# modules-never-find_package rule.
-
-set(_ab_test_opts
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+# COMPILATION + libasio.so) transitively. The churn and in-flight tests use
+# std::thread and opt into the platform's thread compilation flag.
 
 # --- in-process unit tests ----------------------------------------------------
 add_executable(test_async_event_bus test_async_event_bus.cpp)
-target_compile_options(test_async_event_bus PRIVATE -pthread ${_ab_test_opts})
+target_compile_options(test_async_event_bus PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION} "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_async_event_bus PRIVATE
     async_eventbus_iface
     Boost::unit_test_framework
@@ -44,7 +39,7 @@ add_test(NAME test_async_event_bus COMMAND test_async_event_bus)
 # routing both hold across the dlopen boundary.
 add_library(async_eventbus_plugin MODULE async_eventbus_plugin.cpp)
 target_include_directories(async_eventbus_plugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(async_eventbus_plugin PRIVATE ${_ab_test_opts})
+target_compile_options(async_eventbus_plugin PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(async_eventbus_plugin PRIVATE async_eventbus_iface)
 set_target_properties(async_eventbus_plugin PROPERTIES
     PREFIX "lib"
@@ -52,7 +47,7 @@ set_target_properties(async_eventbus_plugin PROPERTIES
 
 add_executable(test_async_eventbus_dso test_async_eventbus_dso.cpp)
 target_include_directories(test_async_eventbus_dso PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(test_async_eventbus_dso PRIVATE -pthread ${_ab_test_opts})
+target_compile_options(test_async_eventbus_dso PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION} "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_async_eventbus_dso PRIVATE
     async_eventbus_iface
     Boost::unit_test_framework

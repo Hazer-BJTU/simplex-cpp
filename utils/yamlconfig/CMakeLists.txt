@@ -53,9 +53,7 @@ else()
     target_link_libraries(yamlconfig_lib PRIVATE yaml-cpp)
     target_link_options(yamlconfig_lib PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
-target_compile_options(yamlconfig_lib PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-g -Wall -Wextra -O0>
-)
+target_compile_options(yamlconfig_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 if(LTO_SUPPORT)
     set_target_properties(yamlconfig_lib PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE

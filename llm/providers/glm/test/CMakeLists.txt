@@ -15,9 +15,7 @@
 add_executable(test_glm_dialect test_glm_dialect.cpp)
 target_include_directories(test_glm_dialect PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../include")
-target_compile_options(test_glm_dialect PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_glm_dialect PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_glm_dialect PRIVATE
     llm_chat_completions Boost::unit_test_framework)
 add_test(NAME test_glm_dialect COMMAND test_glm_dialect)
@@ -26,9 +24,7 @@ add_executable(test_glm_model test_glm_model.cpp)
 target_include_directories(test_glm_model PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
     "${PROJECT_SOURCE_DIR}/endpoint/test")
-target_compile_options(test_glm_model PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_glm_model PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_glm_model PRIVATE
     llm_chat_completions endpoint_lib eventbus_iface
     Boost::unit_test_framework)

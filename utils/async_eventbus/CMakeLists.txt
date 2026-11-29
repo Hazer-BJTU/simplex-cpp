@@ -25,9 +25,7 @@ add_library(async_eventbus_lib SHARED src/default_async_bus.cpp)
 target_include_directories(async_eventbus_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_target_properties(async_eventbus_lib PROPERTIES OUTPUT_NAME async_eventbus)
 target_link_libraries(async_eventbus_lib PRIVATE asio_iface)
-target_compile_options(async_eventbus_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(async_eventbus_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 add_library(async_eventbus_iface INTERFACE)
 target_include_directories(async_eventbus_iface INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")

@@ -8,13 +8,12 @@
 # regression), concurrent publish/subscribe churn, subscriber_count, and
 # clear().
 #
-# eventbus_iface carries Boost::headers transitively. std::thread (the
-# reentrancy and churn cases) needs pthread: -pthread is a plain compile
-# option, preserving the modules-never-find_package rule.
+# eventbus_iface carries Boost::headers transitively. The reentrancy and churn
+# cases use std::thread and opt into the platform's thread compilation flag.
 add_executable(test_event_bus test_event_bus.cpp)
 target_compile_options(test_event_bus PRIVATE
-    -pthread
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
+    ${SIMPLEX_PTHREAD_COMPILE_OPTION}
+    "${SIMPLEX_DEBUG_COMPILE_OPTIONS}"
 )
 target_link_libraries(test_event_bus PRIVATE
     eventbus_iface

@@ -77,14 +77,13 @@
 # loader does not load are exactly what it has to compare against what the tools
 # declare, and reading them the way the loader reads them is the point.
 #
-# -pthread on all three: the store's coroutines and the registry's parallel
-# branches use asio's concurrent primitives (the same reason tools/test's
-# test_registry carries the flag), and the per-config option sets are preserved.
+# The store's coroutines and the registry's parallel branches use Asio's
+# concurrent primitives.
 function(intrinsic_process_add_test name)
     add_executable(${name} ${name}.cpp)
     target_compile_options(${name} PRIVATE
-        -pthread
-        $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
+        ${SIMPLEX_PTHREAD_COMPILE_OPTION}
+        "${SIMPLEX_DEBUG_COMPILE_OPTIONS}"
     )
     target_link_libraries(${name} PRIVATE
         tools_intrinsic_process

@@ -84,9 +84,7 @@ target_compile_definitions(tools_intrinsic_process PRIVATE
 # include. Pulling GNUInstallDirs in here would set CMAKE_INSTALL_LIBDIR
 # first and leave that pinning a no-op on RHEL-family distros.
 install(DIRECTORY schemas/ DESTINATION bin/schemas/process)
-target_compile_options(tools_intrinsic_process PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(tools_intrinsic_process PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(tools_intrinsic_process PROPERTIES
     OUTPUT_NAME intrinsic_process_tools)
 if(LTO_SUPPORT)

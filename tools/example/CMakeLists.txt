@@ -37,9 +37,7 @@
 # libstdc++'s name-comparison fallback (name equality, not type identity).
 # =============================================================================
 add_executable(tools_deepseek_chat deepseek_chat.cpp agent_loop.cpp)
-target_compile_options(tools_deepseek_chat PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(tools_deepseek_chat PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(tools_deepseek_chat PRIVATE
     tools_intrinsic_process
     llm_iface
@@ -71,7 +69,7 @@ if(BUILD_TESTS)
     add_executable(test_tools_agent_loop test_agent_loop.cpp agent_loop.cpp)
     target_link_libraries(test_tools_agent_loop PRIVATE
         tools_intrinsic_process llm_iface Boost::unit_test_framework)
-    target_compile_options(test_tools_agent_loop PRIVATE -pthread)
+    target_compile_options(test_tools_agent_loop PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION})
     add_test(NAME test_tools_agent_loop COMMAND test_tools_agent_loop)
     set_tests_properties(test_tools_agent_loop PROPERTIES TIMEOUT 60)
 endif()

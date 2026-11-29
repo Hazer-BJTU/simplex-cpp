@@ -14,8 +14,7 @@ target_link_libraries(persistence_lib
     PUBLIC dataclass_iface load_persistence
     PRIVATE fileio_lib sqlite_lib)
 set_target_properties(persistence_lib PROPERTIES OUTPUT_NAME simplex_persistence)
-target_compile_options(persistence_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>)
+target_compile_options(persistence_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 if(BUILD_TESTS)
     add_subdirectory(test)

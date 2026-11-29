@@ -7,9 +7,7 @@ target_link_libraries(loop_intrinsic PUBLIC loop_lib)
 target_link_libraries(loop_intrinsic PRIVATE yamlconfig_iface logging_lib executable_iface)
 target_compile_definitions(loop_intrinsic PRIVATE
     SIMPLEX_LOOP_HOOK_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/hooks")
-target_compile_options(loop_intrinsic PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(loop_intrinsic PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(loop_intrinsic PROPERTIES OUTPUT_NAME intrinsic_loop_hooks)
 
 # One call in each concrete hook package's CMakeLists. As with process tools,
