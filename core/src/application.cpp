@@ -1417,7 +1417,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         completed.removed_turns = removed_turns;
         completed.revision = history_revision + 1;
         completed.durable = true;
-        if (!archive.payload.empty()) completed.memory_file = archive.payload.string();
+        if (!archive.payload.empty()) completed.memory_file = textformat::diagnostic_path(archive.payload);
         if (mode == CompactMode::Automatic) {
             completed.origin = "automatic";
             completed.cycle = compact_attempts;

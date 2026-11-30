@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "load/persistence.hpp"
 
 #include "fileio/atomic_write.hpp"
@@ -439,9 +440,9 @@ void save_state(
             }
         });
     } catch (const fileio::AtomicWriteError& error) {
-        throw PersistenceError(file.string() + ": " + error.what(), error.published());
+        throw PersistenceError(textformat::diagnostic_path(file) + ": " + error.what(), error.published());
     } catch (const std::exception& error) {
-        throw PersistenceError(file.string() + ": " + error.what());
+        throw PersistenceError(textformat::diagnostic_path(file) + ": " + error.what());
     }
 }
 
@@ -462,7 +463,7 @@ model_io::AgentInputState load_state(const fs::path& file) {
         }
         return decode_state(document);
     } catch (const std::exception& error) {
-        throw PersistenceError(file.string() + ": " + error.what());
+        throw PersistenceError(textformat::diagnostic_path(file) + ": " + error.what());
     }
 }
 

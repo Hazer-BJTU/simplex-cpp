@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "json_archive.hpp"
 
 #include "fileio/atomic_write.hpp"
@@ -45,7 +46,7 @@ struct Contents {
 Contents scan(const fs::path& directory) {
     Contents contents;
     for (const auto& entry : fs::directory_iterator(directory)) {
-        const auto name = entry.path().filename().string();
+        const auto name = textformat::diagnostic_path(entry.path().filename());
         const bool regular = fs::is_regular_file(entry.symlink_status());
         if (name == manifest_file) {
             contents.manifest = regular;
@@ -89,7 +90,7 @@ bool manifest_matches(const fs::path& directory, const std::string& session_id) 
     if (!format || *format != manifest_format) return false;
     if (version == document.end() || !version->is_number_unsigned()) return false;
     if (version->get<std::uint64_t>() != manifest_version) return false;
-    if (!archive || *archive != directory.filename().string()) return false;
+    if (!archive || *archive != textformat::diagnostic_path(directory.filename())) return false;
     if (!owner || *owner != session_id) return false;
     if (!backend || *backend != backend_name(Backend::Json)) return false;
     if (!kind || *kind != "json_state") return false;
@@ -111,7 +112,7 @@ fs::path archive_directory(
         throw std::invalid_argument("JSON archive reference requires a payload path");
     }
     const auto payload = fs::absolute(archive.payload).lexically_normal();
-    if (payload.filename().string()
+    if (textformat::diagnostic_path(payload.filename())
             != (archive.kind == ArchiveKind::LegacyReadable ? legacy_file : state_file)
         || payload.parent_path().parent_path() != root) {
         throw std::invalid_argument("archive reference is not a JSON compact archive");
@@ -129,7 +130,7 @@ fs::path plan_directory(const fs::path& root, const std::string& run_id) {
     std::uint64_t latest = 0;
     if (fs::exists(root)) {
         for (const auto& entry : fs::directory_iterator(root)) {
-            const auto name = entry.path().filename().string();
+            const auto name = textformat::diagnostic_path(entry.path().filename());
             if (name.size() < 21 || name[20] != '-') continue;
             std::uint64_t ordinal = 0;
             const auto parsed = std::from_chars(name.data(), name.data() + 20, ordinal);
@@ -160,7 +161,7 @@ void publish(
     const Json manifest = {
         {"format", manifest_format},
         {"version", manifest_version},
-        {"archive_id", directory.filename().string()},
+        {"archive_id", textformat::diagnostic_path(directory.filename())},
         {"session_id", session_id},
         {"backend", backend_name(Backend::Json)},
         {"kind", "json_state"},
@@ -175,7 +176,7 @@ void publish(
 
 std::optional<Recognized> recognize(
     const fs::path& directory, const std::string& session_id) {
-    if (!is_archive_name(directory.filename().string())) return std::nullopt;
+    if (!is_archive_name(textformat::diagnostic_path(directory.filename()))) return std::nullopt;
     if (!fs::is_directory(fs::symlink_status(directory))) return std::nullopt;
     const auto contents = scan(directory);
     if (contents.unexpected) return std::nullopt;
@@ -201,7 +202,7 @@ std::optional<ArchiveRef> reference_at(
     if (directory.parent_path() != root) return std::nullopt;
     const auto recognized = recognize(directory, session_id);
     if (!recognized) return std::nullopt;
-    return ArchiveRef{session_id, directory.filename().string(), Backend::Json,
+    return ArchiveRef{session_id, textformat::diagnostic_path(directory.filename()), Backend::Json,
         recognized->kind, recognized->payload};
 }
 
