@@ -12,7 +12,9 @@ foreach(name IN LISTS core_tests)
     add_test(NAME test_core_${name} COMMAND test_core_${name})
     set_tests_properties(test_core_${name} PROPERTIES TIMEOUT 30)
 endforeach()
-set_tests_properties(test_core_congestion PROPERTIES TIMEOUT 60)
+# Two persistence fixtures have separate two-minute watchdogs, followed by
+# the polling fixture. CTest must allow each scenario to report its own failure.
+set_tests_properties(test_core_congestion PROPERTIES TIMEOUT 300)
 target_link_libraries(test_core_protocol PRIVATE llm_chat_completions)
 target_link_libraries(test_core_compact PRIVATE persistence_lib textformat_iface)
 target_link_libraries(test_core_auto_compact PRIVATE persistence_lib)

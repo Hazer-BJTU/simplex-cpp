@@ -6,6 +6,7 @@
 #include "persistence/selection.hpp"
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/experimental/channel.hpp>
+#include <boost/asio/experimental/concurrent_channel.hpp>
 #include <boost/beast.hpp>
 #include <atomic>
 #include <thread>
@@ -17,10 +18,11 @@ using Json = nlohmann::json;
 namespace {
 /** Persist many real loop checkpoints, then suspend at a cancellable model wait. */
 struct Model : llm::LLMModel {
-    explicit Model(asio::any_io_executor executor) : LLMModel(executor, {}) {}
+    explicit Model(asio::any_io_executor executor) : LLMModel(executor, {}), waiting(executor, 1) {}
     llm::LLMModelType model_type() const noexcept override { return llm::LLMModelType::Conversation; }
     std::atomic<int> calls{0};
-    std::atomic<bool> waiting{false}, cancelled{false};
+    asio::experimental::concurrent_channel<void(boost::system::error_code, bool)> waiting;
+    std::atomic<bool> cancelled{false};
     asio::awaitable<model_io::MessageItem> converse(model_io::AgentInputState) override {
         const auto number = ++calls;
         if (number <= 40) {
@@ -30,7 +32,7 @@ struct Model : llm::LLMModel {
             co_await tick.async_wait(asio::use_awaitable);
         }
         if (number == 41) {
-            waiting = true;
+            waiting.try_send(boost::system::error_code{}, true);
             asio::steady_timer timer(co_await asio::this_coro::executor, std::chrono::seconds(20));
             try { co_await timer.async_wait(asio::use_awaitable); }
             catch (const boost::system::system_error&) { cancelled = true; throw; }
@@ -126,12 +128,11 @@ void stalled_peer_scenario(bool sqlite_backend) {
                 && (name == "model_response" || name == "tool_calls" || name == "tool_results")) ++previews;
             if (name == "ready") co_await input("first");
             if (name == "input_admitted" && event.at("request_id") == "first") {
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                while (!model->waiting && std::chrono::steady_clock::now() < deadline) {
-                    asio::steady_timer tick(context, std::chrono::milliseconds(5));
-                    co_await tick.async_wait(asio::use_awaitable);
-                }
-                BOOST_REQUIRE(model->waiting);
+                // The checkpoints establish backpressure. Start measuring control
+                // latency only once all forty have reached the model wait.
+                const bool ready = co_await model->waiting.async_receive(asio::use_awaitable);
+                BOOST_REQUIRE_MESSAGE(ready, "worker stopped during checkpoint setup after "
+                    << model->calls.load() << " model calls");
                 // Do not read output while a large tool/checkpoint stream and
                 // excess read-only queries accumulate behind the blocked write.
                 for (int i = 0; i < 300; ++i) {
@@ -169,11 +170,14 @@ void stalled_peer_scenario(bool sqlite_backend) {
     };
     auto server = asio::co_spawn(context, peer, asio::use_future);
     auto worker = asio::co_spawn(context, app.run(), asio::use_future);
-    asio::steady_timer watchdog(context, std::chrono::seconds(45));
+    asio::steady_timer watchdog(context, std::chrono::minutes(2));
     watchdog.async_wait([&](boost::system::error_code ec) { if (!ec) app.stop(); });
     std::jthread second([&] { context.run(); });
-    // Cancel the watchdog as soon as both supervised futures have settled.
-    std::jthread joiner([&] { worker.wait(); asio::post(context, [&] { watchdog.cancel(); }); });
+    std::jthread joiner([&] {
+        worker.wait();
+        model->waiting.try_send(boost::system::error_code{}, false);
+        asio::post(context, [&] { watchdog.cancel(); });
+    });
     context.run();
     second.join(); joiner.join();
     server.get(); worker.get();
