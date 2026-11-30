@@ -15,7 +15,7 @@ expected_version = (pathlib.Path(__file__).resolve().parents[2] / "VERSION").rea
 
 def invoke(*arguments):
     return subprocess.run(
-        [*command, *arguments], capture_output=True, text=True, timeout=10
+        [*command, *arguments], capture_output=True, encoding="utf-8", timeout=10
     )
 
 
@@ -107,19 +107,20 @@ for count in (1, 4):
             "client": {"endpoint": f"ws://127.0.0.1:{port}/events"},
             "persistence": {"enabled": False},
         }
-        path = pathlib.Path(directory) / "config.yaml"
+        path = pathlib.Path(directory) / "startup config 🐈.yaml"
         path.write_text(json.dumps(config))
         process = subprocess.Popen(
             [*command, "--config", str(path), "--session", "cli-test",
              "--threads", str(count)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         try:
             connection, _ = listener.accept()
             with connection:
                 connection.settimeout(10)
                 assert connection.recv(4096), "Worker did not send an upgrade request"
-                process.send_signal(signal.SIGTERM)
+                process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
                 stdout, stderr = process.communicate(timeout=10)
                 assert process.returncode == 0, (stdout, stderr)
         finally:

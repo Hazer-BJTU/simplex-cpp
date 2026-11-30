@@ -129,7 +129,8 @@ endif()
 if(_rel_library)
     set_target_properties(${_rel_library} PROPERTIES INSTALL_RPATH "$ORIGIN")
     install(TARGETS ${_rel_library}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # ---- Plugins ----------------------------------------------------------------
@@ -159,8 +160,32 @@ foreach(_tgt IN LISTS _rel_module)
 
     set_target_properties(${_tgt} PROPERTIES
         INSTALL_RPATH "$ORIGIN/${_up}/${CMAKE_INSTALL_LIBDIR}")
+    if(WIN32)
+        list(APPEND _windows_plugin_files "${_rel}/$<TARGET_FILE_NAME:${_tgt}>")
+        add_dependencies(simplex ${_tgt})
+        # Multi-config generators otherwise put the configuration after the
+        # domain name. Discovery always starts at the executable's directory.
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${config}" upper)
+            set_target_properties(${_tgt} PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${upper}
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${config}/${_rel}")
+        endforeach()
+    endif()
     install(TARGETS ${_tgt}
         LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/${_rel}")
 endforeach()
+
+if(WIN32 AND VCPKG_APPLOCAL_DEPS)
+    foreach(_target IN LISTS _rel_runtime _rel_library)
+        list(APPEND _windows_runtime_files "$<TARGET_FILE_NAME:${_target}>")
+    endforeach()
+    install(CODE "
+        set(HOST_BIN \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        set(VCPKG \"${Z_VCPKG_EXECUTABLE}\")
+        set(INSTALLED_BIN \"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/bin\")
+        set(runtime_files \"${_windows_runtime_files}\")
+        set(plugin_files \"${_windows_plugin_files}\")
+        include(\"${CMAKE_CURRENT_LIST_DIR}/windows/install-runtime-deps.cmake\")")
+endif()
 
 message(STATUS "Release install set: ${_rel_runtime} | ${_rel_library} | ${_rel_module}")

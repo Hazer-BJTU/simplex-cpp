@@ -28,6 +28,13 @@ current unarchived conversation is not searched.
 
 ## Start
 
+On Windows x64, `simplex.exe run` executes the worker in the CLI process.
+`simplex.exe manage` uses the manager command body in that same process.
+`simplex_worker.exe` and `simplex_manager.exe` also remain available as direct
+entry points. All three accept Unicode arguments. A console Ctrl+C or a
+Ctrl+Break directed to the worker's process group requests orderly shutdown.
+See the [Windows build and staging instructions](../docs/building/local.md#windows-x64-dependency-build).
+
 Build the `simplex` target (`cmake --build build --target simplex`), or build and
 install the complete project with CMake. The build tree and installation both
 provide `bin/simplex` beside `bin/simplex_worker` and `bin/simplex_manager`.

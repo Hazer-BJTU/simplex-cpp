@@ -1,0 +1,82 @@
+"""Exercise the installed Windows commands outside the build and install directories."""
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+cmake, build, configuration = sys.argv[1:]
+source = Path(__file__).resolve().parents[2]
+expected_version = (source / "VERSION").read_text().strip()
+manifest = json.loads((source / "protocol/schemas/worker-protocol.json").read_bytes())
+
+with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
+    root = Path(directory)
+    stage = root / "stage"
+    subprocess.run([cmake, "--install", build, "--config", configuration,
+                    "--prefix", stage], check=True)
+    prefix = root / "relocated 🐈"
+    stage.rename(prefix)
+    binary = prefix / "bin"
+    launcher = binary / "simplex.exe"
+    cwd = root / "caller"
+    cwd.mkdir()
+    env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"),
+               PYTHONUTF8="1")
+    for key in list(env):
+        if key.startswith("SIMPLEX_") and key.endswith("_SCHEMA_DIR"):
+            del env[key]
+
+    def run(*args, code=0):
+        result = subprocess.run(args, cwd=cwd, env=env, capture_output=True,
+                                encoding="utf-8", timeout=15)
+        assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
+        return result
+
+    for args in ([], ["-h"], ["--help"]):
+        assert "simplex <command>" in run(launcher, *args).stdout
+    assert run(launcher, "--version").stdout.strip() == expected_version
+    assert run(launcher, "manage", "--version").stdout == run(binary / "simplex_manager.exe", "--version").stdout
+    assert "Usage: simplex manage" in run(launcher, "manage", "--help").stdout
+    request = {"version": 1, "request_id": "cli-review", "allocation_id": "cli-review",
+               "directory": str(cwd / "allocation 🐈"), "operation": "prepare",
+               "configuration": "persistence: {}\n"}
+    payload = base64.b64encode(json.dumps(request).encode()).decode()
+    reply = json.loads(run(launcher, "manage", "--request", payload).stdout)
+    assert reply["ok"] and reply["request_id"] == request["request_id"], reply
+    assert reply["result"]["directory"] == request["directory"], reply
+    bad_request = run(launcher, "manage", "--request", "invalid!", code=1)
+    assert not json.loads(bad_request.stdout)["ok"]
+    assert json.loads(run(launcher, "protocol").stdout) == manifest
+    assert run(launcher, "protocol", "--hash").stdout.strip() == manifest["fingerprint"]
+    assert "Usage:" in run(launcher, "protocol", "--help").stdout
+    assert run(launcher, "protocol", "--hash", "", code=2).stderr
+    assert run(launcher, 'unknown "option"', code=2).stderr
+
+    # An installed schema takes precedence over the build-time fallback. Check
+    # the file was actually opened even with the source tree on the same host.
+    config = {"driver_model": "test", "providers": {"test": {
+        "plugin": "deepseek", "model": "test", "endpoint": {"auth": {"scheme": "none"}}}},
+        "client": {"endpoint": "ws://127.0.0.1:1/events"},
+        "tools": {"intrinsic": ["process"]}, "persistence": {"enabled": False}}
+    config_path = cwd / "relative startup 🐈.yaml"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    schema = binary / "schemas/loop/context_statistic/config.yaml"
+    original = schema.read_bytes()
+    schema.write_text("[invalid", encoding="utf-8")
+    bad = run(launcher, "run", "--session", "test", "--config", config_path.name, code=1)
+    assert str(schema) in bad.stderr, bad.stderr
+    schema.write_bytes(original)
+
+    # CTRL_BREAK_EVENT is scoped to the real worker's process group. Give the
+    # test driver its own hidden console even when CTest runs without one.
+    hidden = subprocess.STARTUPINFO()
+    hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    hidden.wShowWindow = subprocess.SW_HIDE
+    for args in ([launcher, "run"], [binary / "simplex_worker.exe"]):
+        check = subprocess.run([sys.executable, source / "core/test/test_worker_cli.py", *args],
+                               cwd=cwd, env=env, startupinfo=hidden, capture_output=True,
+                               encoding="utf-8", creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=60)
+        assert check.returncode == 0, (args, check.stdout, check.stderr)

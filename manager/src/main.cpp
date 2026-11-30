@@ -8,7 +8,11 @@
 #include "versioning/version.hpp"
 
 /** One process handles one trusted request; stdout is never used for logging. */
+#ifdef _WIN32
+int manager_command(int argc, const char* const* argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     using Json = nlohmann::json;
     Json response = {{"version", 1}, {"request_id", nullptr}, {"ok", false}};
     try {

@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "core/application.hpp"
 #include "core/protocol.hpp"
 #include "logging/console.hpp"
@@ -13,7 +14,11 @@
 #include <vector>
 
 /** Parse startup options and own all executor threads through worker shutdown. */
+#ifdef _WIN32
+int worker_command(int argc, const char* const* argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     namespace asio = boost::asio;
     namespace options = boost::program_options;
 
@@ -68,7 +73,7 @@ int main(int argc, char** argv) {
             throw options::error("--threads must be a positive integer");
         }
         core::validate_session_id(session);
-        auto config = load::read_configuration(file);
+        auto config = load::read_configuration(textformat::path_from_utf8(file));
 
         asio::io_context context;
         core::Application app(context.get_executor(), std::move(config), session);
@@ -76,6 +81,9 @@ int main(int argc, char** argv) {
         // when several threads are driving the context.
         auto lifecycle = asio::make_strand(context);
         asio::signal_set signals(lifecycle, SIGINT, SIGTERM);
+#ifdef _WIN32
+        signals.add(SIGBREAK); // CTRL_BREAK_EVENT can address one Windows console process group.
+#endif
         signals.async_wait([&](boost::system::error_code error, int) {
             if (!error) {
                 app.stop();

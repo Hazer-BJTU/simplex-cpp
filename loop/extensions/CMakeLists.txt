@@ -14,9 +14,8 @@ function(simplex_install_loop_extension_config name source_file)
     if(NOT EXISTS "${source_file}")
         message(FATAL_ERROR "Missing loop extension config: ${source_file}")
     endif()
-    file(MAKE_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/schemas/loop/extensions/${name}")
-    configure_file("${source_file}"
-        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/schemas/loop/extensions/${name}/config.yaml" COPYONLY)
+    simplex_configure_runtime_file("${source_file}"
+        "schemas/loop/extensions/${name}/config.yaml")
     install(FILES "${source_file}"
         DESTINATION "bin/schemas/loop/extensions/${name}" RENAME config.yaml)
 endfunction()

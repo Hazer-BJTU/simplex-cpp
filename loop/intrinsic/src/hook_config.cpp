@@ -5,7 +5,7 @@
 #include "logging/logger.hpp"
 #include "yamlconfig/yaml_json.hpp"
 
-#include <cstdlib>
+#include "extensions/schema_root.hpp"
 #include <format>
 #include <system_error>
 #include <utility>
@@ -182,15 +182,15 @@ std::filesystem::path hook_config_file(std::string_view hook_name) {
         throw std::invalid_argument("hook name must be one portable path segment");
     }
 
-    if (const char* override_root = std::getenv("SIMPLEX_LOOP_HOOK_SCHEMA_DIR");
-        override_root != nullptr && *override_root != '\0') {
-        return std::filesystem::path(override_root) / hook_name / "config.yaml";
+    if (const auto override_root = extension::schema_root_override("SIMPLEX_LOOP_HOOK_SCHEMA_DIR");
+        !override_root.empty()) {
+        return override_root / hook_name / "config.yaml";
     }
     if (const std::filesystem::path installed = beside_executable(hook_name);
         directory_exists(installed)) {
         return installed / "config.yaml";
     }
-    return std::filesystem::path(SIMPLEX_LOOP_HOOK_SOURCE_ROOT)
+    return std::filesystem::path(u8"" SIMPLEX_LOOP_HOOK_SOURCE_ROOT)
         / hook_name / "schemas" / "config.yaml";
 }
 

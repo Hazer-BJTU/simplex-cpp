@@ -110,6 +110,32 @@ function(simplex_add_plugin target)
     endif()
 endfunction()
 
+# configure_file needs a concrete output path for every configuration.
+function(simplex_configure_runtime_file source relative)
+    if(WIN32 AND CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            configure_file("${source}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${config}/${relative}" COPYONLY)
+        endforeach()
+    else()
+        configure_file("${source}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${relative}" COPYONLY)
+    endif()
+endfunction()
+
+# Windows has no exec-style process replacement. Link each command body once
+# into its standalone executable and into the public in-process command router.
+function(simplex_add_command target entry source)
+    if(WIN32)
+        add_library(${entry} STATIC ${source})
+        target_link_libraries(${entry} PRIVATE ${ARGN})
+        add_executable(${target} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/src/windows/entry.cpp")
+        target_compile_definitions(${target} PRIVATE SIMPLEX_COMMAND=${entry})
+        target_link_libraries(${target} PRIVATE ${entry})
+    else()
+        add_executable(${target} ${source})
+        target_link_libraries(${target} PRIVATE ${ARGN})
+    endif()
+endfunction()
+
 # ---- Bundled third-party tree ----------------------------------------------
 # Single source of truth for the vendored headers/static libs shared across
 # modules. Exposed as a variable (propagates to every add_subdirectory child)

@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "manager/service.hpp"
 #include "persistence/selection.hpp"
 
@@ -62,7 +63,7 @@ Paths paths(const Json& request) {
         throw Error("invalid_request", "directory must be an absolute target path");
     }
     const auto value = request.at("directory").get<std::string>();
-    fs::path root(value);
+    const auto root = textformat::path_from_utf8(value);
     if (value.find('\0') != std::string::npos || !root.is_absolute()
         || root != root.lexically_normal() || root.filename().empty()
         || root.filename() == "." || root.filename() == ".."
@@ -79,7 +80,7 @@ Paths paths(const Json& request) {
     // Allocations are flat ownership units even when their parent is operator-selected.
     for (auto parent = root.parent_path(); parent != parent.root_path(); parent = parent.parent_path()) {
         const auto ancestor = parent.parent_path() / ".simplex-manager"
-            / (parent.filename().string() + ".json");
+            / (parent.filename() += ".json");
         ordinary_path(ancestor);
         if (fs::exists(ancestor)) {
             throw Error("unsafe_path", "allocations cannot be nested inside managed allocations");
@@ -87,9 +88,9 @@ Paths paths(const Json& request) {
     }
     const auto metadata = root.parent_path() / ".simplex-manager";
     ordinary_path(metadata);
-    const auto stem = root.filename().string();
-    Paths result{root, metadata, metadata / (stem + ".json"),
-        metadata / (stem + ".lock"), root / "config" / "config.yaml"};
+    const auto stem = root.filename();
+    Paths result{root, metadata, metadata / (fs::path(stem) += ".json"),
+        metadata / (fs::path(stem) += ".lock"), root / "config" / "config.yaml"};
     ordinary_path(result.record);
     ordinary_path(result.lock);
     return result;
@@ -152,7 +153,7 @@ Json owned(const Paths& p, const std::string& id) {
     }
     auto record = read_json(p.record);
     if (!record.is_object() || record.value("version", 0) != 1
-        || record.value("directory", "") != p.root.string()
+        || record.value("directory", "") != textformat::diagnostic_path(p.root)
         || record.value("allocation_id", "") != id) {
         throw Error("ownership_mismatch", "allocation identity does not match");
     }
@@ -234,7 +235,7 @@ Json effective(const Paths& p, const Json& record) {
     if (storage.is_null()) {
         storage = Json::object();
     }
-    storage["directory"] = p.root.string();
+    storage["directory"] = textformat::diagnostic_path(p.root);
     child_path(p.root, storage, "state");
     child_path(p.root, storage, "memory");
     const auto refresh = record.find("refresh");
@@ -246,7 +247,7 @@ Json effective(const Paths& p, const Json& record) {
 }
 
 Json reference(const Paths& p, const std::string& id) {
-    return {{"_simplex_managed", {{"version", 1}, {"directory", p.root.string()},
+    return {{"_simplex_managed", {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)},
         {"allocation_id", id}}}};
 }
 
@@ -257,9 +258,9 @@ void verify_reference(const Paths& p, const std::string& id) {
 }
 
 Json description(const Paths& p, const Json& record) {
-    Json result = {{"directory", p.root.string()}, {"allocation_id", record.at("allocation_id")},
+    Json result = {{"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", record.at("allocation_id")},
         {"status", record.at("status")}, {"revision", record.at("revision")},
-        {"config_path", p.config.string()}};
+        {"config_path", textformat::diagnostic_path(p.config)}};
     if (record.at("status") == "ready") {
         result["configuration"] = record.at("configuration");
         result["effective_configuration"] = effective(p, record);
@@ -273,9 +274,9 @@ Json fork_configuration(const Paths& parent, const Json& startup) {
     auto document = startup.at("configuration");
     const auto rebase = [&](Json& value) {
         if (value.is_string() && !value.get_ref<const std::string&>().empty()) {
-            const fs::path path(value.get<std::string>());
+            const auto path = textformat::path_from_utf8(value.get_ref<const std::string&>());
             if (path.is_relative()) {
-                value = (parent.config.parent_path() / path).lexically_normal().string();
+                value = textformat::diagnostic_path((parent.config.parent_path() / path).lexically_normal());
             }
         }
     };
@@ -287,7 +288,7 @@ Json fork_configuration(const Paths& parent, const Json& startup) {
     // whereas a bare name must retain PATH lookup on the target host.
     const Json::json_pointer executable("/ptc/executable");
     if (document.contains(executable) && document[executable].is_string()
-        && fs::path(document[executable].get<std::string>()).has_parent_path()) {
+        && textformat::path_from_utf8(document[executable].get_ref<const std::string&>()).has_parent_path()) {
         rebase(document[executable]);
     }
     for (const char* path : {"/plugins/providers", "/plugins/extensions/tools", "/plugins/extensions/loop_hooks"}) {
@@ -409,7 +410,7 @@ Json execute(const Json& input) {
         if (!request.contains("configuration") || !request.at("configuration").is_string()) {
             throw Error("invalid_request", "prepare requires YAML configuration text");
         }
-        Json initial = {{"version", 1}, {"directory", p.root.string()}, {"allocation_id", id},
+        Json initial = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "preparing"}, {"revision", 1}, {"configuration", request.at("configuration")},
             {"refresh", request.value("refresh", Json::object())}};
         if (operation == "clean_fork") initial["fork_source"] = request.at("source");
@@ -502,7 +503,7 @@ Json execute(const Json& input) {
         fs::remove_all(p.root); // Does not follow interior symlinks.
         // Retain only a small tombstone; retired allocations must not retain secrets.
         const auto fork_source = record.value("fork_source", Json(nullptr));
-        record = {{"version", 1}, {"directory", p.root.string()}, {"allocation_id", id},
+        record = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "removed"}, {"revision", record.at("revision")}};
         if (!fork_source.is_null()) record["fork_source"] = fork_source;
         publish(p.record, record);

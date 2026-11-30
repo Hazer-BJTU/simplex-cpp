@@ -15,4 +15,4 @@ if(BUILD_TESTS)
     add_subdirectory(test)
 endif()
 
-target_link_libraries(tools_intrinsic_modality_assist PRIVATE subprocess_lib)
+target_link_libraries(tools_intrinsic_modality_assist PRIVATE subprocess_lib extensions_iface)

@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "llm/tool_result_notice.hpp"
 #include "core/application.hpp"
 #include "persistence/selection.hpp"
@@ -165,7 +166,7 @@ void inject_environment(
 ) {
     std::string text;
     if (!environment.workspace.empty()) {
-        text = "Workspace: " + environment.workspace.string()
+        text = "Workspace: " + textformat::diagnostic_path(environment.workspace)
             + "\nThis is a working location hint, not an access restriction.";
     }
     if (!environment.platform.empty()) {

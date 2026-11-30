@@ -1,7 +1,7 @@
 #include "tools/intrinsic/ptc/schemas.hpp"
 #include "subprocess/platform.hpp"
 
-#include <cstdlib>
+#include "extensions/schema_root.hpp"
 #include <system_error>
 
 #ifndef SIMPLEX_PTC_SCHEMA_DIR
@@ -12,8 +12,7 @@ namespace tools::intrinsic::ptc {
 
 std::filesystem::path schema_directory()
 {
-    if (const auto directory = std::getenv("SIMPLEX_PTC_SCHEMA_DIR");
-        directory != nullptr && *directory != '\0') {
+    if (const auto directory = extension::schema_root_override("SIMPLEX_PTC_SCHEMA_DIR"); !directory.empty()) {
         return directory;
     }
     std::error_code error;
@@ -26,7 +25,7 @@ std::filesystem::path schema_directory()
             return installed;
         }
     }
-    return SIMPLEX_PTC_SCHEMA_DIR;
+    return std::filesystem::path(u8"" SIMPLEX_PTC_SCHEMA_DIR);
 }
 
 } // namespace tools::intrinsic::ptc

@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "manager/service.hpp"
 #include "fileio/child_path.hpp"
 #include "load/configuration.hpp"
@@ -69,7 +70,7 @@ std::filesystem::path storage_child(
 std::filesystem::path executable_directory()
 {
     const auto executable = subprocess::executable_location();
-    return std::filesystem::path(executable.string()).parent_path();
+    return executable.parent_path();
 }
 
 /**
@@ -129,7 +130,7 @@ std::filesystem::path installed_file(
     const auto selected = worker.find(key);
     if (selected == worker.end()) return (installation / fallback).lexically_normal();
     const auto value = text(worker, key);
-    const std::filesystem::path path(value);
+    const auto path = textformat::path_from_utf8(value);
     if (value.empty() || value.find('\0') != std::string::npos
         || rooted(value) || path.has_root_path()) {
         throw std::invalid_argument(std::string(key)
@@ -390,7 +391,7 @@ Configuration parse_configuration(
         throw std::invalid_argument("worker.environment.workspace must not contain NUL");
     }
     if (!workspace.empty()) {
-        result.environment.workspace = (directory / workspace).lexically_normal();
+        result.environment.workspace = (directory / textformat::path_from_utf8(workspace)).lexically_normal();
     }
     result.environment.platform = text(environment, "platform");
     if (const auto software = environment.find("software"); software != environment.end()) {
@@ -417,7 +418,7 @@ Configuration parse_configuration(
     if (location.empty() || location.find('\0') != std::string::npos) {
         throw std::invalid_argument("persistence.directory must be nonempty without NUL");
     }
-    result.storage = std::filesystem::absolute(directory / location).lexically_normal();
+    result.storage = std::filesystem::absolute(directory / textformat::path_from_utf8(location)).lexically_normal();
     result.state_directory = storage_child(storage, "state", result.storage);
     result.memory = storage_child(storage, "memory", result.storage);
     const auto& retention = object(storage, "memory_retention");
@@ -454,8 +455,8 @@ Configuration parse_configuration(
         if (settings.executable.empty() || settings.executable.find('\0') != std::string::npos) {
             throw std::invalid_argument("ptc.executable must be nonempty without NUL");
         }
-        if (std::filesystem::path(settings.executable).has_parent_path()) {
-            settings.executable = std::filesystem::absolute(directory / settings.executable).lexically_normal().string();
+        if (textformat::path_from_utf8(settings.executable).has_parent_path()) {
+            settings.executable = textformat::diagnostic_path(std::filesystem::absolute(directory / textformat::path_from_utf8(settings.executable)).lexically_normal());
         }
         if (ptc.contains("arguments")) {
             if (!ptc["arguments"].is_array()) throw std::invalid_argument("ptc.arguments must be an array");

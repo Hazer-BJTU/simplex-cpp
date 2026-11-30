@@ -1,7 +1,7 @@
 #include "tools/intrinsic/modality_assist/schemas.hpp"
 #include "subprocess/platform.hpp"
 
-#include <cstdlib>
+#include "extensions/schema_root.hpp"
 #include <system_error>
 
 #ifndef SIMPLEX_MODALITY_ASSIST_SCHEMA_DIR
@@ -12,8 +12,7 @@ namespace tools::intrinsic::modality_assist {
 
 std::filesystem::path schema_directory()
 {
-    if (const auto directory = std::getenv("SIMPLEX_MODALITY_ASSIST_SCHEMA_DIR");
-        directory != nullptr && *directory != '\0') {
+    if (const auto directory = extension::schema_root_override("SIMPLEX_MODALITY_ASSIST_SCHEMA_DIR"); !directory.empty()) {
         return directory;
     }
     std::error_code error;
@@ -26,7 +25,7 @@ std::filesystem::path schema_directory()
             return installed;
         }
     }
-    return SIMPLEX_MODALITY_ASSIST_SCHEMA_DIR;
+    return std::filesystem::path(u8"" SIMPLEX_MODALITY_ASSIST_SCHEMA_DIR);
 }
 
 } // namespace tools::intrinsic::modality_assist
