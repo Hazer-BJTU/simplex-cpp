@@ -3,12 +3,12 @@
 #include "fileio/directory_tree_lock.hpp"
 #include "fileio/session_lock.hpp"
 
-#include <pathcch.h>
 #include <sddl.h>
 #include <format>
 
 namespace fileio {
 namespace fs = std::filesystem;
+
 namespace {
 [[noreturn]] void busy() {
     throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again),
@@ -45,10 +45,8 @@ win::Handle open_directory(const fs::path& path) {
         if (error == ERROR_SHARING_VIOLATION) busy();
         win::fail("open directory ancestor", error);
     }
-    FILE_ATTRIBUTE_TAG_INFO attrs{};
-    if (!GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attrs, sizeof(attrs)))
-        win::fail("inspect directory ancestor");
-    if (!(attrs.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (attrs.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    const auto attrs = win::attributes(file.get());
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         throw std::invalid_argument("directory lock requires ancestors that are ordinary directories");
     return file;
 }
@@ -68,9 +66,7 @@ DirectoryTreeLock::DirectoryTreeLock(const fs::path& directory) {
         throw std::invalid_argument("directory lock requires a normalized absolute path");
     auto path = directory;
     path.make_preferred();
-    PCWSTR root_end{};
-    if (FAILED(PathCchSkipRoot(path.c_str(), &root_end)))
-        throw std::invalid_argument("directory lock requires a complete Windows filesystem root");
+    const auto* root_end = win::skip_root(path);
     fs::path current(path.c_str(), root_end);
     const fs::path remaining(root_end);
 

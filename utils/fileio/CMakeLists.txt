@@ -1,4 +1,4 @@
-add_library(fileio_lib SHARED src/child_path.cpp src/base64.cpp)
+add_library(fileio_lib SHARED src/child_path.cpp src/path_links.cpp src/base64.cpp)
 if(WIN32)
     target_sources(fileio_lib PRIVATE src/windows/file.cpp src/windows/rename.cpp src/windows/publication.cpp
         src/windows/reading.cpp src/windows/replacement.cpp src/windows/locks.cpp)

@@ -73,7 +73,23 @@ finishes partial deletion. A delayed managed worker checks the record under its
 lease and cannot recreate a removed allocation. Parent-directory deletion,
 manual lock removal, and uncooperative writers are outside this contract.
 
-All mutations use the existing atomic file utilities. Refresh preserves owner,
+On Windows, the manager creates the allocation root, its `config` directory and
+the sibling `.simplex-manager` directory with protected DACLs at creation. The
+manager account owns each directory and has a single Full Control allow entry
+that applies to the directory, child directories and files. New state files,
+including SQLite WAL and shared-memory files, inherit private access. The
+deployment owner controls who can rename or remove entries in the parent.
+Managed path checks reject reparse points, including directory junctions.
+
+An existing Windows managed directory with a different ACL returns
+`unsafe_permissions` and its path. Stop users of the allocation, verify its
+ownership and contents, and explicitly repair the named directory before
+retrying. Set the owner to the manager account, disable parent inheritance and
+grant only that account Full Control on this folder, subfolders and files.
+Review existing descendants for permissions retained from before the repair.
+The manager leaves existing grants intact on refusal.
+
+All mutations use the existing atomic file utilities. On POSIX, refresh preserves owner,
 group and POSIX mode (not ACL/xattrs); new files are mode 0600 and new managed
 directories are mode 0700. Publication followed by directory-sync failure is
 reported with `published: true`, so callers inspect before retrying. Ancestor

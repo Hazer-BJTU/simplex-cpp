@@ -5,6 +5,8 @@ target_link_libraries(manager_lib PUBLIC fileio_lib simplex_thirdparty_iface
     PRIVATE textformat_iface yamlconfig_iface load_persistence persistence_lib)
 set_target_properties(manager_lib PROPERTIES OUTPUT_NAME simplex_manager)
 if(WIN32)
+    target_sources(manager_lib PRIVATE src/windows_directory.cpp)
+    target_link_libraries(manager_lib PRIVATE advapi32)
     set_target_properties(manager_lib PROPERTIES OUTPUT_NAME simplex_manager_runtime)
 endif()
 simplex_add_command(simplex_manager manager_command src/main.cpp

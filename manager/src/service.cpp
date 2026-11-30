@@ -10,6 +10,10 @@
 #include <system_error>
 #include "fileio/atomic_write.hpp"
 #include "fileio/child_path.hpp"
+#include "fileio/path_links.hpp"
+#ifdef _WIN32
+#include "windows_directory.hpp"
+#endif
 #include "fileio/directory_tree_lock.hpp"
 #include "load/persistence.hpp"
 #include "yamlconfig/yaml_json.hpp"
@@ -35,19 +39,26 @@ std::string identifier(const Json& object, const char* key) {
 
 /** Reject links, including dangling links, rather than following managed paths. */
 void ordinary_path(const fs::path& path) {
-    fs::path current;
-    for (const auto& component : path) {
-        current /= component;
-        std::error_code error;
-        const auto status = fs::symlink_status(current, error);
-        if (error && error != std::errc::no_such_file_or_directory) {
-            throw std::system_error(error);
-        }
-        if (fs::is_symlink(status)) {
-            throw Error("unsafe_path", "managed paths must not contain symbolic links");
-        }
+    try {
+        if (fileio::has_link_component(path))
+            throw Error("unsafe_path", "managed paths must not contain links or reparse points");
+    } catch (const std::invalid_argument& error) {
+        throw Error("unsafe_path", error.what());
     }
 }
+
+void create_managed_directory(const fs::path& path) {
+#ifdef _WIN32
+    private_managed_directory(path, true);
+#else
+    fs::create_directory(path);
+    fs::permissions(path, fs::perms::owner_all);
+#endif
+}
+
+#ifndef _WIN32
+bool is_metadata_name(const fs::path& component) { return component == ".simplex-manager"; }
+#endif
 
 /** Stable sibling metadata survives root deletion, preventing lock-inode races. */
 struct Paths {
@@ -66,21 +77,31 @@ Paths paths(const Json& request) {
     const auto root = textformat::path_from_utf8(value);
     if (value.find('\0') != std::string::npos || !root.is_absolute()
         || root != root.lexically_normal() || root.filename().empty()
-        || root.filename() == "." || root.filename() == ".."
-        || root.filename() == ".simplex-manager") {
+        || root.filename() == "." || root.filename() == "..") {
         throw Error("invalid_request", "directory must be a normalized absolute allocation path");
     }
     for (const auto& part : root) {
-        if (part == ".." || part == ".simplex-manager") {
+        if (part == ".." || is_metadata_name(part)) {
             throw Error("invalid_request", "parent traversal and manager metadata paths are not allowed");
         }
     }
     ordinary_path(root);
     // A parent removal must never erase another independently leased allocation.
     // Allocations are flat ownership units even when their parent is operator-selected.
-    for (auto parent = root.parent_path(); parent != parent.root_path(); parent = parent.parent_path()) {
-        const auto ancestor = parent.parent_path() / ".simplex-manager"
-            / (parent.filename() += ".json");
+    const auto volume = fileio::volume_root(root);
+    if (root == volume || root == volume.parent_path())
+        throw Error("invalid_request", "allocation must be below a filesystem root");
+    for (auto path = root; path != volume && path != volume.parent_path() && path.has_filename();
+         path = path.parent_path()) {
+        const auto metadata = path.parent_path() / ".simplex-manager";
+#ifdef _WIN32
+        // A live 8.3 alias can name the manager directory without spelling its name.
+        ordinary_path(metadata);
+        if (fs::exists(metadata) && fs::exists(path) && fs::equivalent(metadata, path))
+            throw Error("unsafe_path", "allocation must be outside manager metadata");
+#endif
+        if (path == root) continue;
+        const auto ancestor = metadata / (path.filename() += ".json");
         ordinary_path(ancestor);
         if (fs::exists(ancestor)) {
             throw Error("unsafe_path", "allocations cannot be nested inside managed allocations");
@@ -136,6 +157,13 @@ void publish(const fs::path& path, const Json& value) {
 }
 
 std::shared_ptr<fileio::SessionLock> lock(const Paths& p, bool exclusive) {
+#ifdef _WIN32
+    private_managed_directory(p.metadata, false);
+    if (fs::exists(p.record)) {
+        private_managed_directory(p.root, false);
+        private_managed_directory(p.config.parent_path(), false);
+    }
+#endif
     try {
         return std::make_shared<fileio::SessionLock>(p.lock,
             exclusive ? fileio::SessionLock::Mode::Exclusive : fileio::SessionLock::Mode::Shared);
@@ -359,8 +387,8 @@ Json execute(const Json& input) {
         if (!preparing) {
             throw Error("not_found", "allocation has no manager metadata");
         }
-        fs::create_directories(p.metadata);
-        fs::permissions(p.metadata, fs::perms::owner_all);
+        fs::create_directories(p.metadata.parent_path());
+        create_managed_directory(p.metadata);
     }
     auto lease = lock(p, mutation);
     ordinary_path(p.root);
@@ -429,9 +457,8 @@ Json execute(const Json& input) {
         if (record.at("status") == "preparing") {
             // The durable ownership record permits retry after interrupted creation.
             ordinary_path(p.config);
-            fs::create_directories(p.config.parent_path());
-            fs::permissions(p.root, fs::perms::owner_all);
-            fs::permissions(p.config.parent_path(), fs::perms::owner_all);
+            create_managed_directory(p.root);
+            create_managed_directory(p.config.parent_path());
             if (fs::exists(p.config)) {
                 verify_reference(p, id);
             } else {

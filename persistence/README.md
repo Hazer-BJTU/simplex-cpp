@@ -244,7 +244,9 @@ revision; stale writes fail. No full snapshot is retained per checkpoint.
 Connections enable foreign keys, WAL and FULL synchronization; database files
 are created with mode 0600 on POSIX. On Windows, the store creates the main
 database with a protected owner-only DACL and reapplies that protection when
-opening an existing store for writing. The deployment owner controls access
+opening an existing store for writing. Windows managed allocations inherit
+private directory access from the root created by `simplex manage prepare`.
+For independently configured storage, the deployment owner controls access
 to the state directory. Set its inheritable ACL before starting the worker,
 because SQLite creates its WAL and shared-memory files with the directory's
 permissions. The directory must support persistent ACLs and directory flushing.

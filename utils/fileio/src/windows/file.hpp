@@ -28,6 +28,8 @@ private:
 
 [[noreturn]] void fail(const char* operation, DWORD error = GetLastError());
 std::filesystem::path absolute_path(const std::filesystem::path& path);
+const wchar_t* skip_root(const std::filesystem::path& preferred);
+DWORD attributes(HANDLE file);
 Handle open_read(const std::filesystem::path& path, bool editable);
 FileIdentity identify(HANDLE file, bool editable);
 std::size_t read(HANDLE file, char* buffer, std::size_t count);
