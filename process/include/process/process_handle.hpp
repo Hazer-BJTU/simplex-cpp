@@ -1,5 +1,7 @@
 #pragma once
 
+#include "process/export.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -39,7 +41,7 @@ namespace process {
  * Destruction/emergency_cleanup are defensive synchronous child cleanup, not
  * asynchronous join fences. Never stop the context before normal shutdown.
  */
-class ProcessHandle : public std::enable_shared_from_this<ProcessHandle> {
+class SIMPLEX_PROCESS_API ProcessHandle : public std::enable_shared_from_this<ProcessHandle> {
 public:
     /// Launch synchronously with pipes or a PTY according to spec.tty. An erased
     /// executor that already contains this strand type is reused; otherwise a

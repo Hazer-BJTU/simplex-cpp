@@ -6,6 +6,20 @@ target_link_libraries(test_exceptions PRIVATE
     Boost::unit_test_framework)
 add_test(NAME process_exceptions COMMAND test_exceptions)
 
+if(WIN32)
+    add_executable(windows_process_child windows_child.cpp)
+    target_link_libraries(windows_process_child PRIVATE simplex_thirdparty_iface)
+    add_executable(test_windows_process test_windows_process.cpp)
+    target_link_libraries(test_windows_process PRIVATE process_lib Boost::filesystem Boost::unit_test_framework)
+    target_compile_definitions(test_windows_process PRIVATE
+        WINDOWS_PROCESS_CHILD="$<TARGET_FILE:windows_process_child>"
+        PROCESS_IO_CHILD="$<TARGET_FILE:process_io_child>")
+    add_dependencies(test_windows_process windows_process_child process_io_child)
+    add_test(NAME windows_process_manager COMMAND test_windows_process)
+    set_tests_properties(windows_process_manager PROPERTIES TIMEOUT 40)
+    return()
+endif()
+
 # Lifecycle tests for ProcessHandle against real but side-effect-free
 # children (echo / false / cat / env / sleep — coreutils any POSIX system
 # has), plus temp-dir fixtures for executable resolution (a path that

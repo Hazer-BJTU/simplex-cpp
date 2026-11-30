@@ -1,4 +1,6 @@
 add_executable(test_subprocess_platform test_platform.cpp)
 target_link_libraries(test_subprocess_platform PRIVATE subprocess_lib Boost::unit_test_framework)
+target_compile_definitions(test_subprocess_platform PRIVATE PROCESS_IO_CHILD="$<TARGET_FILE:process_io_child>")
+add_dependencies(test_subprocess_platform process_io_child)
 add_test(NAME subprocess_platform COMMAND test_subprocess_platform)
 set_tests_properties(subprocess_platform PROPERTIES TIMEOUT 20)

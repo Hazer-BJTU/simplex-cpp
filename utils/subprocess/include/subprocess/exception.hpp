@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <boost/system/error_code.hpp>
 
 #include <stdexcept>
@@ -29,7 +31,7 @@ namespace subprocess {
  * errors are retained and reported by ProcessHandle::shutdown() after joining
  * owned work; diagnostic context is added without abandoning cleanup.
  */
-class ProcessException : public std::runtime_error {
+class SIMPLEX_SUBPROCESS_API ProcessException : public std::runtime_error {
 public:
     enum class Stage {
         ResolveExecutable, // locating an explicit path or searching PATH

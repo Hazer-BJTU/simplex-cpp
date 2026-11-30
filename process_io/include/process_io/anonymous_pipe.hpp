@@ -1,5 +1,7 @@
 #pragma once
 
+#include "process_io/export.hpp"
+
 #include <memory>
 
 #include "process_io/environment.hpp"
@@ -14,7 +16,7 @@ namespace process_io {
  * callers needing completion MUST await cancel_and_join(). No child is owned
  * or signalled here. The host remains responsible for launch and reaping.
  */
-class AnonymousPipeIo final : public ProcessIoEnvironment {
+class SIMPLEX_PROCESS_IO_API AnonymousPipeIo final : public ProcessIoEnvironment {
 public:
     /// Reuse the supplied strand; the retention limit covers both output pipes.
     explicit AnonymousPipeIo(Executor executor, std::size_t max_output_bytes = 64 * 1024);

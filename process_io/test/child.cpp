@@ -1,13 +1,20 @@
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <thread>
-#include <unistd.h>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
 
 // Controlled local fixture: no shell initialization or optional interpreter.
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    for (auto* stream : {stdin, stdout, stderr}) _setmode(_fileno(stream), _O_BINARY);
+#endif
     if (argc != 2) {
         return 2;
     }
@@ -31,7 +38,7 @@ int main(int argc, char** argv)
         std::cerr << "error\n";
     } else if (mode == "no-read" || mode == "close-input") {
         if (mode == "close-input") {
-            ::close(STDIN_FILENO);
+            std::fclose(stdin);
         }
         std::cout << "ready" << std::flush;
         std::this_thread::sleep_for(std::chrono::seconds(30));

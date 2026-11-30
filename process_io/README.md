@@ -7,6 +7,11 @@ host code through `ProcessIoEnvironment` and `subprocess::Child`; the tools expo
 
 ## Ownership and execution
 
+On Windows, pipe sessions expose separate stdout and stderr, binary stdin,
+and ordered EOF after accepted input. Cancellation closes the overlapped
+host endpoint and joins the outstanding operations. A descendant that
+inherits an output handle can keep the stream open after direct-child exit.
+
 An environment owns input admission, queued writes, output pumps and retained
 bytes. It does not own a child process, reap it, apply runtime deadlines, assign
 session IDs, authorize tools or format model output. The lifecycle owner decides

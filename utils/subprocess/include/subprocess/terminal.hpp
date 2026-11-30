@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,7 +18,7 @@ namespace subprocess {
  * private. Construction on other platforms fails explicitly. Destruction is
  * not a task fence: callers must close and join outstanding operations first.
  */
-class Terminal {
+class SIMPLEX_SUBPROCESS_API Terminal {
 public:
     /// Allocate a CLOEXEC master/slave pair and set deterministic child defaults.
     /// Allocation/configuration is synchronous and leaves host terminal state alone.

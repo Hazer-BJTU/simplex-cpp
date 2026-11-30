@@ -40,10 +40,30 @@ termination and does not guarantee cleanup if the OS rejects resource actions.
 ## Platform helpers
 
 `platform_shell()` returns an executable plus an argument prefix. On the
-currently supported Linux platform it chooses a regular file at `/bin/bash`,
+Linux platform it chooses a regular file at `/bin/bash`,
 then `/usr/bin/bash`, otherwise `/bin/sh`, with `{"-c"}`. This preserves existing
 behavior, including failure at launch if that selected file is not executable;
 it does not consult a model-controlled PATH or add interactive flags.
+
+On Windows x64, the helper locates Windows PowerShell under the system
+directory. `arguments_for()` supplies a UTF-16LE encoded script for
+`-NoLogo -NoProfile -NonInteractive -EncodedCommand`.
+
+## Windows pipe launch
+
+Launch strings are UTF-8. The launcher builds a native UTF-16 environment
+block, merging keys case-insensitively and preserving empty values. Bare
+names without an extension use `.exe`. Explicit paths identify the named file.
+Paths in a child-supplied PATH may be quoted. A missing child PATH uses the
+parent PATH for lookup only. Each argument is quoted for the Windows CRT.
+
+`CreateProcessW` receives the resolved application path and an inheritance
+list containing the three child pipe ends. These ends are synchronous for
+ordinary console programs. The host uses overlapped byte pipes for Asio
+reads, writes and cancellation. Waiting and hard termination use the owned
+process handle. Closing stdin delivers EOF; graceful `term` reports
+unsupported for a running pipe-backed Windows child. `kill` terminates the
+direct child and waits for its process handle to become signalled.
 
 `executable_location()` delegates to `utils/executable` to locate the running
 application, even inside this shared library or under the bundled musl loader.
@@ -56,8 +76,8 @@ throwing overload serves configuration loading where location is mandatory.
 
 The public process ID is unsigned 64-bit diagnostic data with zero meaning
 unassigned; no public native PID, fd or Boost.Process type is required. These
-boundaries reserve room for a different child attachment (for example ConPTY),
-but this change does not deliver Windows or macOS/BSD process support. Linux PTY mechanisms are implemented here; macOS/BSD allocation, terminal setup
+boundaries support native Windows and Linux pipe processes. Interactive
+terminals currently use the Linux PTY backend. macOS/BSD allocation, terminal setup
 and EOF differences still need separate implementations. Linux EIO normalization
 is specific to a successfully launched PTY with a confirmed slave hangup.
 

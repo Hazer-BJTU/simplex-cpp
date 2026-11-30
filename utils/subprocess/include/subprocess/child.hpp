@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <memory>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -19,7 +21,7 @@ namespace subprocess {
  * launch. Native descriptors and platform launcher initializers stay private.
  * Future terminal backends can supply a different private representation.
  */
-class IoAttachment {
+class SIMPLEX_SUBPROCESS_API IoAttachment {
 public:
     /// Build a borrowed attachment for one synchronous launch; ownership of the
     /// Asio pipe objects stays with the caller and moves never extend their lives.
@@ -49,7 +51,7 @@ private:
  * Only one exit observer may be active; running() can reap just like wait().
  * Construction failures throw ProcessException with the original launch stage.
  */
-class Child {
+class SIMPLEX_SUBPROCESS_API Child {
 public:
     /// Assemble the child environment, resolve the executable against its PATH,
     /// and launch through the supplied attachment. All borrowed transports must

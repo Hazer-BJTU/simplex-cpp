@@ -1,5 +1,7 @@
 #pragma once
 
+#include "process_io/export.hpp"
+
 #include <memory>
 
 #include "process_io/environment.hpp"
@@ -17,7 +19,7 @@ namespace process_io {
  * Host defaults are 80x24, canonical/signals enabled, echo disabled, TERM=dumb.
  * resize() is host-only. No escape stripping or terminal emulation is provided.
  */
-class PosixPtyIo final : public ProcessIoEnvironment {
+class SIMPLEX_PROCESS_IO_API PosixPtyIo final : public ProcessIoEnvironment {
 public:
     /// Allocate the terminal immediately; Linux/devpts allocation errors propagate.
     /// The limit counts raw bytes in the single merged terminal capture.
