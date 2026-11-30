@@ -269,9 +269,11 @@ read/poll metadata. Unexpected I/O failures also carry `io_error`.
 
 A live Windows terminal reports `end_input_admission: unsupported` immediately.
 It keeps accepting input, so the caller can send the program's exit command.
-On Windows, `kill` forces direct-child termination and `term` is unsupported.
+On Windows, `kill` forces direct-child termination. For both pipes and
+terminals, combining the unsupported `term` with nonempty `input` or
+`end_input: true` rejects the whole call before either input action takes effect.
 
-Use `term` to request direct-child termination or `kill` to force it, then poll
+On Linux, use `term` to request direct-child termination or `kill` to force it, then poll
 for exit. These signals do not target a process tree. Terminal control characters
 have different foreground-group semantics. Final master close during release or
 shutdown may hang up descendant slave holders; it does not prove all descendants

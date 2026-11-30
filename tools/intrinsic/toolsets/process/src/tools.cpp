@@ -737,6 +737,12 @@ void SendProcessTool::ensure_arguments(model_io::InvokeQuery& query) const
             "\"kill\", got \"{}\"",
             signal));
     }
+#ifdef _WIN32
+    if (signal == "term" && (!input.empty() || end_input)) {
+        bad_argument("Windows does not support \"term\" with input or end_input. "
+                     "Omit the signal to send input, or use \"kill\" to force termination.");
+    }
+#endif
     if (input.empty() && !end_input && signal.empty()) {
         // Nothing to write, nothing to close, nothing to send: the call would
         // do nothing at all, and silently succeeding at nothing is worse than

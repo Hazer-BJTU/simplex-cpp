@@ -10,8 +10,8 @@ description: >-
   read it or exit. Check signalled when sending a signal, then use poll_process
   to observe completion. The session remains available for output reads. An
   unknown or released session_id is an error; an already exited child cannot
-  receive input or signals. On Windows pipe sessions, use end_input for EOF
-  or kill for direct-child termination. Graceful term is unsupported.
+  receive input or signals. On Windows, combining term with nonempty input or
+  end_input: true rejects the request before either input action takes effect.
 
 type: serial_write
 security: require_confirm
@@ -48,10 +48,9 @@ argument_schema:
       enum: ["", "term", "kill"]
       default: ""
       description: >-
-        Signal for the direct child only: "" sends none, "term" requests
-        termination (the child may handle or ignore it), and "kill" forces
-        termination. Default: "". Does not signal descendants or wait for exit;
-        use poll_process to confirm completion.
+        Use "kill" to force direct-child termination on Windows or Linux.
+        Linux also supports "term" for graceful termination. Omit the signal
+        or use "" to send no signal. Use poll_process to confirm exit.
   # Require at least one action; session_id alone is not a valid call.
   anyOf:
     - required: [input]

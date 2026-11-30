@@ -33,7 +33,12 @@ struct ToolHost {
         query.name = std::move(name);
         query.id = query.name + "-" + std::to_string(requests);
         query.arguments = std::move(arguments);
-        auto tool = set.prepare(query);
+        tools::ToolSet::ToolHandle tool;
+        try {
+            tool = set.prepare(query);
+        } catch (const tools::InvokeException& failure) {
+            return failure.to_invoke_return(query);
+        }
         if (query.name == "run_command" || query.name == "spawn_process") {
             BOOST_CHECK(query.security == model_io::InvokeSecurity::RequireConfirm);
             BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
@@ -61,7 +66,7 @@ struct ToolHost {
 };
 } // namespace
 
-BOOST_FIXTURE_TEST_CASE(confirmed_terminal_session_accepts_input_after_unsupported_eof, ToolHost) {
+BOOST_FIXTURE_TEST_CASE(terminal_consumes_only_accepted_input_after_rejected_term_and_unsupported_eof, ToolHost) {
     const auto spawn = invoke("spawn_process", {{"executable", WINDOWS_TERMINAL_CHILD}, {"arguments", {"interact"}},
         {"tty", true}, {"expected_runtime_milliseconds", 0}, {"auto_release", false}});
     BOOST_REQUIRE_MESSAGE(!tools::is_error(spawn), spawn.output.raw);
@@ -69,6 +74,8 @@ BOOST_FIXTURE_TEST_CASE(confirmed_terminal_session_accepts_input_after_unsupport
     const process_test::ResultText started(spawn.output.raw);
     BOOST_CHECK_EQUAL(started.field("tty"), "true");
     const auto id = started.field("session_id");
+    const auto rejected = invoke("send_process", {{"session_id", id}, {"input", "review\r"}, {"signal", "term"}});
+    BOOST_CHECK(tools::error_stage(rejected) == tools::InvokeException::Stage::ArgumentParse);
     const auto end = invoke("send_process", {{"session_id", id}, {"end_input", true}});
     BOOST_REQUIRE_MESSAGE(!tools::is_error(end), end.output.raw);
     BOOST_CHECK_EQUAL(process_test::ResultText(end.output.raw).field("end_input_admission"), "unsupported");
@@ -85,8 +92,26 @@ BOOST_FIXTURE_TEST_CASE(confirmed_terminal_session_accepts_input_after_unsupport
     const auto read = invoke("read_process", {{"session_id", id}, {"full", true}, {"release", true}});
     BOOST_REQUIRE_MESSAGE(!tools::is_error(read), read.output.raw);
     const auto text = process_test::ResultText(read.output.raw).block("output");
+    BOOST_CHECK_MESSAGE(text.find("reply-review") == std::string::npos, text);
     for (auto marker : {"ready-80x24", "reply-hello", "stderr-80x24"})
         BOOST_CHECK_MESSAGE(text.find(marker) != std::string::npos, text);
+}
+
+BOOST_FIXTURE_TEST_CASE(rejected_term_does_not_close_pipe_input, ToolHost) {
+    const auto spawn = invoke("run_command", {{"command", "$input | ForEach-Object { Write-Output $_ }"},
+        {"expected_runtime_milliseconds", 0}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(spawn), spawn.output.raw);
+    const auto id = process_test::ResultText(spawn.output.raw).field("session_id");
+    const auto rejected = invoke("send_process", {{"session_id", id}, {"end_input", true}, {"signal", "term"}});
+    BOOST_CHECK(tools::error_stage(rejected) == tools::InvokeException::Stage::ArgumentParse);
+    const auto send = invoke("send_process", {{"session_id", id}, {"input", "still open\r\n"}, {"end_input", true}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(send), send.output.raw);
+    const process_test::ResultText admissions(send.output.raw);
+    BOOST_CHECK_EQUAL(admissions.field("input_admission"), "accepted");
+    BOOST_CHECK_EQUAL(admissions.field("end_input_admission"), "accepted");
+    const auto poll = invoke("poll_process", {{"session_ids", {id}}, {"wait_timeout_milliseconds", 10000}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(poll), poll.output.raw);
+    BOOST_CHECK_EQUAL(process_test::ResultText(poll.output.raw).block("output"), "still open\r\n");
 }
 
 BOOST_FIXTURE_TEST_CASE(system_powershell_runs_only_after_confirmation, ToolHost) {
