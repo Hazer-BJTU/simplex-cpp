@@ -1,4 +1,5 @@
 #include "launch.hpp"
+#include "conpty.hpp"
 #include "command_line.hpp"
 #include <bcrypt.h>
 #include <array>
@@ -68,7 +69,7 @@ fs::path resolve(const fs::path& requested, std::wstring_view search) {
 // Only the parent endpoint is overlapped. CRT and Win32 children can use
 // ordinary blocking ReadFile/WriteFile on the three inherited handles.
 template<class Pipe>
-Handle pipe_end(Pipe& parent, bool child_reads) {
+Handle pipe_end(Pipe& parent, bool child_reads, bool inherit) {
     std::array<unsigned long long, 2> nonce{};
     if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(nonce.data()), sizeof(nonce),
                         BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
@@ -79,7 +80,7 @@ Handle pipe_end(Pipe& parent, bool child_reads) {
         PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 8192, 8192, 0, nullptr);
     if (server == INVALID_HANDLE_VALUE) fail("create child pipe");
     Handle local(server);
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, inherit};
     auto client = CreateFileW(name.c_str(), child_reads ? GENERIC_READ : GENERIC_WRITE, 0,
                               &inheritable, OPEN_EXISTING, 0, nullptr);
     if (client == INVALID_HANDLE_VALUE) fail("open child pipe");
@@ -90,36 +91,58 @@ Handle pipe_end(Pipe& parent, bool child_reads) {
 }
 
 Launched spawn(const fs::path& executable, std::wstring& command, const std::wstring& directory,
-               std::wstring& environment, std::array<HANDLE, 3> handles) {
+               std::wstring& environment, HPCON console, std::array<HANDLE, 3> handles = {}) {
     SIZE_T size{};
     InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    if (!size) fail("size inherited handle list");
+    if (!size) fail("size process attribute list");
     std::vector<unsigned char> storage(size);
     auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) fail("initialize inherited handle list");
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) fail("initialize process attribute list");
     std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>,
                     decltype(&DeleteProcThreadAttributeList)> owner(attributes, DeleteProcThreadAttributeList);
-    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            handles.data(), handles.size() * sizeof(HANDLE), nullptr, nullptr)) fail("set inherited handle list");
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
+    // Null standard handles ask ConPTY to supply all three. Without this flag
+    // Windows can duplicate a redirected host stream into the terminal child.
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = handles[0];
-    startup.StartupInfo.hStdOutput = handles[1];
-    startup.StartupInfo.hStdError = handles[2];
     startup.lpAttributeList = attributes;
+    DWORD flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    if (console) {
+        if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                console, sizeof(console), nullptr, nullptr)) fail("attach pseudoconsole");
+    } else {
+        if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                handles.data(), handles.size() * sizeof(HANDLE), nullptr, nullptr)) fail("set inherited handle list");
+        startup.StartupInfo.hStdInput = handles[0];
+        startup.StartupInfo.hStdOutput = handles[1];
+        startup.StartupInfo.hStdError = handles[2];
+        flags |= CREATE_NO_WINDOW;
+    }
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-            CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, !console, flags,
             environment.data(), directory.empty() ? nullptr : directory.c_str(),
             &startup.StartupInfo, &process)) fail("CreateProcessW");
     Handle thread(process.hThread);
-    return {Handle(process.hProcess), process.dwProcessId};
+    Launched child{Handle(process.hProcess), process.dwProcessId};
+    if (console) {
+        const HRESULT hr = conpty().release(console);
+        if (FAILED(hr)) {
+            if (TerminateProcess(child.process.get(), 1)) WaitForSingleObject(child.process.get(), INFINITE);
+            check_console(hr, "ReleasePseudoConsole");
+        }
+    }
+    return child;
 }
 } // namespace
 
-Launched launch(const process::LaunchSpec& spec, boost::asio::writable_pipe& input,
-                boost::asio::readable_pipe& output, boost::asio::readable_pipe& error) {
+Handle child_input(boost::asio::writable_pipe& host, bool inheritable) {
+    return pipe_end(host, true, inheritable);
+}
+Handle child_output(boost::asio::readable_pipe& host, bool inheritable) {
+    return pipe_end(host, false, inheritable);
+}
+
+Launched launch(const process::LaunchSpec& spec, std::variant<Pipes, HPCON> attachment) {
     using Stage = ProcessException::Stage;
     auto stage = Stage::Environment;
     try {
@@ -158,14 +181,17 @@ Launched launch(const process::LaunchSpec& spec, boost::asio::writable_pipe& inp
                                {ERROR_DIRECTORY, boost::system::system_category()});
             directory = fs::absolute(directory).native();
         }
+        if (const auto* console = std::get_if<HPCON>(&attachment))
+            return spawn(executable, command, directory, block, *console);
+        auto [input, output, error] = std::get<Pipes>(attachment);
         if (input.is_open() || output.is_open() || error.is_open())
             throw std::invalid_argument("launch requires three unopened pipes");
         boost::asio::writable_pipe prepared_input(input.get_executor());
         boost::asio::readable_pipe prepared_output(output.get_executor()), prepared_error(error.get_executor());
-        auto in = pipe_end(prepared_input, true);
-        auto out = pipe_end(prepared_output, false);
-        auto err = pipe_end(prepared_error, false);
-        auto child = spawn(executable, command, directory, block, {in.get(), out.get(), err.get()});
+        auto in = child_input(prepared_input, true);
+        auto out = child_output(prepared_output, true);
+        auto err = child_output(prepared_error, true);
+        auto child = spawn(executable, command, directory, block, nullptr, {in.get(), out.get(), err.get()});
         input = std::move(prepared_input);
         output = std::move(prepared_output);
         error = std::move(prepared_error);

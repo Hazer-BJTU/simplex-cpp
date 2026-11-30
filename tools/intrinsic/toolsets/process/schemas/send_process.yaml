@@ -31,14 +31,16 @@ argument_schema:
       description: >-
         Text to queue verbatim for standard input. Default: empty. Include a
         newline ("\n" in JSON) when the program expects a line. Queuing does not
-        confirm delivery or consumption by the child.
+        confirm delivery or consumption by the child. For a Windows terminal,
+        use "\r" to send the Enter key.
     end_input:
       type: boolean
       default: false
       description: >-
         Submit queued input and request its end. Pipes close after queued input;
-        terminals request EOF only when their current mode supports it, keeping
-        output open. Acceptance does not guarantee delivery or program exit.
+        Linux terminals request EOF only when their current mode supports it.
+        An open Windows terminal returns unsupported and continues accepting
+        input. Acceptance does not guarantee delivery or program exit.
         poll_process reports input_state (including unsupported or failed).
         Use signal to stop a program that ignores or cannot accept EOF.
     signal:

@@ -69,14 +69,17 @@ text: |
 
   ## Terminal use
 
-  Windows currently supports pipe sessions with `tty: false`.
+  On Windows 11 24H2 / Server 2025 or later, `tty: true` opens a ConPTY
+  console at 80x24. Send `"\r"` for the Enter key. A live Windows terminal
+  reports `end_input_admission: unsupported` and keeps accepting input.
+  Send the program's own exit command or use `signal: "kill"` to stop it.
 
   - With `spawn_process`, leave `tty: false` for ordinary commands, builds, tests,
     searches and structured output. Long-running work alone does not need a
     terminal. Use `spawn_process` with `tty: true` only for programs requiring a
     terminal or /dev/tty. It does not add shell flags.
-  - Terminal stdout/stderr merge. Initial defaults: canonical input, echo off,
-    80x24, TERM=dumb. Programs can change these and emit controls, redraws, prompts
+  - Terminal stdout/stderr merge. Linux starts with canonical input, echo off,
+    80x24 and TERM=dumb. Programs can change their settings and emit controls, redraws, prompts
     or echoed input. Output is a stream, not a reconstructed final screen.
   - `end_input` is a request, not guaranteed exit. Raw/unsupported terminal modes
     report `input_state: unsupported`; unexpected I/O errors are also visible.

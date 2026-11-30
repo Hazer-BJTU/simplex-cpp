@@ -74,6 +74,25 @@ process handle. Closing stdin delivers EOF; graceful `term` reports
 unsupported for a running pipe-backed Windows child. `kill` terminates the
 direct child and waits for its process handle to become signalled.
 
+## Windows terminal launch
+
+Interactive sessions require Windows 11 24H2 or Windows Server 2025 (build
+26100), with the create, resize, release and close pseudoconsole functions
+available in Kernel32. The first terminal allocation resolves those functions
+at runtime and identifies any missing function in its diagnostic. Pipe launches
+work independently of that capability.
+
+ConPTY receives synchronous input and output handles. Asio owns the opposite,
+overlapped ends and reads and writes them independently. The child starts with
+the pseudoconsole startup attribute and handle inheritance disabled. After
+launch, the host releases its console reference so that the final client's exit
+can produce natural EOF, including trailing output from attached descendants.
+The terminal retains the resize handle until final cleanup. Cancelling input
+cancels outstanding writes while keeping the console and output alive. Forced
+cleanup closes the transport and console and can disconnect remaining console
+clients. See Microsoft's [ReleasePseudoConsole](https://learn.microsoft.com/en-us/windows/console/releasepseudoconsole)
+and [ClosePseudoConsole](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole) contracts.
+
 `executable_location()` delegates to `utils/executable` to locate the running
 application, even inside this shared library or under the bundled musl loader.
 Native launches retain the Boost.DLL fallback. The error-code overload enables asset
@@ -86,7 +105,7 @@ throwing overload serves configuration loading where location is mandatory.
 The public process ID is unsigned 64-bit diagnostic data with zero meaning
 unassigned; no public native PID, fd or Boost.Process type is required. These
 boundaries support native Windows and Linux pipe processes. Interactive
-terminals currently use the Linux PTY backend. macOS/BSD allocation, terminal setup
+terminals use Linux PTY or Windows ConPTY. macOS/BSD allocation, terminal setup
 and EOF differences still need separate implementations. Linux EIO normalization
 is specific to a successfully launched PTY with a confirmed slave hangup.
 

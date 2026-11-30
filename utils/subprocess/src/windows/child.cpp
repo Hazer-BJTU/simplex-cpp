@@ -17,10 +17,18 @@ struct Child::Impl {
 
 Child::Child(const process::LaunchSpec& spec, asio::any_io_executor executor,
              const IoAttachment& attachment) : _impl(std::make_unique<Impl>(executor)) {
-    if (!attachment._impl || attachment._impl->terminal)
-        throw ProcessException(ProcessException::Stage::Spawn, "expected a Windows pipe attachment",
+    if (!attachment._impl)
+        throw ProcessException(ProcessException::Stage::Spawn, "empty Windows I/O attachment",
                                {}, spec.executable, spec.description);
-    auto child = win::launch(spec, *attachment._impl->input, *attachment._impl->output, *attachment._impl->error);
+    const auto& io = *attachment._impl;
+    auto console = io.terminal ? io.terminal->launch_console() : nullptr;
+    struct LaunchGuard {
+        Terminal* terminal;
+        bool success = false;
+        ~LaunchGuard() { if (terminal) terminal->finish_launch(success); }
+    } guard{io.terminal};
+    auto child = console ? win::launch(spec, console)
+                         : win::launch(spec, win::Pipes{*io.input, *io.output, *io.error});
     error_code ec;
     _impl->handle.assign(child.process.get(), ec);
     if (ec) {
@@ -30,6 +38,7 @@ Child::Child(const process::LaunchSpec& spec, asio::any_io_executor executor,
     }
     child.process.release();
     _impl->pid = child.pid;
+    guard.success = true;
 }
 
 Child::~Child() { emergency_cleanup(); }
@@ -74,8 +83,8 @@ void Child::terminate(error_code& ec) {
 }
 
 void Child::request_exit(error_code& ec) {
-    // A pipe-backed console program has no general graceful signal. EOF and
-    // hard termination are independent operations controlled by the caller.
+    // Windows has no general graceful signal addressed to this child alone.
+    // Terminal control keys are input to its console, not a direct-child signal.
     if (running(ec)) ec = boost::system::errc::make_error_code(boost::system::errc::operation_not_supported);
 }
 

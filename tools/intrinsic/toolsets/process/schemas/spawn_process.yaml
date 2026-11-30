@@ -26,7 +26,7 @@ argument_schema:
       default: false
       description: >-
         Allocate a terminal only for programs that need one or interactive
-        prompts on Linux. Windows currently supports tty: false only.
+        prompts on Linux or Windows 11 24H2 / Server 2025 and later.
         Leave false for ordinary commands, builds, tests and text
         processing. When true, stdout and stderr merge; programs may emit
         control sequences, carriage-return redraws, prompts or echoed input

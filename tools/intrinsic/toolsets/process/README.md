@@ -167,6 +167,13 @@ TERM overrides that default. Programs can change terminal settings themselves.
 Host-only resize exists below the tools; dimensions/profiles are not model args.
 Unsupported platforms fail instead of silently selecting pipes.
 
+On Windows 11 24H2 / Server 2025 or later, use `spawn_process` with
+`"tty": true` for a ConPTY session. Programs see a Windows console starting
+at 80×24. To answer a line prompt, send text ending in a carriage return
+(`"input": "hello\r"` in JSON), which represents the Enter key. The child
+controls echo and line editing. On a host missing the required API, launch
+reports which function is missing.
+
 Terminal output merges stdout/stderr and appears once. It may contain ANSI
 sequences, CR redraws, prompts and echoed input. This is a raw terminal stream,
 not a reconstructed screen. There is no terminal emulator, ANSI stripping,
@@ -251,7 +258,7 @@ then input-end, then signal. `input_admission` and `end_input_admission` report
 accepted/closed/unsupported; `bytes_queued` counts only accepted input. Acceptance
 never proves delivery or consumption, especially when followed by a signal.
 
-Pipe input-end drains queued bytes then closes stdin. Terminal input-end checks
+Pipe input-end drains queued bytes then closes stdin. Linux terminal input-end checks
 current canonical/EOF settings, flushes a pending unterminated line and requests
 EOF while preserving output. It does not physically half-close a PTY or promise
 exit. A program may change settings or ignore EOF. `input_end_requested` records
@@ -259,6 +266,10 @@ queue acceptance; `input_state` later distinguishes `end_requested`, `ended`,
 `unsupported`, `peer_closed`, `stopped` and `failed` (plus startup/open states).
 Unsupported raw modes and conflicting control settings remain visible through
 read/poll metadata. Unexpected I/O failures also carry `io_error`.
+
+A live Windows terminal reports `end_input_admission: unsupported` immediately.
+It keeps accepting input, so the caller can send the program's exit command.
+On Windows, `kill` forces direct-child termination and `term` is unsupported.
 
 Use `term` to request direct-child termination or `kill` to force it, then poll
 for exit. These signals do not target a process tree. Terminal control characters
