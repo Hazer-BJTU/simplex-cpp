@@ -4,7 +4,8 @@
 name: run_command
 description: >-
   Run a script using system Windows PowerShell on Windows, with confirmation
-  for each call. Linux uses bash at /bin/bash or /usr/bin/bash when available,
+  for each call. PowerShell returns UTF-8 text on stdout and stderr.
+  Linux uses bash at /bin/bash or /usr/bin/bash when available,
   otherwise /bin/sh, with -c. The shell interprets quoting,
   pipelines, redirections, variable expansion and globs; supported syntax depends
   on the selected shell. Use spawn_process for a program with literal arguments.

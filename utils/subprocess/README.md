@@ -46,8 +46,13 @@ behavior, including failure at launch if that selected file is not executable;
 it does not consult a model-controlled PATH or add interactive flags.
 
 On Windows x64, the helper locates Windows PowerShell under the system
-directory. `arguments_for()` supplies a UTF-16LE encoded script for
-`-NoLogo -NoProfile -NonInteractive -EncodedCommand`.
+directory. `arguments_for()` uses `-NoLogo -NoProfile -NonInteractive
+-OutputFormat Text -Command`. The command carries the original script as
+UTF-16LE Base64 and runs it in a dedicated runspace in the same process.
+PowerShell writes BOM-free UTF-8 text to the redirected streams and suppresses
+progress by default. The 32,767 UTF-16 code-unit launch limit includes the
+encoded payload, executable, arguments, quoting, spaces and terminator.
+Win32 launch diagnostics retain the numeric code and render system messages in UTF-8.
 
 ## Windows pipe launch
 

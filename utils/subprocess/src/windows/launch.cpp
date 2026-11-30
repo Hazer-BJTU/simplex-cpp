@@ -1,4 +1,5 @@
 #include "launch.hpp"
+#include "command_line.hpp"
 #include <bcrypt.h>
 #include <array>
 #include <format>
@@ -62,21 +63,6 @@ fs::path resolve(const fs::path& requested, std::wstring_view search) {
         }
     }
     fail("executable not found", ERROR_FILE_NOT_FOUND);
-}
-
-// Windows passes one command line. Encode each literal argv element using
-// the CRT rules: backslashes double only before a quote or the closing quote.
-void append_argument(std::wstring& line, std::wstring_view argument) {
-    line += L" \"";
-    std::size_t slashes = 0;
-    for (wchar_t c : argument) {
-        if (c == L'\\') { ++slashes; continue; }
-        line.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
-        line += c;
-        slashes = 0;
-    }
-    line.append(2 * slashes, L'\\');
-    line += L'"';
 }
 
 // Only the parent endpoint is overlapped. CRT and Win32 children can use
@@ -161,8 +147,9 @@ Launched launch(const process::LaunchSpec& spec, boost::asio::writable_pipe& inp
         const auto extension = executable.extension().wstring();
         if (!_wcsicmp(extension.c_str(), L".cmd") || !_wcsicmp(extension.c_str(), L".bat"))
             throw std::invalid_argument("a batch file requires an explicit command interpreter");
-        std::wstring command = L"\"" + executable.native() + L"\"";
-        for (const auto& arg : spec.arguments) append_argument(command, wide(arg));
+        std::wstring command = command_line(executable, spec.arguments);
+        if (command.size() >= command_line_limit)
+            throw std::length_error("Windows process command line exceeds 32767 UTF-16 code units including NUL");
         std::wstring directory;
         if (spec.working_directory) {
             directory = wide(*spec.working_directory);

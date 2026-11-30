@@ -34,7 +34,7 @@ BOOST_AUTO_TEST_CASE(shell_uses_conventional_absolute_path_and_argument_prefix)
 #ifdef _WIN32
     BOOST_CHECK(std::filesystem::path(shell.executable).is_absolute());
     BOOST_CHECK(std::filesystem::path(shell.executable).filename() == L"powershell.exe");
-    BOOST_CHECK_EQUAL(shell.argument_prefix.back(), "-EncodedCommand");
+    BOOST_CHECK_EQUAL(shell.argument_prefix.back(), "-Command");
 #else
     std::string expected = "/bin/sh";
     for (const auto* candidate : {"/bin/bash", "/usr/bin/bash"}) {

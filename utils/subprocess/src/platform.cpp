@@ -2,7 +2,7 @@
 
 #include "executable/location.hpp"
 #ifdef _WIN32
-#include "windows/native.hpp"
+#include "windows/command_line.hpp"
 #include <wincrypt.h>
 #endif
 
@@ -20,7 +20,8 @@ ShellInvocation platform_shell()
     if (!length || length >= system.size()) win::fail("locate system Windows PowerShell");
     system.resize(length);
     const auto path = (std::filesystem::path(system) / L"WindowsPowerShell/v1.0/powershell.exe").u8string();
-    return {std::string(path.begin(), path.end()), {"-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"}};
+    return {std::string(path.begin(), path.end()),
+            {"-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command"}};
 #else
     for (const auto* candidate : {"/bin/bash", "/usr/bin/bash"}) {
         std::error_code ignored;
@@ -35,10 +36,56 @@ ShellInvocation platform_shell()
 std::vector<std::string> ShellInvocation::arguments_for(const std::string& command) const {
     auto args = argument_prefix;
 #ifdef _WIN32
-    // PowerShell's -EncodedCommand accepts the exact UTF-16LE script, even
-    // when it contains nested quotes, newlines or non-ASCII characters.
+    // Windows PowerShell 5.1 can serialize stderr as CLIXML even with an
+    // explicit text format when invoked via -EncodedCommand. Use -Command
+    // and carry the user's source as data, in its own top-level pipeline.
+    // The console host formats each record as it arrives. Recording the
+    // pipeline in its runspace preserves its final $global:? for exit status,
+    // including after return. An explicit exit N reaches the shared host.
+    constexpr std::string_view prefix = "$source=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('";
+    constexpr std::string_view tail = R"PS('))
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$runspace=[RunspaceFactory]::CreateRunspace($Host)
+$runspace.ApartmentState=[Threading.Thread]::CurrentThread.GetApartmentState()
+$runspace.Open()
+$runspace.SessionStateProxy.SetVariable('OutputEncoding',[Console]::OutputEncoding)
+$runspace.SessionStateProxy.SetVariable('ProgressPreference','SilentlyContinue')
+$pipeline=$runspace.CreatePipeline($source,$true)
+$pipeline.Commands[0].MergeMyResults('Error','Output')
+$pipeline.Commands.Add('Out-Default')
+try {
+    $readsInput=[ScriptBlock]::Create($source).Ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'input'
+    },$true)
+    if ($readsInput) {
+        $pipeline.InvokeAsync()
+        while ($null -ne ($line=[Console]::ReadLine())) {
+            try { $null=$pipeline.Input.Write($line) }
+            catch [System.Management.Automation.PipelineClosedException] { break }
+        }
+        $pipeline.Input.Close()
+        $null=$pipeline.Output.ReadToEnd()
+        if ($pipeline.PipelineStateInfo.Reason) { throw $pipeline.PipelineStateInfo.Reason }
+    } else { $null=$pipeline.Invoke() }
+    if (-not $runspace.CreatePipeline('$global:?').Invoke()[0]) { exit 1 }
+} catch {
+    [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+    exit 1
+} finally {
+    $pipeline.Dispose()
+    $runspace.Dispose()
+}
+)PS";
+    args.emplace_back(std::string(prefix) + std::string(tail));
     const auto script = win::wide(command);
-    if (script.size() > 32767) throw std::length_error("PowerShell command exceeds Windows command-line limit");
+    const auto fixed = win::command_line(win::wide(executable), args).size() + 1;
+    const auto encoded_size = ((script.size() * sizeof(wchar_t) + 2) / 3) * 4;
+    // Inserting Base64 between the two single quotes adds exactly one UTF-16
+    // code unit per character and cannot change CRT escaping.
+    if (fixed > win::command_line_limit || encoded_size > win::command_line_limit - fixed)
+        throw std::length_error("PowerShell script too long: encoded command line exceeds 32767 UTF-16 code units including NUL");
     const auto bytes = reinterpret_cast<const BYTE*>(script.data());
     const DWORD size = static_cast<DWORD>(script.size() * sizeof(wchar_t));
     constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
@@ -47,7 +94,7 @@ std::vector<std::string> ShellInvocation::arguments_for(const std::string& comma
     std::string encoded(count, '\0');
     if (!CryptBinaryToStringA(bytes, size, flags, encoded.data(), &count)) win::fail("encode PowerShell argument");
     encoded.resize(count);
-    args.push_back(std::move(encoded));
+    args.back().insert(prefix.size(), encoded);
 #else
     args.push_back(command);
 #endif
