@@ -29,7 +29,9 @@ A rejected launch creates no child or terminal. Respect approval denials.
 Windows always requests confirmation for each PowerShell script. The bypass
 rules below apply to the Linux shell. Windows scripts inherit the host
 environment and can set variables with `$env:NAME = 'value'`.
-PowerShell's output and error records use UTF-8 text. For example,
+PowerShell reads stdin as UTF-8 lines and writes UTF-8 output and error
+records. A command that has finished can return while stdin is open.
+For example,
 `[Console]::Write([char]0x732B)` returns `猫`. Programs launched directly
 through `spawn_process` retain their original pipe bytes.
 

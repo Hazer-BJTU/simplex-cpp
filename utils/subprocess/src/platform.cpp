@@ -45,36 +45,58 @@ std::vector<std::string> ShellInvocation::arguments_for(const std::string& comma
     constexpr std::string_view prefix = "$source=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('";
     constexpr std::string_view tail = R"PS('))
 $ErrorActionPreference='Stop'
-[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $runspace=[RunspaceFactory]::CreateRunspace($Host)
 $runspace.ApartmentState=[Threading.Thread]::CurrentThread.GetApartmentState()
 $runspace.Open()
 $runspace.SessionStateProxy.SetVariable('OutputEncoding',[Console]::OutputEncoding)
 $runspace.SessionStateProxy.SetVariable('ProgressPreference','SilentlyContinue')
-$pipeline=$runspace.CreatePipeline($source,$true)
-$pipeline.Commands[0].MergeMyResults('Error','Output')
-$pipeline.Commands.Add('Out-Default')
+$pipeline=[PowerShell]::Create()
+$pipeline.Runspace=$runspace
+$null=$pipeline.AddScript($source,$false)
+$pipeline.Commands.Commands[0].MergeMyResults('Error','Output')
+$null=$pipeline.AddCommand('Out-Default')
+$settings=[System.Management.Automation.PSInvocationSettings]::new()
+$settings.Host=$Host
+$settings.AddToHistory=$true
+$lines=[System.Management.Automation.PSDataCollection[psobject]]::new()
+$requested=[Threading.AutoResetEvent]::new($false)
 try {
-    $readsInput=[ScriptBlock]::Create($source).Ast.Find({
-        param($node)
-        $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'input'
-    },$true)
-    if ($readsInput) {
-        $pipeline.InvokeAsync()
-        while ($null -ne ($line=[Console]::ReadLine())) {
-            try { $null=$pipeline.Input.Write($line) }
-            catch [System.Management.Automation.PipelineClosedException] { break }
-        }
-        $pipeline.Input.Close()
-        $null=$pipeline.Output.ReadToEnd()
-        if ($pipeline.PipelineStateInfo.Reason) { throw $pipeline.PipelineStateInfo.Reason }
-    } else { $null=$pipeline.Invoke() }
+    # Windows PowerShell 5.1 raises IdleEvent when its input enumerator needs
+    # another object. Only signal from that thread; never execute a script
+    # delegate there or block it while it owns the collection lock.
+    $idle=$lines.GetType().GetEvent('IdleEvent','Instance,NonPublic')
+    if ($null -eq $idle) { throw 'This Windows PowerShell engine does not expose its input-demand notification.' }
+    $expr=[Linq.Expressions.Expression]
+    $set=$expr::Call($expr::Constant($requested),[Threading.EventWaitHandle].GetMethod('Set'))
+    $body=$expr::Block([Linq.Expressions.Expression[]]@($set,$expr::Empty()))
+    $parameters=[Linq.Expressions.ParameterExpression[]]@($expr::Parameter([object]),$expr::Parameter([EventArgs]))
+    $notify=$expr::Lambda($idle.EventHandlerType,$body,$parameters).Compile()
+    $null=$idle.GetAddMethod($true).Invoke($lines,@($notify))
+    $readLine=[Delegate]::CreateDelegate([Func[string]],[Console].GetMethod('ReadLine'))
+    $invocation=$pipeline.BeginInvoke($lines,$settings,$null,$null)
+    $done=$invocation.AsyncWaitHandle
+    while ([Threading.WaitHandle]::WaitAny(@($done,$requested)) -eq 1) {
+        # The enumerator has consumed the previous line. Release its text
+        # before waiting for more bytes, including on a long-running session.
+        if ($lines.Count) { $lines[$lines.Count-1]=$null }
+        $read=[Threading.Tasks.Task]::Run($readLine)
+        if ([Threading.WaitHandle]::WaitAny(@($done,([IAsyncResult]$read).AsyncWaitHandle)) -eq 0) { break }
+        $line=$read.GetAwaiter().GetResult()
+        $read.Dispose()
+        if ($null -eq $line) { break }
+        $lines.Add($line)
+    }
+    $lines.Complete()
+    $null=$pipeline.EndInvoke($invocation)
     if (-not $runspace.CreatePipeline('$global:?').Invoke()[0]) { exit 1 }
 } catch {
     [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
     exit 1
 } finally {
     $pipeline.Dispose()
+    $lines.Dispose()
+    $requested.Dispose()
     $runspace.Dispose()
 }
 )PS";

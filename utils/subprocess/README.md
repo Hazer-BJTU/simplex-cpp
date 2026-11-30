@@ -49,8 +49,12 @@ On Windows x64, the helper locates Windows PowerShell under the system
 directory. `arguments_for()` uses `-NoLogo -NoProfile -NonInteractive
 -OutputFormat Text -Command`. The command carries the original script as
 UTF-16LE Base64 and runs it in a dedicated runspace in the same process.
-PowerShell writes BOM-free UTF-8 text to the redirected streams and suppresses
-progress by default. The 32,767 UTF-16 code-unit launch limit includes the
+PowerShell reads redirected text as UTF-8, writes BOM-free UTF-8, and
+suppresses progress by default. The Windows PowerShell 5.1 input collection's
+internal `IdleEvent` signals when the pipeline is waiting for a record.
+The host waits for either that request or pipeline completion, so an open
+stdin can outlive the command. Direct console readers retain access to stdin.
+The 32,767 UTF-16 code-unit launch limit includes the
 encoded payload, executable, arguments, quoting, spaces and terminator.
 Win32 launch diagnostics retain the numeric code and render system messages in UTF-8.
 
