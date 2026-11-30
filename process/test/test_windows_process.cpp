@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE WindowsProcess
 #include <boost/test/unit_test.hpp>
 #include "scenario.hpp"
+#include "subprocess/platform.hpp"
 #include <boost/filesystem/operations.hpp>
 #include <boost/scope/scope_exit.hpp>
 #include <fstream>
@@ -153,6 +154,22 @@ BOOST_AUTO_TEST_CASE(manager_delivers_binary_input_before_eof_and_drains_separat
     BOOST_CHECK_EQUAL(scenario.handle->status().exit_code.value(), 0);
     BOOST_CHECK(scenario.handle->standard_output() == first + second);
     BOOST_CHECK_EQUAL(scenario.handle->standard_error(), "done");
+}
+
+BOOST_AUTO_TEST_CASE(powershell_pipeline_can_consume_redirected_stdin) {
+    const auto shell = subprocess::platform_shell();
+    process::LaunchSpec s;
+    s.executable = shell.executable;
+    s.arguments = shell.arguments_for("$input | ForEach-Object { Write-Output ('read: ' + $_) }");
+    s.initial_wait_timeout_milliseconds = 10000;
+    auto scenario = process_test::run_scenario(s, {}, [](process::ProcessHandle& child) -> asio::awaitable<void> {
+        co_await child.write_input("first\r\nsecond\r\n");
+        co_await child.close_input();
+    });
+    BOOST_REQUIRE(scenario.finished_on_time);
+    BOOST_CHECK_EQUAL(scenario.handle->status().exit_code.value(), 0);
+    BOOST_CHECK_EQUAL(scenario.handle->standard_output(), "read: first\r\nread: second\r\n");
+    BOOST_CHECK_EQUAL(scenario.handle->standard_error(), "");
 }
 
 BOOST_FIXTURE_TEST_CASE(timeout_with_pending_write_and_repeated_shutdown, Scratch) {

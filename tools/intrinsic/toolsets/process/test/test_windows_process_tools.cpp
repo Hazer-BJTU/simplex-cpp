@@ -6,49 +6,128 @@
 #include "tools/intrinsic/process/command_policy.hpp"
 #include "tools/intrinsic/process/toolset.hpp"
 #include "tools/invoke_exception.hpp"
+#include "result_text.hpp"
+#include <boost/filesystem/operations.hpp>
 #include "tools/security_check.hpp"
 
 namespace asio = boost::asio;
 using namespace tools::intrinsic;
 
-BOOST_AUTO_TEST_CASE(system_powershell_runs_only_after_confirmation) {
+namespace {
+struct ToolHost {
+    asio::io_context io;
+    eventbus::AsyncEventBus bus;
+    std::shared_ptr<ProcessSessionStore> store = std::make_shared<ProcessSessionStore>(io.get_executor());
+    ProcessToolSet set{store, &bus};
+    tools::ConfirmDecision decision = tools::ConfirmDecision::Approved;
+    int requests = 0;
+    eventbus::AsyncEventBus::ScopedSubscription answer = bus.subscribe<tools::InvokeConfirmEvent>(
+        [this](tools::InvokeConfirmEvent event) -> asio::awaitable<tools::InvokeConfirmEvent> {
+            ++requests;
+            event.decision = decision;
+            co_return event;
+        });
+
+    auto run_command(std::string command, nlohmann::json options = nlohmann::json::object()) {
+        model_io::InvokeQuery query;
+        query.name = "run_command";
+        query.id = "shell-" + std::to_string(requests);
+        query.arguments = std::move(options);
+        query.arguments["command"] = std::move(command);
+        query.arguments["expected_runtime_milliseconds"] = 10000;
+        auto tool = set.prepare(query);
+        BOOST_CHECK(query.security == model_io::InvokeSecurity::RequireConfirm);
+        BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
+        io.restart();
+        auto done = asio::co_spawn(io, set.execute(std::move(tool), query), asio::use_future);
+        io.run();
+        return done.get();
+    }
+
+    ~ToolHost() {
+        io.restart();
+        auto done = asio::co_spawn(io, store->shutdown(), asio::use_future);
+        io.run();
+        done.get();
+    }
+};
+} // namespace
+
+BOOST_FIXTURE_TEST_CASE(system_powershell_runs_only_after_confirmation, ToolHost) {
     CommandPolicy permissive({{"mode", "permissive"}, {"readonly_rules", {"pwd"}}, {"trusted_rules", {"echo ok"}}});
     BOOST_CHECK(permissive.classify("pwd") == CommandPolicy::Decision::Confirm);
     BOOST_CHECK(permissive.classify("echo ok") == CommandPolicy::Decision::Confirm);
-    asio::io_context io;
-    eventbus::AsyncEventBus bus;
-    auto store = std::make_shared<ProcessSessionStore>(io.get_executor());
-    ProcessToolSet set(store, &bus);
-    int requests = 0;
-    auto answer = bus.subscribe<tools::InvokeConfirmEvent>(
-        [&](tools::InvokeConfirmEvent event) -> asio::awaitable<tools::InvokeConfirmEvent> {
-            event.decision = ++requests == 1 ? tools::ConfirmDecision::Denied : tools::ConfirmDecision::Approved;
-            co_return event;
-        });
-    auto done = asio::co_spawn(io, [&]() -> asio::awaitable<void> {
-        std::exception_ptr failure;
-        try {
-            for (int attempt = 1; attempt <= 2; ++attempt) {
-                model_io::InvokeQuery query;
-                query.name = "run_command";
-                query.id = "shell-" + std::to_string(attempt);
-                query.arguments = {{"command", "$v = 6 * 7\n[Console]::Write(\"$($PSVersionTable.PSEdition):${v}:$([int][char]'猫')\")"},
-                                   {"expected_runtime_milliseconds", 10000}};
-                auto tool = set.prepare(query);
-                BOOST_CHECK(query.security == model_io::InvokeSecurity::RequireConfirm);
-                BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
-                const auto result = co_await set.execute(std::move(tool), query);
-                BOOST_CHECK_EQUAL(requests, attempt);
-                if (attempt == 1) BOOST_CHECK(tools::is_error(result));
-                else {
-                    BOOST_CHECK_MESSAGE(!tools::is_error(result), result.output.raw);
-                    BOOST_CHECK_MESSAGE(result.output.raw.find("Desktop:42:29483") != std::string::npos, result.output.raw);
-                }
-            }
-        } catch (...) { failure = std::current_exception(); }
-        co_await store->shutdown();
-        if (failure) std::rethrow_exception(failure);
-    }, asio::use_future);
-    io.run();
-    done.get();
+    decision = tools::ConfirmDecision::Denied;
+    BOOST_CHECK(tools::is_error(run_command("Write-Output ok")));
+    BOOST_CHECK_EQUAL(requests, 1);
+    decision = tools::ConfirmDecision::Approved;
+    const auto result = run_command("using namespace System.Text\nparam($v = 42)\n"
+        "[Console]::Write(\"$($PSVersionTable.PSEdition):${v}:$([char]0x732B)\")");
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+    BOOST_CHECK_EQUAL(requests, 2);
+    BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).block("output"), "Desktop:42:猫");
+}
+
+BOOST_FIXTURE_TEST_CASE(success_and_error_records_are_text_on_their_own_streams, ToolHost) {
+    const auto ok = run_command("Write-Progress -Activity sample -Status running\nWrite-Output ok");
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(ok), ok.output.raw);
+    BOOST_CHECK_EQUAL(process_test::ResultText(ok.output.raw).block("output"), "ok\r\n");
+
+    const auto error = run_command("Write-Error ('sample diagnostic ' + [char]0x732B)");
+    const process_test::ResultText report(error.output.raw);
+    BOOST_CHECK_EQUAL(report.field("exit_code"), "1");
+    const auto output = report.block("output");
+    BOOST_CHECK(output.starts_with("[stderr]\n"));
+    BOOST_CHECK(output.find("sample diagnostic 猫") != std::string::npos);
+    BOOST_CHECK(output.find("CLIXML") == std::string::npos);
+    BOOST_CHECK(output.find("<Objs") == std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(launch_error_is_serializable_model_text, ToolHost) {
+    auto missing = std::filesystem::temp_directory_path() /
+        boost::filesystem::unique_path("simplex-%%%%-%%%%-%%%%").native() / u8"不存在";
+    const auto path = missing.u8string();
+    const auto result = run_command("Write-Output ok",
+        {{"working_directory", std::string(path.begin(), path.end())}});
+    BOOST_REQUIRE(tools::is_error(result));
+    const auto& raw = result.output.raw;
+    BOOST_CHECK_EQUAL(nlohmann::json::parse(nlohmann::json(raw).dump()).get<std::string>(), raw);
+    BOOST_CHECK(raw.find("invalid working directory") != std::string::npos);
+    BOOST_CHECK(raw.find(std::string(path.begin(), path.end())) != std::string::npos);
+    BOOST_CHECK(raw.find("Win32 error 267") != std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(top_level_script_preserves_control_flow_and_exit_status, ToolHost) {
+    auto result = run_command("begin {Write-Output 'begin'} end {Write-Output 'end'; exit 17}");
+    const process_test::ResultText blocks(result.output.raw);
+    BOOST_CHECK_EQUAL(blocks.block("output"), "begin\r\nend\r\n");
+    BOOST_CHECK_EQUAL(blocks.field("exit_code"), "17");
+    result = run_command("Write-Error 'previous error'; Write-Output ok");
+    BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).field("exit_code"), "0");
+    result = run_command("Write-Error 'last error'; return");
+    BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).field("exit_code"), "1");
+}
+
+BOOST_FIXTURE_TEST_CASE(encoded_script_limit_uses_the_quoted_command_line, ToolHost) {
+    // Measure the actual command line inside the child, independently of the
+    // launcher's quoting code. Replace the probe's Base64 payload and keep NUL.
+    const std::string probe = "[Console]::Write([Environment]::CommandLine.Length)";
+    auto result = run_command(probe);
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+    const auto measured = std::stoul(process_test::ResultText(result.output.raw).block("output"));
+    const auto fixed = measured + 1 - ((probe.size() * sizeof(wchar_t) + 2) / 3) * 4;
+    BOOST_REQUIRE(fixed < 32767);
+    const auto max_units = ((32767 - fixed) / 4) * 3 / sizeof(wchar_t);
+    std::string script = "exit 23 #";
+    script.resize(max_units, 'x');
+    result = run_command(script);
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw.substr(0, 300));
+    BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).field("exit_code"), "23");
+    result = run_command(script + "x");
+    BOOST_REQUIRE(tools::is_error(result));
+    BOOST_CHECK(result.output.raw.find("PowerShell script too long") != std::string::npos);
+    result = run_command("#" + std::string(13000, 'x'));
+    BOOST_REQUIRE(tools::is_error(result));
+    BOOST_CHECK_MESSAGE(result.output.raw.find("PowerShell script too long") != std::string::npos, result.output.raw.substr(0, 300));
+    BOOST_CHECK_NO_THROW((void)nlohmann::json(result.output.raw).dump());
 }
