@@ -1,5 +1,16 @@
 add_executable(process_io_child child.cpp)
 
+if(WIN32)
+    add_executable(windows_terminal_child windows_terminal_child.cpp)
+    add_executable(test_windows_terminal test_windows_terminal.cpp)
+    target_link_libraries(test_windows_terminal PRIVATE process_io_lib Boost::unit_test_framework)
+    target_compile_definitions(test_windows_terminal PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+        PROCESS_IO_CHILD="$<TARGET_FILE:windows_terminal_child>")
+    add_dependencies(test_windows_terminal windows_terminal_child)
+    add_test(NAME windows_terminal COMMAND test_windows_terminal)
+    set_tests_properties(windows_terminal PROPERTIES TIMEOUT 40)
+endif()
+
 add_executable(test_process_io_capture test_capture.cpp)
 target_link_libraries(test_process_io_capture PRIVATE process_io_lib Boost::unit_test_framework)
 add_test(NAME process_io_capture COMMAND test_process_io_capture)

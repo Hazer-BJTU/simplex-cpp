@@ -81,9 +81,12 @@ BOOST_FIXTURE_TEST_CASE(explicit_relative_executable_and_limited_handle_inherita
     fs::create_directory(root / "child cwd");
     s.working_directory = utf8(root / "child cwd");
     s.arguments.push_back(std::to_string(reinterpret_cast<std::uintptr_t>(event)));
-    auto result = process_test::run_scenario(s);
-    BOOST_REQUIRE_EQUAL(result.handle->status().exit_code.value(), 0);
-    BOOST_CHECK_EQUAL(WaitForSingleObject(event, 0), WAIT_TIMEOUT);
+    for (bool tty : {false, true}) {
+        s.tty = tty;
+        auto result = process_test::run_scenario(s);
+        BOOST_REQUIRE_EQUAL(result.handle->status().exit_code.value(), 0);
+        BOOST_CHECK_EQUAL(WaitForSingleObject(event, 0), WAIT_TIMEOUT);
+    }
 }
 
 BOOST_FIXTURE_TEST_CASE(missing_child_path_falls_back_only_for_lookup, Scratch) {
@@ -125,12 +128,15 @@ BOOST_FIXTURE_TEST_CASE(failures_identify_launch_stage_and_release_handles, Scra
     const auto lock = CreateFileW(executable.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     BOOST_REQUIRE(lock != INVALID_HANDLE_VALUE);
     boost::scope::scope_exit unlock([&] { CloseHandle(lock); });
-    check(subprocess::ProcessException::Stage::Spawn);
-    DWORD before{}, after{};
-    GetProcessHandleCount(GetCurrentProcess(), &before);
-    for (int i = 0; i < 12; ++i) check(subprocess::ProcessException::Stage::Spawn);
-    GetProcessHandleCount(GetCurrentProcess(), &after);
-    BOOST_CHECK_EQUAL(after, before);
+    for (bool tty : {false, true}) {
+        s.tty = tty;
+        check(subprocess::ProcessException::Stage::Spawn);
+        DWORD before{}, after{};
+        BOOST_REQUIRE(GetProcessHandleCount(GetCurrentProcess(), &before));
+        for (int i = 0; i < 12; ++i) check(subprocess::ProcessException::Stage::Spawn);
+        BOOST_REQUIRE(GetProcessHandleCount(GetCurrentProcess(), &after));
+        BOOST_CHECK_EQUAL(after, before);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(manager_delivers_binary_input_before_eof_and_drains_separate_streams) {
@@ -242,4 +248,24 @@ BOOST_FIXTURE_TEST_CASE(descendant_keeps_output_open_until_bounded_direct_child_
     BOOST_CHECK_EQUAL(WaitForSingleObject(descendant, 0), WAIT_TIMEOUT);
     std::ofstream(root / "release") << "done";
     BOOST_CHECK_EQUAL(WaitForSingleObject(descendant, 3000), WAIT_OBJECT_0);
+}
+
+BOOST_FIXTURE_TEST_CASE(terminal_shutdown_reaps_child_with_open_input, Scratch) {
+    auto s = spec("sleep");
+    s.tty = true;
+    auto scenario = process_test::run_scenario(s, {}, [](process::ProcessHandle& child) -> asio::awaitable<void> {
+        bool unsupported = false;
+        try {
+            co_await child.request_exit();
+        } catch (const subprocess::ProcessException& e) {
+            unsupported = e.error_code() == boost::system::errc::operation_not_supported;
+        }
+        BOOST_CHECK(unsupported && !child.exited());
+        const auto start = std::chrono::steady_clock::now();
+        co_await child.shutdown();
+        co_await child.shutdown();
+        BOOST_CHECK(std::chrono::steady_clock::now() - start < 5s);
+        BOOST_CHECK(child.exited() && child.io_snapshot().joined);
+    });
+    BOOST_CHECK_EQUAL(scenario.handle->status().exit_code.value(), 1);
 }

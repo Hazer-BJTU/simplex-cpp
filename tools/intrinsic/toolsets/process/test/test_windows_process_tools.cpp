@@ -28,22 +28,28 @@ struct ToolHost {
             co_return event;
         });
 
-    auto run_command(std::string command, nlohmann::json options = nlohmann::json::object()) {
+    auto invoke(std::string name, nlohmann::json arguments) {
         model_io::InvokeQuery query;
-        query.name = "run_command";
-        query.id = "shell-" + std::to_string(requests);
-        query.arguments = std::move(options);
-        query.arguments["command"] = std::move(command);
-        query.arguments["expected_runtime_milliseconds"] = 10000;
+        query.name = std::move(name);
+        query.id = query.name + "-" + std::to_string(requests);
+        query.arguments = std::move(arguments);
         auto tool = set.prepare(query);
-        BOOST_CHECK(query.security == model_io::InvokeSecurity::RequireConfirm);
-        BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
+        if (query.name == "run_command" || query.name == "spawn_process") {
+            BOOST_CHECK(query.security == model_io::InvokeSecurity::RequireConfirm);
+            BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
+        }
         io.restart();
         auto done = asio::co_spawn(io, set.execute(std::move(tool), query), asio::use_future);
         // A detached command may still own work. Return when the tool returns;
         // the fixture shuts down remaining sessions independently.
         while (done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) io.run_one();
         return done.get();
+    }
+
+    auto run_command(std::string command, nlohmann::json options = nlohmann::json::object()) {
+        options["command"] = std::move(command);
+        options["expected_runtime_milliseconds"] = 10000;
+        return invoke("run_command", std::move(options));
     }
 
     ~ToolHost() {
@@ -54,6 +60,34 @@ struct ToolHost {
     }
 };
 } // namespace
+
+BOOST_FIXTURE_TEST_CASE(confirmed_terminal_session_accepts_input_after_unsupported_eof, ToolHost) {
+    const auto spawn = invoke("spawn_process", {{"executable", WINDOWS_TERMINAL_CHILD}, {"arguments", {"interact"}},
+        {"tty", true}, {"expected_runtime_milliseconds", 0}, {"auto_release", false}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(spawn), spawn.output.raw);
+    BOOST_CHECK_EQUAL(requests, 1);
+    const process_test::ResultText started(spawn.output.raw);
+    BOOST_CHECK_EQUAL(started.field("tty"), "true");
+    const auto id = started.field("session_id");
+    const auto end = invoke("send_process", {{"session_id", id}, {"end_input", true}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(end), end.output.raw);
+    BOOST_CHECK_EQUAL(process_test::ResultText(end.output.raw).field("end_input_admission"), "unsupported");
+    const auto send = invoke("send_process", {{"session_id", id}, {"input", "hello\r"}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(send), send.output.raw);
+    BOOST_CHECK_EQUAL(process_test::ResultText(send.output.raw).field("input_admission"), "accepted");
+    const auto poll = invoke("poll_process", {{"session_ids", {id}}, {"wait_timeout_milliseconds", 5000},
+        {"include_output", false}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(poll), poll.output.raw);
+    const process_test::ResultText result(poll.output.raw);
+    BOOST_CHECK_EQUAL(result.field("exit_code"), "17");
+    BOOST_CHECK_EQUAL(result.field("input_end_requested"), "false");
+    BOOST_CHECK_EQUAL(result.field("output_complete"), "true");
+    const auto read = invoke("read_process", {{"session_id", id}, {"full", true}, {"release", true}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(read), read.output.raw);
+    const auto text = process_test::ResultText(read.output.raw).block("output");
+    for (auto marker : {"ready-80x24", "reply-hello", "stderr-80x24"})
+        BOOST_CHECK_MESSAGE(text.find(marker) != std::string::npos, text);
+}
 
 BOOST_FIXTURE_TEST_CASE(system_powershell_runs_only_after_confirmation, ToolHost) {
     CommandPolicy permissive({{"mode", "permissive"}, {"readonly_rules", {"pwd"}}, {"trusted_rules", {"echo ok"}}});

@@ -29,7 +29,9 @@ factory exports and shared runtime imports. Relocated hosts exercise Unicode
 installation and schema paths. A separate host loads a module with its own
 vcpkg DLL dependency. Process tests drive native child launch, separate
 byte streams, timeouts, descendant-held output, and confirmed Windows
-PowerShell commands through the intrinsic process tool. See the
+PowerShell commands through the intrinsic process tool. The ConPTY suite
+exercises console I/O, host resize, descendant output, shutdown and handle
+cleanup. A tool-level session checks input admission and merged output. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
 ## Separate manual musl validation

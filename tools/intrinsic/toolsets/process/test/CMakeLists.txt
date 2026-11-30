@@ -97,6 +97,9 @@ endfunction()
 
 if(WIN32)
     intrinsic_process_add_test(test_windows_process_tools)
+    target_compile_definitions(test_windows_process_tools PRIVATE
+        WINDOWS_TERMINAL_CHILD="$<TARGET_FILE:windows_terminal_child>")
+    add_dependencies(test_windows_process_tools windows_terminal_child)
     return()
 endif()
 

@@ -11,8 +11,28 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/use_future.hpp>
 #include <type_traits>
+#ifdef _WIN32
+#include "../src/windows/conpty.hpp"
+#endif
 
 static_assert(std::is_same_v<process::ProcessId, std::uint64_t>);
+
+#ifdef _WIN32
+BOOST_AUTO_TEST_CASE(missing_conpty_capability_names_the_required_api) {
+    // Resolution never calls the returned functions. Supply an existing export
+    // for the others so each partial API table is testable on any Windows host.
+    const auto present = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetCurrentProcessId");
+    BOOST_REQUIRE(present);
+    for (std::string_view absent : {"CreatePseudoConsole", "ResizePseudoConsole", "ReleasePseudoConsole", "ClosePseudoConsole"}) {
+        auto lookup = [&](const char* name) { return name == absent ? nullptr : present; };
+        BOOST_CHECK_EXCEPTION(subprocess::win::resolve_conpty(lookup), std::runtime_error,
+            [&](const auto& e) {
+                std::string_view message(e.what());
+                return message.find("24H2") != message.npos && message.find(absent) != message.npos;
+            });
+    }
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(executable_location_identifies_host_not_shared_library)
 {

@@ -80,6 +80,7 @@ try {
         test_subprocess_platform = 'subprocess_platform'
         test_process_io_capture = 'process_io_capture'
         test_process_io_pipe = 'process_io_pipe'
+        test_windows_terminal = 'windows_terminal'
         test_exceptions = 'process_exceptions'
         test_windows_process = 'windows_process_manager'
     }
