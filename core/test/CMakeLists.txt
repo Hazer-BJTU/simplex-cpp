@@ -12,6 +12,9 @@ foreach(name IN LISTS core_tests)
     add_test(NAME test_core_${name} COMMAND test_core_${name})
     set_tests_properties(test_core_${name} PROPERTIES TIMEOUT 30)
 endforeach()
+# Auto-compact runs over thirty worker lifecycles serially, each with its own
+# ten-second watchdog. Allow for their cumulative runtime on hosted runners.
+set_tests_properties(test_core_auto_compact PROPERTIES TIMEOUT 120)
 # Two persistence fixtures have separate two-minute watchdogs, followed by
 # the polling fixture. CTest must allow each scenario to report its own failure.
 set_tests_properties(test_core_congestion PROPERTIES TIMEOUT 300)
