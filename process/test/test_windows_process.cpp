@@ -156,20 +156,48 @@ BOOST_AUTO_TEST_CASE(manager_delivers_binary_input_before_eof_and_drains_separat
     BOOST_CHECK_EQUAL(scenario.handle->standard_error(), "done");
 }
 
-BOOST_AUTO_TEST_CASE(powershell_pipeline_can_consume_redirected_stdin) {
+namespace {
+void check_powershell_input(std::string script, std::string input, std::string expected_output,
+                            bool close_input = true) {
     const auto shell = subprocess::platform_shell();
     process::LaunchSpec s;
     s.executable = shell.executable;
-    s.arguments = shell.arguments_for("$input | ForEach-Object { Write-Output ('read: ' + $_) }");
+    s.arguments = shell.arguments_for(script);
     s.initial_wait_timeout_milliseconds = 10000;
-    auto scenario = process_test::run_scenario(s, {}, [](process::ProcessHandle& child) -> asio::awaitable<void> {
-        co_await child.write_input("first\r\nsecond\r\n");
-        co_await child.close_input();
+    s.detach_on_timeout = false;
+    auto scenario = process_test::run_scenario(s, {}, [&](process::ProcessHandle& child) -> asio::awaitable<void> {
+        co_await child.write_input(input);
+        if (close_input) co_await child.close_input();
     });
     BOOST_REQUIRE(scenario.finished_on_time);
     BOOST_CHECK_EQUAL(scenario.handle->status().exit_code.value(), 0);
-    BOOST_CHECK_EQUAL(scenario.handle->standard_output(), "read: first\r\nread: second\r\n");
+    BOOST_CHECK_EQUAL(scenario.handle->standard_output(), expected_output);
     BOOST_CHECK_EQUAL(scenario.handle->standard_error(), "");
+}
+}
+
+BOOST_AUTO_TEST_CASE(powershell_pipeline_can_consume_redirected_stdin) {
+    check_powershell_input("$input | ForEach-Object { Write-Output ('read: ' + $_) }",
+                           "猫\r\n\r\nsecond", "read: 猫\r\nread: \r\nread: second\r\n");
+}
+
+BOOST_AUTO_TEST_CASE(scoped_input_can_consume_redirected_stdin) {
+    check_powershell_input("$local:input | ForEach-Object { [Console]::Write($_) }", "hello\r\n", "hello");
+}
+
+BOOST_AUTO_TEST_CASE(pipeline_finishes_after_one_record_while_stdin_stays_open) {
+    check_powershell_input("(Get-Variable ('in'+'put') -ValueOnly) | Select-Object -First 1",
+                           "猫\r\n", "猫\r\n", false);
+}
+
+BOOST_AUTO_TEST_CASE(direct_console_read_keeps_prequeued_utf8_input) {
+    check_powershell_input("Start-Sleep -Milliseconds 80; [Console]::Write([Console]::ReadLine())",
+                           "猫\r\n", "猫", false);
+}
+
+BOOST_AUTO_TEST_CASE(native_command_in_powershell_keeps_its_stdin) {
+    check_powershell_input("Start-Sleep -Milliseconds 80; & $env:ComSpec /d /q /v:on /c 'set /p line=&echo(!line!'",
+                           "native-child\r\n", "native-child\r\n", false);
 }
 
 BOOST_FIXTURE_TEST_CASE(timeout_with_pending_write_and_repeated_shutdown, Scratch) {

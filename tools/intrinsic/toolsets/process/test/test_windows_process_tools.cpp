@@ -40,7 +40,9 @@ struct ToolHost {
         BOOST_CHECK(query.type == model_io::InvokeType::SerialWrite);
         io.restart();
         auto done = asio::co_spawn(io, set.execute(std::move(tool), query), asio::use_future);
-        io.run();
+        // A detached command may still own work. Return when the tool returns;
+        // the fixture shuts down remaining sessions independently.
+        while (done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) io.run_one();
         return done.get();
     }
 
@@ -81,6 +83,15 @@ BOOST_FIXTURE_TEST_CASE(success_and_error_records_are_text_on_their_own_streams,
     BOOST_CHECK(output.find("sample diagnostic 猫") != std::string::npos);
     BOOST_CHECK(output.find("CLIXML") == std::string::npos);
     BOOST_CHECK(output.find("<Objs") == std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(unused_function_input_does_not_hold_run_command_open, ToolHost) {
+    const auto result = run_command("function Use-Lines { $input }; Write-Output done");
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+    const process_test::ResultText report(result.output.raw);
+    BOOST_REQUIRE_EQUAL(report.field("finished"), "true");
+    BOOST_CHECK_EQUAL(report.field("exit_code"), "0");
+    BOOST_CHECK_EQUAL(report.block("output"), "done\r\n");
 }
 
 BOOST_FIXTURE_TEST_CASE(launch_error_is_serializable_model_text, ToolHost) {
