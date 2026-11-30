@@ -1,6 +1,9 @@
 #include "core/compact.hpp"
 #include "core/protocol.hpp"
 #include "textformat/path.hpp"
+#ifdef _WIN32
+#include "windows/archive_reference_text.hpp"
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -18,27 +21,13 @@ void checked_add(std::uint64_t& bytes, std::size_t amount) {
     bytes += amount;
 }
 
-// Stored text can contain native, generic or mixed Windows separators. Keep
-// backslashes literal on POSIX, where they are valid filename characters.
-std::string archive_text(std::string text) {
-#ifdef _WIN32
-    std::replace(text.begin(), text.end(), '\\', '/');
-#endif
-    return text;
-}
-
-/** Visit decoded string values and collect only the archive directory names. */
-void archive_references(
-    const Json& value,
-    const std::string& prefix,
-    std::unordered_set<std::string>& found
-) {
-    if (value.is_string()) {
-#ifdef _WIN32
-        const auto text = archive_text(value.get_ref<const std::string&>());
-#else
-        const auto& text = value.get_ref<const std::string&>();
-#endif
+#ifndef _WIN32
+struct ArchiveReferenceText {
+    std::string prefix;
+    explicit ArchiveReferenceText(const std::filesystem::path& root) : prefix(root.native()) {
+        if (!prefix.ends_with('/')) prefix.push_back('/');
+    }
+    void operator()(const std::string& text, std::unordered_set<std::string>& found) const {
         std::size_t offset = 0;
         while ((offset = text.find(prefix, offset)) != std::string::npos) {
             const auto start = offset + prefix.size();
@@ -54,9 +43,20 @@ void archive_references(
             if (end != start) found.insert(text.substr(start, end - start));
             offset = start;
         }
+    }
+};
+#else
+using ArchiveReferenceText = WindowsArchiveReferenceText;
+#endif
+
+/** Visit decoded string values and collect only the archive directory names. */
+void archive_references(const Json& value, const ArchiveReferenceText& collect,
+                        std::unordered_set<std::string>& found) {
+    if (value.is_string()) {
+        collect(value.get_ref<const std::string&>(), found);
     } else if (value.is_structured()) {
         for (const auto& child : value) {
-            archive_references(child, prefix, found);
+            archive_references(child, collect, found);
         }
     }
 }
@@ -144,16 +144,15 @@ std::vector<std::filesystem::path> compact_archive_references(
     const std::filesystem::path& directory
 ) {
     const auto root = std::filesystem::absolute(directory).lexically_normal();
-    auto prefix = archive_text(textformat::diagnostic_path(root));
-    if (!prefix.ends_with('/')) prefix.push_back('/');
+    const ArchiveReferenceText collect(root);
     std::unordered_set<std::string> found;
     for (const auto& section : state.system_prompt) {
-        archive_references(section.text, prefix, found);
+        collect(section.text, found);
     }
-    archive_references(Json(state.tools), prefix, found);
-    if (state.extras) archive_references(*state.extras, prefix, found);
+    archive_references(Json(state.tools), collect, found);
+    if (state.extras) archive_references(*state.extras, collect, found);
     for (const auto& turn : state.turns) {
-        archive_references(Json(turn), prefix, found);
+        archive_references(Json(turn), collect, found);
     }
     std::vector<std::filesystem::path> result;
     for (const auto& name : found) result.push_back(root / name);
