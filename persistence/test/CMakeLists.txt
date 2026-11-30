@@ -3,6 +3,12 @@ target_link_libraries(test_persistence_store PRIVATE
     persistence_lib load_persistence Boost::unit_test_framework)
 add_test(NAME test_persistence_store COMMAND test_persistence_store)
 
+if(WIN32)
+    add_executable(test_windows_sqlite_store test_windows_sqlite_store.cpp)
+    target_link_libraries(test_windows_sqlite_store PRIVATE persistence_lib Boost::unit_test_framework advapi32)
+    add_test(NAME windows_sqlite_store COMMAND test_windows_sqlite_store)
+endif()
+
 # Archive layout, recognition and retention of the JSON backend: complete-state
 # round trips, manifest validation, legacy Markdown preservation.
 add_executable(test_persistence_store_archive test_store_archive.cpp)

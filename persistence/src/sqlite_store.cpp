@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "persistence/store.hpp"
 
 #include "sqlite_schema.hpp"
@@ -7,9 +8,7 @@
 
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "sqlite_files.hpp"
 
 #include <cerrno>
 #include <limits>
@@ -20,20 +19,6 @@
 
 namespace persistence {
 namespace {
-
-/** Small descriptor guard for private creation and directory durability. */
-class Descriptor {
-public:
-    explicit Descriptor(int value) : value_(value) {
-        if (value < 0) throw std::system_error(errno, std::generic_category(), "SQLite file operation");
-    }
-    ~Descriptor() { ::close(value_); }
-    Descriptor(const Descriptor&) = delete;
-    Descriptor& operator=(const Descriptor&) = delete;
-    int get() const { return value_; }
-private:
-    int value_;
-};
 
 /** Mutations must finish without producing a row; a row means the statement was
  * truncated or the wrong statement ran. */
@@ -47,23 +32,6 @@ void step_done(sqlite::Statement& statement, const char* action) {
 void require_row(sqlite::Statement& statement, const char* action) {
     if (statement.step() != sqlite::StepResult::Row) {
         throw std::runtime_error(std::string("SQLite ") + action + " returned no row");
-    }
-}
-
-/** Refuse a widely readable store file and narrow it through the opened
- * descriptor; creation already uses 0600, but a copied directory may be wider.
- * The path check repeats the caller's test so the O_NOFOLLOW open below is the
- * last word on a link that appeared in between. */
-void require_private_file(const std::filesystem::path& path) {
-    sqlite_schema::require_regular_store_file(path);
-    Descriptor file(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-    struct stat info {};
-    if (::fstat(file.get(), &info) != 0) {
-        throw std::system_error(errno, std::generic_category(), "inspect SQLite store permissions");
-    }
-    if ((info.st_mode & 077) == 0) return;
-    if (::fchmod(file.get(), 0600) != 0) {
-        throw std::system_error(errno, std::generic_category(), "restrict SQLite store permissions");
     }
 }
 
@@ -83,7 +51,7 @@ public:
                 return std::nullopt;
             }
             sqlite_schema::require_regular_store_file(path_);
-            sqlite::Database database(path_.string(), sqlite::OpenMode::ReadOnly);
+            sqlite::Database database(textformat::diagnostic_path(path_), sqlite::OpenMode::ReadOnly);
             sqlite_schema::configure_store_lock_wait(database);
             sqlite::Transaction transaction(database);
             sqlite_schema::inspect_store(database, session_);
@@ -362,31 +330,22 @@ private:
         try {
             std::filesystem::create_directories(path_.parent_path());
             if (!std::filesystem::exists(path_)) require_new_sqlite_directory();
-            const int descriptor = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            if (descriptor >= 0) {
-                Descriptor file(descriptor);
-                created = true;
-            } else if (errno != EEXIST) {
-                throw std::system_error(errno, std::generic_category(), "create SQLite store");
-            }
+            created = sqlite_files::create_private(path_);
             // Refuse a pre-existing link before SQLite follows it: the create
             // attempt above cannot produce one, and sqlite3_open_v2 would follow a
             // link instead of failing — for a dangling link it creates the target.
             sqlite_schema::require_regular_store_file(path_);
-            sqlite::Database database(path_.string());
+            sqlite::Database database(textformat::diagnostic_path(path_));
             sqlite_schema::configure_store_lock_wait(database);
             if (!created) sqlite_schema::inspect_store(database, session_);
-            require_private_file(path_);
+            sqlite_files::restrict_access(path_);
             sqlite_schema::open_store(database, session_, utc_timestamp());
             sqlite::Transaction transaction(database);
             if (!reconciled_) reconcile(database, target);
             const auto revision = mutation(database, operation);
             committing = true;
             transaction.commit();
-            Descriptor directory(::open(path_.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-            if (::fsync(directory.get()) != 0) {
-                throw std::system_error(errno, std::generic_category(), "sync SQLite directory");
-            }
+            sqlite_files::sync_directory(path_.parent_path());
             reconciled_ = true;
             return {backend(), CommitStatus::Committed, operation, revision};
         } catch (const std::exception& error) {
@@ -394,10 +353,11 @@ private:
                 // The transaction never committed: do not leave an empty file or
                 // its WAL sidecars that later loads or the manager would treat as
                 // part of the store.
-                ::unlink(path_.c_str());
-                std::error_code ignored;
-                std::filesystem::remove(path_.string() + "-wal", ignored);
-                std::filesystem::remove(path_.string() + "-shm", ignored);
+                for (const auto suffix : {"", "-wal", "-shm"}) {
+                    auto file = path_;
+                    file += suffix;
+                    sqlite_files::discard_file(file);
+                }
             }
             uncertain_ = committing;
             throw StoreError(std::string("SQLite ") + action + " " + operation
