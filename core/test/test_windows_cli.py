@@ -1,5 +1,6 @@
 """Exercise the installed Windows commands outside the build and install directories."""
 import base64
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -41,13 +42,47 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
     assert run(launcher, "--version").stdout.strip() == expected_version
     assert run(launcher, "manage", "--version").stdout == run(binary / "simplex_manager.exe", "--version").stdout
     assert "Usage: simplex manage" in run(launcher, "manage", "--help").stdout
+
+    def manage(message, expected_error=None):
+        payload = base64.b64encode(json.dumps(message).encode()).decode()
+        reply = json.loads(run(launcher, "manage", "--request", payload, code=1 if expected_error else 0).stdout)
+        assert reply["request_id"] == message["request_id"], reply
+        if expected_error:
+            assert not reply["ok"] and reply["error"]["code"] == expected_error, reply
+        else:
+            assert reply["ok"], reply
+            return reply["result"]
+
     request = {"version": 1, "request_id": "cli-review", "allocation_id": "cli-review",
                "directory": str(cwd / "allocation 🐈"), "operation": "prepare",
                "configuration": "persistence: {}\n"}
-    payload = base64.b64encode(json.dumps(request).encode()).decode()
-    reply = json.loads(run(launcher, "manage", "--request", payload).stdout)
-    assert reply["ok"] and reply["request_id"] == request["request_id"], reply
-    assert reply["result"]["directory"] == request["directory"], reply
+    parent = manage(request)
+    assert parent["directory"] == request["directory"], parent
+    short_path = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(parent["directory"], short_path, len(short_path))
+    assert 0 < length < len(short_path)
+    if Path(short_path.value).name.lower() != Path(parent["directory"]).name.lower():
+        assert Path(short_path.value).samefile(parent["directory"])
+        manage(dict(request, operation="capture_startup", expected_revision=1, lifecycle_id="parent-run"))
+        fork_source = dict(allocation_id=parent["allocation_id"], directory=short_path.value,
+                           lifecycle_id="parent-run", revision=1)
+        fork = dict(version=1, request_id="fork-test", allocation_id="child",
+                    directory=str(cwd / "child"), operation="clean_fork", source=fork_source)
+        child = manage(fork)
+        published = dict(fork, source=dict(fork_source, directory=parent["directory"]))
+        assert manage(published) == child
+        manage(dict(request, operation="remove"))
+        assert not Path(short_path.value).exists()
+        assert manage(published) == child
+        assert manage(fork) == child
+        for path in (parent["directory"], short_path.value):
+            manage(dict(fork, source=dict(fork_source, directory=path, lifecycle_id="other")), "conflict")
+        manage(dict(fork, source=dict(fork_source, directory=str(cwd / "different parent"))), "conflict")
+        manage(dict(fork, operation="remove"))
+        for retry in (published, fork):
+            manage(retry, "retired")
+    else:
+        print("No distinct NTFS short name for the parent; skipping short-name fork retries")
     bad_request = run(launcher, "manage", "--request", "invalid!", code=1)
     assert not json.loads(bad_request.stdout)["ok"]
     assert json.loads(run(launcher, "protocol").stdout) == manifest

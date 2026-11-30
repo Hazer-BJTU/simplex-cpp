@@ -46,6 +46,10 @@ the captured configuration under a shared parent lease, rebases known relative
 paths on the target, and creates no state/archive files. A durable fork origin
 and source let repeated requests reconcile after parent retirement. Conflicting
 origin reuse fails; retired children remain fenced by their tombstones.
+On Windows, a fork created with a parent directory's NTFS short name can be
+retried with either the submitted spelling or the directory returned by the
+parent's `prepare`, even after the parent is removed. For older fork records
+that saved only a short name, use the original spelling after removal.
 
 ## Concurrency and recovery
 

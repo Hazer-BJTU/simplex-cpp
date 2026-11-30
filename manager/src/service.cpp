@@ -420,6 +420,7 @@ Json execute(const Json& input) {
     auto lease = lock(p, mutation);
     ordinary_path(p.root);
 
+    std::shared_ptr<fileio::SessionLock> parent_lease;
     if (operation == "clean_fork") {
         if (!request.contains("source") || !request.at("source").is_object()) {
             throw Error("invalid_request", "clean_fork requires a captured source allocation");
@@ -436,9 +437,12 @@ Json execute(const Json& input) {
             const auto previous = owned(p, id);
             auto intent = source;
             if (previous.contains("fork_source")) {
-                const auto& saved = previous.at("fork_source").at("directory");
-                if (same_managed_path(textformat::path_from_utf8(saved.get<std::string>()), parent.root))
+                const auto& saved = previous.at("fork_source").at("directory").get_ref<const std::string&>();
+                const bool original_spelling = previous.contains("fork_request_directory")
+                    && previous.at("fork_request_directory") == source.at("directory");
+                if (original_spelling || same_managed_path(textformat::path_from_utf8(saved), parent.root)) {
                     intent["directory"] = saved;
+                }
             }
             if (!previous.contains("fork_source") || previous.at("fork_source") != intent) {
                 throw Error("conflict", "allocation belongs to a different fork intent");
@@ -451,7 +455,7 @@ Json execute(const Json& input) {
             request["configuration"] = previous.at("configuration");
         } else {
             if (!fs::exists(parent.record)) throw Error("not_found", "source allocation is missing");
-            auto parent_lease = lock(parent, false); // Compatible with a running worker.
+            parent_lease = lock(parent, false); // Hold through the child's first durable record.
             const auto parent_record = owned(parent, parent_id);
             require_ready(parent_record);
             verify_reference(parent, parent_id);
@@ -461,6 +465,7 @@ Json execute(const Json& input) {
                 throw Error("conflict", "source lifecycle or revision changed");
             }
             request["configuration"] = fork_configuration(parent, startup).dump();
+            request["source"]["directory"] = parent_record.at("directory");
         }
     }
 
@@ -474,10 +479,16 @@ Json execute(const Json& input) {
         Json initial = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "preparing"}, {"revision", 1}, {"configuration", request.at("configuration")},
             {"refresh", request.value("refresh", Json::object())}};
-        if (operation == "clean_fork") initial["fork_source"] = request.at("source");
+        if (operation == "clean_fork") {
+            initial["fork_source"] = request.at("source");
+            const auto& submitted = input.at("source").at("directory");
+            if (submitted != request.at("source").at("directory"))
+                initial["fork_request_directory"] = submitted;
+        }
         effective(p, initial); // Validate before claiming or creating the allocation.
         publish(p.record, initial);
     }
+    parent_lease.reset();
 
     auto record = owned(p, id);
     if (preparing) {
@@ -562,12 +573,13 @@ Json execute(const Json& input) {
         publish(p.record, record);
         fs::remove_all(p.root); // Does not follow interior symlinks.
         // Retain only a small tombstone; retired allocations must not retain secrets.
-        const auto fork_source = record.value("fork_source", Json(nullptr));
-        record = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
+        Json tombstone = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "removed"}, {"revision", record.at("revision")}};
-        if (!fork_source.is_null()) record["fork_source"] = fork_source;
-        publish(p.record, record);
-        return description(p, record);
+        for (const auto* field : {"fork_source", "fork_request_directory"}) {
+            if (record.contains(field)) tombstone[field] = record.at(field);
+        }
+        publish(p.record, tombstone);
+        return description(p, tombstone);
     }
     require_ready(record);
     verify_reference(p, id);
