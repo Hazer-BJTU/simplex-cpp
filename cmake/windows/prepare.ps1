@@ -68,31 +68,11 @@ try {
     Write-Host "MSVC tools $env:VCToolsVersion | Windows SDK $env:WindowsSDKVersion | vcpkg $baseline | x64-windows-simplex"
     Invoke-Checked cmake @('--version')
     Invoke-Checked ninja @('--version')
-    $targets = @(
-        'test_sqlite', 'test_yaml_json', 'test_windows_dependencies',
-        'test_atomic_write', 'test_base64', 'test_fileio_paths', 'test_fileio_streaming',
-        'test_staged_replace', 'test_fileio_lock_process',
-        'test_extensions', 'test_extensions_dynamic', 'test_openai_plugin',
-        'test_deepseek_plugin', 'test_tool_extensions', 'test_loop_extensions',
-        'test_async_eventbus_dso', 'test_windows_plugin_dependency', 'test_windows_process_tools'
-    )
-    $processTests = @{
-        test_subprocess_platform = 'subprocess_platform'
-        test_process_io_capture = 'process_io_capture'
-        test_process_io_pipe = 'process_io_pipe'
-        test_windows_terminal = 'windows_terminal'
-        test_exceptions = 'process_exceptions'
-        test_windows_process = 'windows_process_manager'
-        simplex = 'windows_native_cli'
-        test_windows_sqlite_store = 'windows_sqlite_store'
-    }
-    $testFilter = '^(' + (($targets + $processTests.Values + 'llm_plugin_boundary_hygiene' + 'windows_plugin_unicode_paths') -join '|') + ')$'
-    $targets += $processTests.Keys
     foreach ($buildType in $Configuration) {
         $buildDir = if ($buildType -eq 'Release') { 'build-windows-msvc-release' } else { 'build-windows-msvc' }
         Invoke-Checked cmake ($configureArgs + @('-B', $buildDir, "-DCMAKE_BUILD_TYPE=$buildType"))
-        Invoke-Checked cmake (@('--build', $buildDir, '--target') + $targets)
-        Invoke-Checked ctest @('--test-dir', $buildDir, '-R', $testFilter, '--output-on-failure', '--no-tests=error', '--timeout', '120')
+        Invoke-Checked cmake @('--build', $buildDir)
+        Invoke-Checked ctest @('--test-dir', $buildDir, '--output-on-failure', '--no-tests=error', '--timeout', '120')
     }
 } finally {
     $env:VCPKG_DOWNLOADS = $previousDownloads

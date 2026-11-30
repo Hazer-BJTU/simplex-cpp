@@ -18,7 +18,8 @@ start the run. GitHub displays the dispatch button once the workflow file is on
 the default branch. This standalone workflow has one trigger, `workflow_dispatch`.
 Ordinary PR/main CI and release workflows run independently of it.
 
-One standard Windows Server 2025 x64 runner builds and tests both Debug and
+One standard Windows Server 2025 x64 runner builds the default CMake target
+set with tests enabled and runs the registered Windows tests in both Debug and
 Release. The `use_cache` input defaults to true and caches compiled vcpkg
 packages for the runner image and dependency recipes. Clear it to exercise a
 cold build. Each configuration builds its test hosts and plugins together.
