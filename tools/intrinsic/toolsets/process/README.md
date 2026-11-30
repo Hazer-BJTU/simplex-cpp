@@ -11,7 +11,7 @@ in `utils/subprocess`.
 | Tool | Purpose | Scheduling / security |
 | --- | --- | --- |
 | `spawn_process` | Executable and literal argv; explicit environment and auto-release options | SerialWrite / RequireConfirm |
-| `run_command` | Shell command, interpreted by bash at conventional paths or otherwise /bin/sh | SerialWrite / RequireConfirm by default; see bypass policy below |
+| `run_command` | Shell command in system Windows PowerShell on Windows, or bash/sh on Linux | SerialWrite / RequireConfirm by default |
 | `send_process` | Queue input, request input-end and/or signal a direct child | SerialWrite / RequireConfirm |
 | `read_process` | Immediate generic output, optionally full or releasing an exited session | ReadOnly / Trusted |
 | `poll_process` | Bounded wait for any selected session, report all selected sessions | ReadOnly / Trusted |
@@ -25,6 +25,10 @@ classification.
 A rejected launch creates no child or terminal. Respect approval denials.
 
 ## Startup command bypass policy
+
+Windows always requests confirmation for each PowerShell script. The bypass
+rules below apply to the Linux shell. Windows scripts inherit the host
+environment and can set variables with `$env:NAME = 'value'`.
 
 Edit `config.bypass` in `schemas/run_command.yaml` (installed at
 `<prefix>/bin/schemas/process/run_command.yaml`) and restart the worker. This

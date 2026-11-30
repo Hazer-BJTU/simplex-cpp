@@ -10,7 +10,8 @@ description: >-
   read it or exit. Check signalled when sending a signal, then use poll_process
   to observe completion. The session remains available for output reads. An
   unknown or released session_id is an error; an already exited child cannot
-  receive input or signals.
+  receive input or signals. On Windows pipe sessions, use end_input for EOF
+  or kill for direct-child termination. Graceful term is unsupported.
 
 type: serial_write
 security: require_confirm

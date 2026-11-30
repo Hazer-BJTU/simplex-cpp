@@ -3,12 +3,13 @@
 
 name: run_command
 description: >-
-  Start a shell command using bash when available at /bin/bash or
-  /usr/bin/bash, otherwise /bin/sh, with -c. The shell interprets quoting,
+  Run a script using system Windows PowerShell on Windows, with confirmation
+  for each call. Linux uses bash at /bin/bash or /usr/bin/bash when available,
+  otherwise /bin/sh, with -c. The shell interprets quoting,
   pipelines, redirections, variable expansion and globs; supported syntax depends
   on the selected shell. Use spawn_process for a program with literal arguments.
   The shell inherits the host environment with no additional entries; use
-  VAR=value command, export, or env -i inside the command to customize it.
+  PowerShell environment assignments on Windows or export on Linux to customize it.
   Wait up to expected_runtime_milliseconds for exit; expiration leaves the
   process running. Initial completion with complete capture automatically
   releases the session after copying output into the result, including nonzero

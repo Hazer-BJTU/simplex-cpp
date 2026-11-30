@@ -457,8 +457,7 @@ boost::asio::awaitable<model_io::Content> RunCommandTool::invoke(const model_io:
     // makes this tool different from spawn_process, which promises that nothing
     // parses what it was given.
     spec.executable = shell.executable;
-    spec.arguments = shell.argument_prefix;
-    spec.arguments.push_back(command);
+    spec.arguments = shell.arguments_for(command);
     // The session's label, and the reason this call needs no `description`
     // argument: every later report about the session — a poll's record, a read,
     // a launch failure — then says which command it is about, so a model

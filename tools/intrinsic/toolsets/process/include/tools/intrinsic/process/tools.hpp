@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/process/export.hpp"
+
 #include "tools/intrinsic/process/command_policy.hpp"
 
 //
@@ -198,7 +200,7 @@ inline constexpr std::string_view kSend = "send_process";
  * the result shape, the confirmation's bus) comes from the base
  * (tools/intrinsic/tool_base.hpp) and is not restated here.
  */
-class ProcessToolBase : public DeclaredTool {
+class SIMPLEX_PROCESS_TOOLS_API ProcessToolBase : public DeclaredTool {
 public:
     using StorePtr = std::shared_ptr<ProcessSessionStore>;
 
@@ -301,7 +303,7 @@ protected:
 /// unless a completed initial result was automatically released.
 /// SerialWrite / RequireConfirm — running an arbitrary executable is the
 /// call this whole toolset exists to gate.
-class SpawnProcessTool final : public ProcessToolBase {
+class SIMPLEX_PROCESS_TOOLS_API SpawnProcessTool final : public ProcessToolBase {
 public:
     /// How long a launch waits for the child before letting it continue in the
     /// background, when the call does not say.
@@ -348,7 +350,7 @@ public:
 /// and expected_runtime_milliseconds appear in the model-facing schema. The
 /// runtime also accepts tty (default false) for compatibility; it is intentionally
 /// omitted from that schema and the skill. Environment changes belong in shell syntax. Complete initial results are always auto-released.
-class RunCommandTool final : public ProcessToolBase {
+class SIMPLEX_PROCESS_TOOLS_API RunCommandTool final : public ProcessToolBase {
 public:
     /// How long a command is waited for before its child is left running in the
     /// background, when the call does not say.
@@ -389,7 +391,7 @@ private:
 /// It is also the one call that can hold a parallel branch open for its whole
 /// deadline, which is why the deadline defaults to a bounded value rather than
 /// to "forever".
-class PollProcessTool final : public ProcessToolBase {
+class SIMPLEX_PROCESS_TOOLS_API PollProcessTool final : public ProcessToolBase {
 public:
     /// The default deadline, in milliseconds. Long enough for an ordinary
     /// command, short enough that a stuck child comes back as a result the
@@ -411,7 +413,7 @@ public:
 /// One session's captured output: the delta since the last read by default,
 /// the whole capture with `full`. ReadOnly / Trusted, whether it consumes the
 /// cursor or releases the session — both are this layer's bookkeeping.
-class ReadProcessTool final : public ProcessToolBase {
+class SIMPLEX_PROCESS_TOOLS_API ReadProcessTool final : public ProcessToolBase {
 public:
     explicit ReadProcessTool(StorePtr store, eventbus::AsyncEventBus* bus = nullptr);
 
@@ -435,7 +437,7 @@ public:
 /// onto the store's two terminate paths, so a deployment whose children are not
 /// local processes — a sandbox, a container, a remote host — can answer them
 /// without ever calling kill(2) (src/tools.cpp).
-class SendProcessTool final : public ProcessToolBase {
+class SIMPLEX_PROCESS_TOOLS_API SendProcessTool final : public ProcessToolBase {
 public:
     explicit SendProcessTool(StorePtr store, eventbus::AsyncEventBus* bus = nullptr);
 

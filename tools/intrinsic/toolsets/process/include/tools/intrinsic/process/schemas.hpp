@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/process/export.hpp"
 
 //
 // schemas.hpp — where the process tools' declarations live
@@ -46,6 +47,6 @@ namespace tools::intrinsic {
 
 /// The directory the process toolset's declaration files live in. See the file
 /// header for how it is resolved; the answer is the same within one process.
-[[nodiscard]] std::filesystem::path schema_directory();
+[[nodiscard]] SIMPLEX_PROCESS_TOOLS_API std::filesystem::path schema_directory();
 
 } // namespace tools::intrinsic

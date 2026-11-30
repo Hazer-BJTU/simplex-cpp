@@ -10,11 +10,12 @@ keywords: [process, subprocess, command, shell, session, stdout, stdin, wait, po
 text: |
   ## Choose and launch
 
-  - `run_command`: shell syntax (bash if available, otherwise /bin/sh). Only
+  - `run_command`: Windows uses system Windows PowerShell with confirmation for
+    each script. Linux uses bash if available, otherwise /bin/sh. Only
     `command`, `working_directory`, and `expected_runtime_milliseconds` are
-    exposed. It inherits the host environment; use assignments, `export`, or
-    `env -i` inside the command to change it. Complete initial results always
-    auto-release. Startup policy may bypass approval for selected commands;
+    exposed. It inherits the host environment. Use PowerShell environment
+    assignments on Windows or `export` on Linux. Complete initial results always
+    auto-release. Linux startup policy may bypass approval for selected commands;
     otherwise await approval and respect denials. Bypass is not a sandbox.
   - `spawn_process`: executable plus literal arguments; no shell quoting,
     expansion, or pipelines. Bare names use PATH; explicit paths never fall back
@@ -67,6 +68,8 @@ text: |
     retry unchanged to bypass them.
 
   ## Terminal use
+
+  Windows currently supports pipe sessions with `tty: false`.
 
   - With `spawn_process`, leave `tty: false` for ordinary commands, builds, tests,
     searches and structured output. Long-running work alone does not need a

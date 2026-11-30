@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/process/export.hpp"
+
 #include <memory>
 #include <string_view>
 
@@ -15,7 +17,7 @@ namespace tools::intrinsic {
  * environment, configuration and filesystem contents can change program effects.
  * Instances own immutable compiled rules and can be queried concurrently.
  */
-class CommandPolicy {
+class SIMPLEX_PROCESS_TOOLS_API CommandPolicy {
 public:
     /// Readonly changes scheduling as well as approval; trusted writes stay serial.
     enum class Decision { Confirm, Readonly, TrustedWrite };

@@ -95,6 +95,11 @@ function(intrinsic_process_add_test name)
     set_tests_properties(${name} PROPERTIES TIMEOUT 180)
 endfunction()
 
+if(WIN32)
+    intrinsic_process_add_test(test_windows_process_tools)
+    return()
+endif()
+
 intrinsic_process_add_test(test_command_policy)
 set_tests_properties(test_command_policy PROPERTIES TIMEOUT 15)
 
