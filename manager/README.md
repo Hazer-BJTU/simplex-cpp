@@ -96,6 +96,10 @@ reported with `published: true`, so callers inspect before retrying. Ancestor
 creation has the same power-loss durability limits as `fileio::atomic_write`.
 
 Allocations cannot nest inside one another or inside manager metadata paths.
+On Windows, a live NTFS short name resolves to the same ownership record and
+lock as its long name. Replies keep the directory spelling recorded at prepare.
+Use that returned path for retries after removal, when the short name may no
+longer exist.
 Retired paths cannot be reused: choose a new target directory/allocation ID.
 Existing non-managed directories are refused, including empty ones. This phase
 performs no automatic legacy migration. Existing unmanaged worker/Hub sessions

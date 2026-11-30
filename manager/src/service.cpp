@@ -69,6 +69,29 @@ struct Paths {
     fs::path config;
 };
 
+// The manager has already checked every existing component for reparse points.
+// MSVC resolves the existing prefix by handle and keeps any missing suffix.
+fs::path ownership_path(const fs::path& path) {
+#ifdef _WIN32
+    return fs::weakly_canonical(path);
+#else
+    return path;
+#endif
+}
+
+bool same_managed_path(const fs::path& stored, const fs::path& requested) {
+    if (stored.native() == requested.native()) return true;
+#ifdef _WIN32
+    if (!stored.is_absolute() || stored != stored.lexically_normal()
+        || stored.native().find(L'\0') != std::wstring::npos) return false;
+    ordinary_path(stored);
+    ordinary_path(requested);
+    return ownership_path(stored) == ownership_path(requested);
+#else
+    return false;
+#endif
+}
+
 Paths paths(const Json& request) {
     if (!request.contains("directory") || !request.at("directory").is_string()) {
         throw Error("invalid_request", "directory must be an absolute target path");
@@ -88,28 +111,27 @@ Paths paths(const Json& request) {
     ordinary_path(root);
     // A parent removal must never erase another independently leased allocation.
     // Allocations are flat ownership units even when their parent is operator-selected.
-    const auto volume = fileio::volume_root(root);
-    if (root == volume || root == volume.parent_path())
+    const auto key = ownership_path(root);
+    const auto volume = fileio::volume_root(key);
+    if (key == volume || key == volume.parent_path())
         throw Error("invalid_request", "allocation must be below a filesystem root");
-    for (auto path = root; path != volume && path != volume.parent_path() && path.has_filename();
+    for (auto path = key; path != volume && path != volume.parent_path() && path.has_filename();
          path = path.parent_path()) {
         const auto metadata = path.parent_path() / ".simplex-manager";
 #ifdef _WIN32
-        // A live 8.3 alias can name the manager directory without spelling its name.
-        ordinary_path(metadata);
-        if (fs::exists(metadata) && fs::exists(path) && fs::equivalent(metadata, path))
+        if (is_metadata_name(path.filename()))
             throw Error("unsafe_path", "allocation must be outside manager metadata");
 #endif
-        if (path == root) continue;
+        if (path == key) continue;
         const auto ancestor = metadata / (path.filename() += ".json");
         ordinary_path(ancestor);
         if (fs::exists(ancestor)) {
             throw Error("unsafe_path", "allocations cannot be nested inside managed allocations");
         }
     }
-    const auto metadata = root.parent_path() / ".simplex-manager";
+    const auto metadata = key.parent_path() / ".simplex-manager";
     ordinary_path(metadata);
-    const auto stem = root.filename();
+    const auto stem = key.filename();
     Paths result{root, metadata, metadata / (fs::path(stem) += ".json"),
         metadata / (fs::path(stem) += ".lock"), root / "config" / "config.yaml"};
     ordinary_path(result.record);
@@ -175,16 +197,21 @@ std::shared_ptr<fileio::SessionLock> lock(const Paths& p, bool exclusive) {
     }
 }
 
-Json owned(const Paths& p, const std::string& id) {
+Json owned(Paths& p, const std::string& id) {
     if (!fs::exists(p.record)) {
         throw Error("not_found", "allocation has no manager ownership record");
     }
     auto record = read_json(p.record);
     if (!record.is_object() || record.value("version", 0) != 1
-        || record.value("directory", "") != textformat::diagnostic_path(p.root)
         || record.value("allocation_id", "") != id) {
         throw Error("ownership_mismatch", "allocation identity does not match");
     }
+    const auto stored = textformat::path_from_utf8(record.value("directory", ""));
+    if (!same_managed_path(stored, p.root))
+        throw Error("ownership_mismatch", "allocation directory does not match");
+    // Keep the published spelling stable for configuration, startup and replies.
+    p.root = stored;
+    p.config = stored / "config" / "config.yaml";
     const auto status = record.value("status", "");
     if ((status != "preparing" && status != "ready" && status != "removing" && status != "removed")
         || !record.contains("revision") || !record.at("revision").is_number_unsigned()
@@ -400,14 +427,20 @@ Json execute(const Json& input) {
         const auto& source = request.at("source");
         const auto parent_id = identifier(source, "allocation_id");
         const auto lifecycle = identifier(source, "lifecycle_id");
-        const auto parent = paths(source);
-        if (parent.root == p.root || parent_id == id || !source.contains("revision")
+        auto parent = paths(source);
+        if (same_managed_path(parent.root, p.root) || parent_id == id || !source.contains("revision")
             || !source.at("revision").is_number_integer() || source.at("revision") <= 0) {
             throw Error("invalid_request", "clean_fork requires a distinct allocation and captured revision");
         }
         if (fs::exists(p.record)) {
             const auto previous = owned(p, id);
-            if (!previous.contains("fork_source") || previous.at("fork_source") != source) {
+            auto intent = source;
+            if (previous.contains("fork_source")) {
+                const auto& saved = previous.at("fork_source").at("directory");
+                if (same_managed_path(textformat::path_from_utf8(saved.get<std::string>()), parent.root))
+                    intent["directory"] = saved;
+            }
+            if (!previous.contains("fork_source") || previous.at("fork_source") != intent) {
                 throw Error("conflict", "allocation belongs to a different fork intent");
             }
             // A lost reply can be retried after the parent has stopped or retired.
@@ -633,8 +666,8 @@ std::optional<Configuration> resolve_configuration(const fs::path& file, const J
         throw Error("invalid_configuration", "unsupported managed configuration reference");
     }
     const auto id = identifier(ref, "allocation_id");
-    const auto p = paths(ref);
-    if (fs::absolute(file).lexically_normal() != p.config) {
+    auto p = paths(ref);
+    if (!same_managed_path(fs::absolute(file).lexically_normal(), p.config)) {
         throw Error("ownership_mismatch", "managed reference was moved outside its allocation");
     }
     if (!fs::exists(p.record)) {

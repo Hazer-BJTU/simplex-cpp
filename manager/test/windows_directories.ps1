@@ -36,6 +36,30 @@ try {
     [IO.Directory]::SetAccessControl($scratch, $acl)
     $parentAcl = (Get-Acl -LiteralPath $scratch).Sddl
     $null = Invoke-Manager prepare $allocation
+    # Ask NTFS for the alias assigned to this specific entry; an 8.3-looking
+    # name constructed by the test could point at a different directory.
+    $shortName = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($allocation).ShortName
+    if ($shortName -and $shortName -ine [IO.Path]::GetFileName($allocation)) {
+        $alias = Join-Path $scratch $shortName
+        foreach ($op in @('inspect', 'prepare')) {
+            $result = (Invoke-Manager $op $alias).result
+            if ($result.directory -cne $allocation -or $result.status -ne 'ready' -or $result.revision -ne 1) {
+                throw "Alias returned a different allocation from $op"
+            }
+        }
+        $lock = [IO.File]::Open((Join-Path $control 'allocation.lock'), 'Open', 'ReadWrite', 'ReadWrite, Delete')
+        try {
+            $lock.Lock(0, 1)
+            $null = Invoke-Manager inspect $alias busy
+        } finally { $lock.Dispose() }
+        $nested = Join-Path $alias 'new child'
+        $null = Invoke-Manager prepare $nested unsafe_path
+        if ([IO.Directory]::Exists($nested) -or [IO.Directory]::Exists((Join-Path $allocation '.simplex-manager'))) {
+            throw 'Nested prepare changed the allocation'
+        }
+        if (@(Get-ChildItem -LiteralPath $control -Filter '*.lock').Count -ne 1) { throw 'Alias created a second lock' }
+        Write-Output 'Verified allocation and ancestor through their NTFS short name'
+    } else { Write-Output 'No distinct short name on this volume; skipping the 8.3 assertions' }
     foreach ($path in @($allocation, $control, (Join-Path $allocation 'config'))) { Check-PrivateDirectory $path }
     if ((Get-Acl -LiteralPath $scratch).Sddl -ne $parentAcl) { throw 'Manager changed the deployment parent ACL' }
     $state = Join-Path $allocation 'state'
