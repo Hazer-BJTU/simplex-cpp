@@ -166,7 +166,9 @@ Launched launch(const process::LaunchSpec& spec, boost::asio::writable_pipe& inp
         std::wstring directory;
         if (spec.working_directory) {
             directory = wide(*spec.working_directory);
-            if (directory.empty() || !fs::is_directory(directory)) fail("invalid working directory", ERROR_DIRECTORY);
+            if (directory.empty() || !fs::is_directory(directory))
+                throw ApiError("invalid working directory: " + *spec.working_directory,
+                               {ERROR_DIRECTORY, boost::system::system_category()});
             directory = fs::absolute(directory).native();
         }
         if (input.is_open() || output.is_open() || error.is_open())
@@ -181,10 +183,12 @@ Launched launch(const process::LaunchSpec& spec, boost::asio::writable_pipe& inp
         output = std::move(prepared_output);
         error = std::move(prepared_error);
         return child;
+    } catch (const ApiError& e) {
+        throw ProcessException(stage, e.operation, e.code, spec.executable, spec.description);
     } catch (const boost::system::system_error& e) {
-        throw ProcessException(stage, e.what(), e.code(), spec.executable, spec.description);
-    } catch (const fs::filesystem_error& e) {
-        throw ProcessException(stage, e.what(), boost::system::error_code(e.code()), spec.executable, spec.description);
+        throw ProcessException(stage, "prepare child I/O", e.code(), spec.executable, spec.description);
+    } catch (const std::system_error& e) {
+        throw ProcessException(stage, "inspect child launch path", boost::system::error_code(e.code()), spec.executable, spec.description);
     } catch (const std::exception& e) {
         throw ProcessException(stage, e.what(), {}, spec.executable, spec.description);
     }

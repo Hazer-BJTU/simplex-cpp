@@ -8,11 +8,22 @@
 #include <string>
 #include <string_view>
 #include <boost/system/system_error.hpp>
+#include "subprocess/exception.hpp"
 
 namespace subprocess::win {
 
+class ApiError : public std::runtime_error {
+public:
+    ApiError(std::string operation, boost::system::error_code ec)
+        : std::runtime_error(operation + ": " + detail::windows_error_text(ec)),
+          operation(std::move(operation)), code(ec) {}
+
+    std::string operation;
+    boost::system::error_code code;
+};
+
 [[noreturn]] inline void fail(const char* operation, DWORD code = GetLastError()) {
-    throw boost::system::system_error(code, boost::system::system_category(), operation);
+    throw ApiError(operation, {static_cast<int>(code), boost::system::system_category()});
 }
 
 struct Close { void operator()(HANDLE h) const noexcept { CloseHandle(h); } };

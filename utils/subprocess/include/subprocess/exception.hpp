@@ -11,6 +11,13 @@
 
 namespace subprocess {
 
+#ifdef _WIN32
+namespace detail {
+SIMPLEX_SUBPROCESS_API std::string windows_error_text(const boost::system::error_code& ec);
+SIMPLEX_SUBPROCESS_API std::string utf8_process_diagnostic(std::string text);
+}
+#endif
+
 /**
  * Describes a failure in one stage of managing a child process and retains
  * enough launch context for callers to log or classify the failure.
@@ -137,7 +144,11 @@ private:
             rendered += piece;
         };
         if (ec) {
+#ifdef _WIN32
+            append(detail::windows_error_text(ec));
+#else
             append(ec.message());
+#endif
         }
         if (!executable.empty()) {
             append("executable " + executable);
@@ -148,7 +159,11 @@ private:
         if (opened) {
             rendered += ')';
         }
+#ifdef _WIN32
+        return detail::utf8_process_diagnostic(std::move(rendered));
+#else
         return rendered;
+#endif
     }
 
     Stage stage_;
