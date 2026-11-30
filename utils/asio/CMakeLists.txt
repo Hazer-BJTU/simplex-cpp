@@ -24,5 +24,7 @@ add_library(asio_iface INTERFACE)
 target_compile_definitions(asio_iface INTERFACE BOOST_ASIO_SEPARATE_COMPILATION)
 target_link_libraries(asio_iface INTERFACE Boost::headers openssl_iface asio_lib)
 if(WIN32)
-    target_compile_definitions(asio_lib PUBLIC BOOST_ASIO_DYN_LINK)
+    # Asio selects synchronization primitives (and their object layout) from
+    # _WIN32_WINNT. Windows.h and Asio default it differently when included first.
+    target_compile_definitions(asio_lib PUBLIC BOOST_ASIO_DYN_LINK _WIN32_WINNT=0x0A00)
 endif()
