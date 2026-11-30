@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,10 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
     original = schema.read_bytes()
     schema.write_text("[invalid", encoding="utf-8")
     bad = run(launcher, "run", "--session", "test", "--config", config_path.name, code=1)
-    assert str(schema) in bad.stderr, bad.stderr
+    # The runner's TEMP can use an 8.3 alias while executable discovery
+    # returns the long path. Match the diagnosed file by filesystem identity.
+    diagnostic = re.search(r"^Worker: in (.+?) \(line ", bad.stderr, re.MULTILINE)
+    assert diagnostic and Path(diagnostic[1]).samefile(schema), bad.stderr
     schema.write_bytes(original)
 
     # CTRL_BREAK_EVENT is scoped to the real worker's process group. Give the
