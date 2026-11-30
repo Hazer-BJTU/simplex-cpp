@@ -27,7 +27,9 @@ all bundled model providers, and tool and hook lifetimes. A loopback model
 exchange exercises shared Asio across a DLL boundary. A PE inspection checks
 factory exports and shared runtime imports. Relocated hosts exercise Unicode
 installation and schema paths. A separate host loads a module with its own
-vcpkg DLL dependency. See the
+vcpkg DLL dependency. Process tests drive native child launch, separate
+byte streams, timeouts, descendant-held output, and confirmed Windows
+PowerShell commands through the intrinsic process tool. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
 ## Separate manual musl validation

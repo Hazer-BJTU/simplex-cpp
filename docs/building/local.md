@@ -42,6 +42,9 @@ linkage, file publication, streaming I/O, cross-process locks and native plugin
 loading. Plugin hosts and modules are built in the same configuration. Their
 shared runtime DLLs live in the build's `bin/` directory, alongside the test
 executables. Bundled plugin DLLs live under `bin/plugins/{llm,tools,loop}/`.
+The same baseline exercises pipe-backed child processes and confirmed
+Windows PowerShell scripts through the process tool. Windows interactive
+terminal support is tracked separately.
 Subsequent runs reuse installed packages. Project
 binaries and CTest logs live in `build-windows-msvc/` for Debug and
 `build-windows-msvc-release/` for Release. Use a fresh
