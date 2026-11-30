@@ -1,4 +1,5 @@
 #pragma once
+#include "textedit/export.hpp"
 
 #include <cstddef>
 #include <string_view>
@@ -37,7 +38,7 @@ struct TextPosition {
  * Concurrent const lookups are safe while this object remains alive and is not
  * assigned to or moved from. Construction may throw allocation/length errors.
  */
-class LineIndex {
+class SIMPLEX_TEXTEDIT_API LineIndex {
 public:
     /// Build the layout once; the view is borrowed only for this constructor.
     explicit LineIndex(std::string_view text);

@@ -1,4 +1,5 @@
 #pragma once
+#include "intercom/export.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -24,7 +25,7 @@ namespace intercom {
  * The default preserves Beast's 16 MiB assembled-message limit. Use the overload
  * below to impose a smaller per-exchange receive budget.
  */
-boost::asio::awaitable<std::string> cancellable_exchange(
+SIMPLEX_INTERCOM_EXCHANGE_API boost::asio::awaitable<std::string> cancellable_exchange(
     boost::asio::any_io_executor executor,
     endpoint::ResolvedEndpoint endpoint,
     std::string request,
@@ -38,7 +39,7 @@ boost::asio::awaitable<std::string> cancellable_exchange(
  * fragmented replies. Keeping this overload separate preserves the original
  * exchange symbol and source contract for existing callers.
  */
-boost::asio::awaitable<std::string> cancellable_exchange(
+SIMPLEX_INTERCOM_EXCHANGE_API boost::asio::awaitable<std::string> cancellable_exchange(
     boost::asio::any_io_executor executor,
     endpoint::ResolvedEndpoint endpoint,
     std::string request,

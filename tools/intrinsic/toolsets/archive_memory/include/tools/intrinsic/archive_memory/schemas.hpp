@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/archive_memory/export.hpp"
 
 #include <filesystem>
 
@@ -10,6 +11,6 @@ namespace tools::intrinsic::archive_memory {
  * Overrides are authoritative, including missing directories. Schema failures
  * are reported by the shared declaration loader, not hidden by fallback.
  */
-[[nodiscard]] std::filesystem::path schema_directory();
+[[nodiscard]] SIMPLEX_ARCHIVE_MEMORY_TOOLS_API std::filesystem::path schema_directory();
 
 } // namespace tools::intrinsic::archive_memory

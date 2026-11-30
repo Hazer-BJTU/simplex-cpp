@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/modality_assist/export.hpp"
 
 #include "tools/intrinsic/tool_base.hpp"
 #include "llm/models.hpp"
@@ -12,7 +13,7 @@ namespace tools::intrinsic {
  * driver's state. The model is shared-owned for the tool's lifetime and must
  * implement the LLMModel reentrant converse contract.
  */
-class ModalityAssistTool final : public DeclaredTool {
+class SIMPLEX_MODALITY_ASSIST_TOOLS_API ModalityAssistTool final : public DeclaredTool {
 public:
     static constexpr std::size_t kMaxInputBytes = 16 * 1024 * 1024;
     static constexpr std::string_view kDefaultSystemPrompt =

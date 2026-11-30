@@ -1,4 +1,5 @@
 #pragma once
+#include "load/load_export.hpp"
 
 #include <filesystem>
 #include "loop/experimental.hpp"
@@ -116,7 +117,7 @@ struct Configuration {
 };
 
 /** Stable built-in toolset identifiers, also used for legacy registration order. */
-const std::vector<std::string>& intrinsic_toolset_names();
+SIMPLEX_LOAD_API const std::vector<std::string>& intrinsic_toolset_names();
 
 /** Parse and validate startup fields before loading native code or opening IO.
  * Unknown keys remain tolerated. Only providers selected by driver_model and
@@ -143,16 +144,16 @@ const std::vector<std::string>& intrinsic_toolset_names();
  *
  * Errors identify fields, never expanded credential values.
  */
-Configuration parse_configuration(nlohmann::json document, std::filesystem::path directory);
+SIMPLEX_LOAD_API Configuration parse_configuration(nlohmann::json document, std::filesystem::path directory);
 
 /** The same parse with an explicit installation directory, for a host that
  * stages the worker's assets elsewhere and for tests that need a writable root.
  * The two-argument form and read_configuration use the running executable's
  * directory, which is the only root a deployed worker can be sure of.
  */
-Configuration parse_configuration(nlohmann::json document, std::filesystem::path directory,
+SIMPLEX_LOAD_API Configuration parse_configuration(nlohmann::json document, std::filesystem::path directory,
     std::filesystem::path installation);
-Configuration read_configuration(const std::filesystem::path& file);
+SIMPLEX_LOAD_API Configuration read_configuration(const std::filesystem::path& file);
 
 /**
  * Read and validate a standalone PromptTemplate YAML document synchronously.
@@ -161,8 +162,8 @@ Configuration read_configuration(const std::filesystem::path& file);
  * Unknown fields are tolerated, but malformed known fields are rejected. Empty
  * sections are permitted. Errors include the filename; no fallback is applied.
  */
-model_io::PromptTemplate read_system_prompt(const std::filesystem::path& file);
+SIMPLEX_LOAD_API model_io::PromptTemplate read_system_prompt(const std::filesystem::path& file);
 
 /** Strict WebSocket URL parsing shared by startup and protocol tests. */
-endpoint::ResolvedEndpoint websocket_endpoint(const std::string& url);
+SIMPLEX_LOAD_API endpoint::ResolvedEndpoint websocket_endpoint(const std::string& url);
 } // namespace load

@@ -1,4 +1,5 @@
 #pragma once
+#include "load/export.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -42,7 +43,7 @@ struct ReadableOptions {
 };
 
 /** File, serialization, or snapshot decoding failure, including the file path. */
-class PersistenceError : public std::runtime_error {
+class SIMPLEX_LOAD_PERSISTENCE_API PersistenceError : public std::runtime_error {
 public:
     explicit PersistenceError(const std::string& message, bool published = false);
     ~PersistenceError() override;
@@ -92,14 +93,14 @@ private:
  * The total Markdown output size is not bounded; ordinary text remains complete.
  * Neither format resumes a loop, invokes tools, or subscribes to events.
  */
-void save_state(
+SIMPLEX_LOAD_PERSISTENCE_API void save_state(
     const std::filesystem::path& file,
     const model_io::AgentInputState& state,
     StateFormat format = StateFormat::Json,
     const ReadableOptions& options = {});
 
 /** Validate/decode an already parsed complete snapshot without reading a file. */
-[[nodiscard]] model_io::AgentInputState decode_state(const nlohmann::json& document);
+[[nodiscard]] SIMPLEX_LOAD_PERSISTENCE_API model_io::AgentInputState decode_state(const nlohmann::json& document);
 
 /**
  * Load a JSON snapshot into a newly constructed AgentInputState.
@@ -112,7 +113,7 @@ void save_state(
  * remains responsible for loop recovery validation before execution, including
  * blocked phases and pending tool results. This function performs no replay.
  */
-[[nodiscard]] model_io::AgentInputState load_state(
+[[nodiscard]] SIMPLEX_LOAD_PERSISTENCE_API model_io::AgentInputState load_state(
     const std::filesystem::path& file);
 
 } // namespace load

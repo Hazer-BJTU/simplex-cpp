@@ -1,4 +1,5 @@
 #pragma once
+#include "core/core_export.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -30,12 +31,12 @@ struct CompactPlan {
 };
 
 /** Rendered prompt plus JSON tools and turns; not a provider token estimate. */
-std::uint64_t compact_context_bytes(const model_io::AgentInputState& state);
+SIMPLEX_CORE_API std::uint64_t compact_context_bytes(const model_io::AgentInputState& state);
 
 /** Plan a bounded summary referencing the absolute stable summary file.
  * Rejects fixed overhead that leaves no useful body space. History is measured
  * but never copied; old memory is excluded from retained overhead. */
-CompactPlan plan_compact(const model_io::AgentInputState& state,
+SIMPLEX_CORE_API CompactPlan plan_compact(const model_io::AgentInputState& state,
     const std::filesystem::path& memory_file);
 
 /** One bounded string shared by prompt injection and all compact deliveries. */
@@ -48,14 +49,14 @@ struct CompactPreview {
 
 /** Prefer a nearby line boundary, otherwise cut at a UTF-8 code-point boundary.
  * Full model output is borrowed; only the bounded preview is copied. */
-CompactPreview compact_prompt(CompactPlan plan, const std::string& summary);
+SIMPLEX_CORE_API CompactPreview compact_prompt(CompactPlan plan, const std::string& summary);
 
 /** Find absolute archive-directory references in retained state string values.
  * Covers host memory and explicit references in prompts, tools, extras and turns.
  * Produces only direct children of the selected root; retention still validates
  * recognized on-disk archives. Relative paths and arbitrary prose are not resolved.
  */
-std::vector<std::filesystem::path> compact_archive_references(
+SIMPLEX_CORE_API std::vector<std::filesystem::path> compact_archive_references(
     const model_io::AgentInputState& state,
     const std::filesystem::path& directory);
 

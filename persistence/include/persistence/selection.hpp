@@ -1,4 +1,5 @@
 #pragma once
+#include "persistence/export.hpp"
 
 #include <filesystem>
 #include <string_view>
@@ -13,7 +14,7 @@ namespace persistence {
  * every setting, because honoring one would abandon the other history.
  * Filesystem errors and incompatible choices propagate; there is no fallback.
  */
-Backend select_backend(const std::filesystem::path& directory,
+SIMPLEX_PERSISTENCE_API Backend select_backend(const std::filesystem::path& directory,
                        std::string_view selection = {});
 
 /**
@@ -23,6 +24,6 @@ Backend select_backend(const std::filesystem::path& directory,
  * migrated, and no archive-query interface is exposed. Missing storage returns
  * null; a present invalid store throws.
  */
-std::optional<StoredState> inspect_sqlite_current(const std::filesystem::path& directory);
+SIMPLEX_PERSISTENCE_API std::optional<StoredState> inspect_sqlite_current(const std::filesystem::path& directory);
 
 } // namespace persistence
