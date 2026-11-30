@@ -229,6 +229,7 @@ BOOST_AUTO_TEST_CASE(continuous_history_and_status_polling_cannot_starve_second_
         auto poll = [&]() -> asio::awaitable<void> {
             // Seed output before the next input, then continue producing queries
             // independently of the reader. There is exactly one socket writer.
+            co_await send("signal", {{"operation", "status"}});
             for (int i = 0; i < 64; ++i) {
                 co_await send("payload", {{"operation", "history"},
                     {"request_id", "query-" + std::to_string(++queries)}});

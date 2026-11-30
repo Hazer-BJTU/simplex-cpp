@@ -10,7 +10,8 @@ target_compile_definitions(tools_intrinsic_reading PRIVATE
 target_compile_options(tools_intrinsic_reading PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(tools_intrinsic_reading PROPERTIES OUTPUT_NAME intrinsic_reading_tools)
 install(DIRECTORY schemas/ DESTINATION bin/schemas/reading)
-if(BUILD_TESTS)
+# The file fixtures use mkdtemp, FIFOs and POSIX environment overrides.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()
 

@@ -70,6 +70,8 @@ if(BUILD_TESTS)
     target_link_libraries(test_tools_agent_loop PRIVATE
         tools_intrinsic_process llm_iface Boost::unit_test_framework)
     target_compile_options(test_tools_agent_loop PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION})
+    target_compile_definitions(test_tools_agent_loop PRIVATE PROCESS_IO_CHILD="$<TARGET_FILE:process_io_child>")
+    add_dependencies(test_tools_agent_loop process_io_child)
     add_test(NAME test_tools_agent_loop COMMAND test_tools_agent_loop)
     set_tests_properties(test_tools_agent_loop PROPERTIES TIMEOUT 60)
 endif()

@@ -11,7 +11,8 @@ target_compile_options(tools_intrinsic_modality_assist PRIVATE "${SIMPLEX_DEBUG_
 set_target_properties(tools_intrinsic_modality_assist PROPERTIES
     OUTPUT_NAME intrinsic_modality_assist_tools)
 install(DIRECTORY schemas/ DESTINATION bin/schemas/modality_assist)
-if(BUILD_TESTS)
+# The file fixtures exercise POSIX FIFOs.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()
 

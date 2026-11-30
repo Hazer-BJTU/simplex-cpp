@@ -19,6 +19,8 @@ if(BUILD_TESTS)
     add_subdirectory(test)
 endif()
 
-add_subdirectory(example)
+if(NOT WIN32) # The interactive demo reads a POSIX terminal descriptor.
+    add_subdirectory(example)
+endif()
 add_subdirectory(intrinsic)
 add_subdirectory(extensions)

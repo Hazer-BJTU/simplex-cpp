@@ -27,6 +27,10 @@ add_executable(test_loop_example_terminal test_example_terminal.cpp)
 target_link_libraries(test_loop_example_terminal PRIVATE Boost::unit_test_framework)
 add_test(NAME test_loop_example_terminal COMMAND test_loop_example_terminal)
 
+if(WIN32)
+    return() # This smoke test launches the POSIX example through /bin/sh.
+endif()
+
 # The fake provider launches real process tools: execute only in a container.
 # Resolve Python when CTest runs, not when CMake configures: the portable build
 # tree is also tested on older distros where the build image's /usr/bin/python3.9

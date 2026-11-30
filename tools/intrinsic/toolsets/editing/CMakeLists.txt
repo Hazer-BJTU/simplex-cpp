@@ -10,7 +10,8 @@ target_compile_definitions(tools_intrinsic_editing PRIVATE
 target_compile_options(tools_intrinsic_editing PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(tools_intrinsic_editing PROPERTIES OUTPUT_NAME intrinsic_editing_tools)
 install(DIRECTORY schemas/ DESTINATION bin/schemas/editing)
-if(BUILD_TESTS)
+# The editing fixtures require POSIX file and environment APIs.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()
 

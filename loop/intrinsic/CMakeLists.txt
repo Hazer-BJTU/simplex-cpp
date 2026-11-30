@@ -29,6 +29,7 @@ endfunction()
 
 add_subdirectory(hooks)
 
-if(BUILD_TESTS)
+# The hook configuration fixture uses POSIX environment overrides.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()

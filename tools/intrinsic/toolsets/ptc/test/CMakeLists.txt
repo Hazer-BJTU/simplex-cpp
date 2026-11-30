@@ -1,4 +1,8 @@
 add_executable(test_ptc_tools test_tools.cpp)
+add_executable(ptc_interpreter_fixture interpreter_fixture.cpp)
+target_link_libraries(ptc_interpreter_fixture PRIVATE simplex_thirdparty_iface)
+target_compile_definitions(test_ptc_tools PRIVATE PTC_FIXTURE="$<TARGET_FILE:ptc_interpreter_fixture>")
+add_dependencies(test_ptc_tools ptc_interpreter_fixture)
 target_link_libraries(test_ptc_tools PRIVATE tools_intrinsic_ptc Boost::unit_test_framework)
 add_test(NAME test_ptc_tools COMMAND test_ptc_tools)
 set_tests_properties(test_ptc_tools PROPERTIES TIMEOUT 120)

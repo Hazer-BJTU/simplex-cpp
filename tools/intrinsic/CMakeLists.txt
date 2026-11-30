@@ -107,7 +107,8 @@ add_subdirectory(toolsets/editing)
 add_subdirectory(toolsets/modality_assist)
 add_subdirectory(toolsets/hub_remote_call)
 
-if(BUILD_TESTS)
+# The helper fixtures use POSIX scratch directories and syscall interposition.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()
 add_subdirectory(toolsets/ptc)

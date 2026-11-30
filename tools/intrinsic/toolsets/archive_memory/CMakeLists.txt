@@ -9,6 +9,7 @@ target_compile_definitions(tools_intrinsic_archive_memory PRIVATE
     SIMPLEX_ARCHIVE_MEMORY_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schemas")
 set_target_properties(tools_intrinsic_archive_memory PROPERTIES OUTPUT_NAME intrinsic_archive_memory_tools)
 install(DIRECTORY schemas/ DESTINATION bin/schemas/archive_memory)
-if(BUILD_TESTS)
+# The archive fixture uses POSIX process IDs and environment overrides.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()

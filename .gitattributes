@@ -1,0 +1,2 @@
+# The manifest drift check compares the exact bytes emitted by the exporter.
+protocol/schemas/worker-protocol.json text eol=lf

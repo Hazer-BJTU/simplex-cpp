@@ -15,7 +15,7 @@ class SchemaScratch {
 public:
     std::filesystem::path root;
 
-    SchemaScratch(const char* variable, const char* plugin) : variable_(variable) {
+    SchemaScratch(const char* variable, const char* plugin = nullptr) : variable_(variable) {
 #ifdef _WIN32
         const auto* previous = _wgetenv(variable_.c_str());
 #else
@@ -28,7 +28,7 @@ public:
             root = std::filesystem::temp_directory_path() / leaf;
         } while (!std::filesystem::create_directory(root));
         try {
-            std::filesystem::create_directory(root / plugin);
+            if (plugin) std::filesystem::create_directory(root / plugin);
             if (set(root.c_str()) != 0) throw std::runtime_error("cannot set schema directory");
         } catch (...) {
             std::filesystem::remove_all(root);
