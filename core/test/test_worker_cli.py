@@ -86,7 +86,9 @@ with tempfile.TemporaryDirectory() as directory:
     ):
         result = invoke(*arguments)
         assert result.returncode != 0
-        assert missing in result.stderr, result.stderr
+        # Windows path resolution can expand an 8.3 alias in the parent of
+        # the missing file. Both spellings identify the requested configuration.
+        assert missing in result.stderr or str(pathlib.Path(missing).resolve()) in result.stderr, result.stderr
 
 # Exercise the real entry point with one and four executor threads. A loopback
 # peer holds the HTTP upgrade open; no payload, model request or tool is run.
