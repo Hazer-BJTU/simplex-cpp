@@ -31,7 +31,12 @@ vcpkg DLL dependency. Process tests drive native child launch, separate
 byte streams, timeouts, descendant-held output, and confirmed Windows
 PowerShell commands through the intrinsic process tool. The ConPTY suite
 exercises console I/O, host resize, descendant output, shutdown and handle
-cleanup. A tool-level session checks input admission and merged output. See the
+cleanup. A tool-level session checks input admission and merged output. The
+native CLI suite installs the complete worker, manager and bundled plugins,
+moves the installation to a Unicode path, and starts the real worker from a
+different working directory. It checks the compiled protocol and console
+shutdown. A SQLite store test checks the main database DACL after creation
+and reopening. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
 ## Separate manual musl validation

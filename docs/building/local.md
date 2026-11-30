@@ -10,7 +10,7 @@ a newer host glibc is not automatically portable to older machines; use the
 ### Windows x64 dependency build
 
 From PowerShell in the checkout, run the following with Git, CMake 3.20+,
-Ninja, MSVC x64 Build Tools and the Windows SDK installed:
+Ninja, Python 3, MSVC x64 Build Tools and the Windows SDK installed:
 
 ```powershell
 .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp')
@@ -45,11 +45,27 @@ executables. Bundled plugin DLLs live under `bin/plugins/{llm,tools,loop}/`.
 The same baseline exercises pipe-backed child processes, confirmed Windows
 PowerShell scripts and interactive ConPTY sessions through the process tool.
 The terminal suite requires Windows 11 24H2 / Server 2025 (build 26100) or later.
-Subsequent runs reuse installed packages. Project
-binaries and CTest logs live in `build-windows-msvc/` for Debug and
-`build-windows-msvc-release/` for Release. Use a fresh
-CMake build tree when changing compilers or dependency roots. Full worker and
-Hub lifecycle support is tracked separately.
+The baseline builds the native CLI, both executables and all bundled plugins.
+It relocates a CMake installation and checks both command routes, protocol
+inspection, executable-relative assets and orderly console shutdown. Subsequent
+runs reuse installed packages. Build products and CTest logs live in
+`build-windows-msvc/` for Debug and `build-windows-msvc-release/` for Release.
+Use a fresh CMake build tree when changing compilers or dependency roots.
+
+To stage a Release build and inspect its compiled protocol from PowerShell:
+
+```powershell
+$stage = Join-Path $PWD 'stage-windows'
+cmake --install build-windows-msvc-release --config Release --prefix $stage
+& (Join-Path $stage 'bin/simplex.exe') protocol --hash
+```
+
+Move the whole installation together. Its `bin/` directory contains the
+runtime DLLs, and the worker finds prompts, schemas and plugins beside the
+executable. An explicit relative `run --config` path resolves from the caller's
+working directory. The remaining worker lifecycle and Hub integration work is
+tracked in [#356](https://github.com/Hazer-BJTU/simplex-cpp/issues/356) and
+[#357](https://github.com/Hazer-BJTU/simplex-cpp/issues/357).
 
 ### Linux reference environment
 

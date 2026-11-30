@@ -83,6 +83,8 @@ try {
         test_windows_terminal = 'windows_terminal'
         test_exceptions = 'process_exceptions'
         test_windows_process = 'windows_process_manager'
+        simplex = 'windows_native_cli'
+        test_windows_sqlite_store = 'windows_sqlite_store'
     }
     $testFilter = '^(' + (($targets + $processTests.Values + 'llm_plugin_boundary_hygiene' + 'windows_plugin_unicode_paths') -join '|') + ')$'
     $targets += $processTests.Keys
