@@ -457,14 +457,15 @@ worker runs with a hidden console. After a shutdown timeout the Hub terminates
 the child through its process handle. A tree stop checks the process creation
 time and holds its handle while the system `taskkill /T /F` terminates the
 tree. Windows supervision uses the system Windows PowerShell. Use a foreground
-worker for Windows supervision. Forced cleanup of a daemonizing PID-file
-launcher returns `unverified-process`.
+launcher so the Hub can verify the worker itself during forced cleanup.
 
-If the hub is killed, its workers keep running and reconnect when a hub comes
-back on the same address. The restarted hub restores sessions, tokens, and
-process records from `hub.json`, adopts a worker whose PID and creation stamp
-still match (Linux `/proc` start time or Windows creation FILETIME), and marks anything else as unattached. Nothing is signalled on
-a pid alone.
+After a Hub restart, sessions, tokens and process records are restored from
+`hub.json`. A surviving foreground worker can reconnect at the same address.
+The Hub adopts it when its PID and creation stamp still match (Linux `/proc`
+start time or Windows creation FILETIME). If a managed local worker exited
+while the Hub was offline, a matching lifecycle record and confirmed absence of
+that incarnation settle the interrupted start. The session can then start a
+fresh worker against the same allocation. An unconfirmed start stays pending.
 
 The panel composer always sends messages; it has no command mode or Alt+Enter
 switch. During an active run, **Send** becomes **Cancel run** and preserves the

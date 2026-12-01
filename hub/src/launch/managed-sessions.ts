@@ -1,7 +1,7 @@
 /** Durable Hub-side references to manager-owned target allocations. */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, openSync, closeSync, fsyncSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, resolve, relative, sep, isAbsolute } from 'node:path';
+import { dirname, join, parse, resolve, relative, sep, isAbsolute } from 'node:path';
 import { mutationNamespace, serializeMutation, retryManagerBusy } from './managed-mutations.ts';
 import { ManagedLauncher, normalizeDockerPreflight } from './managed-launcher.ts';
 import type { ManagedLauncherOptions } from './managed-launcher.ts';
@@ -81,7 +81,10 @@ export function managementPolicy(value: unknown): ManagementPolicy {
     const paths = targetPaths(policy.target);
     validateAllocation({ allocationId: 'validation', directory: policy.root }, paths);
     policy.root = paths.normalize(policy.root);
-    if (!isAbsolute(policy.cwd)) throw new Error('management.cwd must be an absolute Hub-local directory');
+    // On Windows a leading slash alone selects the current drive, which may
+    // change between publishing the launch policy and restarting the Hub.
+    if (!isAbsolute(policy.cwd) || (process.platform === 'win32' && parse(policy.cwd).root.length === 1))
+        throw new Error('management.cwd must be an absolute Hub-local directory');
     if (policy.timeoutMs !== undefined && (!Number.isSafeInteger(policy.timeoutMs)
         || policy.timeoutMs < 1 || policy.timeoutMs > 2147483647)) throw new Error('invalid management.timeoutMs');
     new ManagedLauncher(policy);

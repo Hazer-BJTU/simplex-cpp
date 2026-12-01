@@ -6,7 +6,7 @@ import { join, win32 } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { ManagedLauncher } from '../src/launch/managed-launcher.ts';
-import { separateLocalRoot } from '../src/launch/managed-sessions.ts';
+import { managementPolicy, separateLocalRoot } from '../src/launch/managed-sessions.ts';
 import {
     encodeManagementRequest, executeManagement, ManagementError, validateAllocation,
 } from '../src/launch/management.ts';
@@ -123,6 +123,18 @@ test('disjoint local roots include missing suffixes on the target filesystem', t
     }
     if (process.platform === 'win32') assert.throws(() => check(join(base, 'HUB DATA', 'workers')), /separate/);
     assert.doesNotThrow(() => check(join(base, 'Hub Data-workers')));
+});
+
+test('every transport requires a fully qualified Hub-local cwd', () => {
+    const invalid = process.platform === 'win32' ? ['relative', '/ambiguous', '\\ambiguous', 'C:relative'] : ['relative'];
+    for (const [target, root] of [[{ kind: 'local' }, tmpdir()],
+        [{ kind: 'docker', command: 'docker', container: 'test', args: [] }, '/allocations']]) {
+        const policy = { ...base, target, root };
+        assert.doesNotThrow(() => managementPolicy(policy));
+        for (const cwd of invalid) {
+            assert.throws(() => managementPolicy({ ...policy, cwd }), /absolute Hub-local/);
+        }
+    }
 });
 
 test('large stdout and stderr are drained concurrently, without exec maxBuffer limits', async () => {
