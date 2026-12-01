@@ -126,6 +126,31 @@ template refers to; the worker expands `${MODEL_API_KEY}` at startup:
 export MODEL_API_KEY=your-key
 ```
 
+### Windows local development
+
+Build the x64 worker using the [Windows build instructions](../docs/building/local.md#windows-x64-dependency-build).
+Before starting the Hub, provision its data directory with a private,
+inheritable ACL. The deployment controls this ACL. Session tokens, configuration
+files and startup records inherit access from that directory. The target
+manager creates and checks the separate worker allocation's DACL.
+
+Run these commands from the repository root in PowerShell with the Release build:
+
+```powershell
+$worker = (Resolve-Path .\build-windows-msvc-release\bin\simplex_worker.exe).Path
+$env:Path = (Split-Path $worker) + ';' + $env:Path
+npm.cmd --prefix hub ci
+npm.cmd --prefix hub run build
+node .\hub\bin\simplex-hub.ts --worker-bin $worker --data-dir "$env:LOCALAPPDATA\Simplex\Hub" --mock
+```
+
+Use the local launch profile with `simplex.exe` on PATH, or set
+`management.executable` to its absolute path. The manager supplies the worker
+configuration path. An offline session can use the `mock` provider and
+`mock-auto` model. Approve its proposed command, stop the session and start it
+again to continue its saved history. For a remote worker, choose a
+`mock.toolCommand` appropriate to the target shell.
+
 ### In a disposable container
 
 This is the way to drive the hub by hand. A session can propose arbitrary
@@ -323,7 +348,7 @@ their base prompts.
 | `listen.host`, `listen.port` | `127.0.0.1`, `8800` | panel and API listener |
 | `dataDir` | `~/.simplex/hub` | Hub records, config sources, logs and event history; managed worker allocations are separate |
 | `panel.token` | `""` | shared panel token; required for a non-loopback listener |
-| `worker.bin` | `../build/bin/simplex_worker` | worker executable |
+| `worker.bin` | `../build/bin/simplex_worker` on POSIX, `../build-windows-msvc/bin/simplex_worker.exe` on Windows | worker executable |
 | `worker.args`, `worker.connectHost` | `[]`, `""` | direct-binary flags and a host reachable from workers; empty host derives from the listener |
 | `worker.systemPromptFile` | omitted | inherit the deployed worker's default; explicit paths are relative to its installation directory |
 | `worker.threads`, `worker.maxExchanges`, `worker.eventCapacity` | `1`, `512`, `1024` | defaults copied into generated worker configurations |
@@ -418,8 +443,8 @@ The hub then runs the configured launcher. Two kinds ship:
   being passed through. A launcher that daemonizes must set `launcher.pidFile`,
   because the pid the hub spawned would then name a short-lived wrapper.
 
-Stopping a worker is **protocol first**: the hub sends the worker's own
-`shutdown` signal and waits `worker.stopTimeoutMs`, then `SIGTERM` for
+Stopping a worker is **protocol first**. The Hub sends the worker's own
+`shutdown` signal and waits `worker.stopTimeoutMs`. On POSIX it then uses `SIGTERM` for
 `worker.sigtermGraceMs`, then `SIGKILL` for `worker.sigkillGraceMs`. That order
 is what makes an orphan controllable — a hub that restarted without its process
 table can still stop a worker it can reach over the socket.
@@ -427,12 +452,18 @@ table can still stop a worker it can reach over the socket.
 *Force kill* in the panel skips straight to the signal and, by default, targets
 the whole process group, which also reaches descendants the worker itself does
 not promise to terminate. `forceKillProcessGroup` applies the same behaviour to
-the automatic escalation; it is off by default.
+the automatic escalation; it is off by default. On Windows the foreground
+worker runs with a hidden console. After a shutdown timeout the Hub terminates
+the child through its process handle. A tree stop checks the process creation
+time and holds its handle while the system `taskkill /T /F` terminates the
+tree. Windows supervision uses the system Windows PowerShell. Use a foreground
+worker for Windows supervision. Forced cleanup of a daemonizing PID-file
+launcher returns `unverified-process`.
 
 If the hub is killed, its workers keep running and reconnect when a hub comes
 back on the same address. The restarted hub restores sessions, tokens, and
-process records from `hub.json`, adopts a worker whose pid *and* `/proc` start
-time still match, and marks anything else as unattached. Nothing is signalled on
+process records from `hub.json`, adopts a worker whose PID and creation stamp
+still match (Linux `/proc` start time or Windows creation FILETIME), and marks anything else as unattached. Nothing is signalled on
 a pid alone.
 
 The panel composer always sends messages; it has no command mode or Alt+Enter

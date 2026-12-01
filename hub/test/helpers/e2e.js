@@ -11,16 +11,14 @@
  * file is not configurable separately: the worker reads it from its own
  * installation directory.
  */
-import { dirname, join } from 'node:path';
-import { hubRoot } from '../../src/config.ts';
+import { dirname, join, resolve } from 'node:path';
+import { defaultConfig, hubRoot } from '../../src/config.ts';
 import { startTestHub } from './hub.js';
 import { workerUnavailableReason } from './worker-preconditions.js';
 
-const repoRoot = join(hubRoot, '..');
-
 /** Worker executable under test. */
 export const WORKER_BIN = process.env.SIMPLEX_WORKER_BIN
-    ?? join(repoRoot, 'build', 'bin', 'simplex_worker');
+    ?? resolve(hubRoot, defaultConfig().worker.bin);
 
 /** The default role prompt, which the worker reads beside its own executable. */
 export const PROMPT_FILE = join(dirname(WORKER_BIN), 'prompts', 'default.yaml');

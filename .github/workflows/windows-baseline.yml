@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   baseline:
-    name: MSVC worker, native CLI and runtime tests (Debug and Release)
+    name: MSVC worker, native CLI and local Hub
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -38,3 +38,25 @@ jobs:
 
       - name: Configure, build and test both configurations
         run: .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration Debug,Release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: hub/package-lock.json
+
+      - name: Build Hub and test local supervision with the staged Release worker
+        working-directory: hub
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'Simplex Hub worker'
+          cmake --install ../build-windows-msvc-release --config Release --prefix $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_WORKER_BIN = Join-Path $stage 'bin/simplex_worker.exe'
+          $env:SIMPLEX_E2E_REQUIRED = '1'
+          npm.cmd ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js

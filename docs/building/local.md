@@ -63,9 +63,21 @@ cmake --install build-windows-msvc-release --config Release --prefix $stage
 Move the whole installation together. Its `bin/` directory contains the
 runtime DLLs, and the worker finds prompts, schemas and plugins beside the
 executable. An explicit relative `run --config` path resolves from the caller's
-working directory. The remaining worker lifecycle and Hub integration work is
-tracked in [#356](https://github.com/Hazer-BJTU/simplex-cpp/issues/356) and
-[#357](https://github.com/Hazer-BJTU/simplex-cpp/issues/357).
+working directory. To check the local Hub against this installation with Node 24,
+run the following from the repository root:
+
+```powershell
+$env:SIMPLEX_WORKER_BIN = Join-Path $stage 'bin/simplex_worker.exe'
+$env:SIMPLEX_E2E_REQUIRED = '1'
+npm.cmd --prefix hub ci
+npm.cmd --prefix hub run typecheck
+npm.cmd --prefix hub run build
+node --test hub/test/e2e/local-managed-lifecycle.test.js
+```
+
+The test uses loopback services and temporary managed allocations. For a
+deployment, provision a private Hub data directory and select the
+[local launch profile](../reference/launch-profiles.md#local-worker).
 
 ### Linux reference environment
 

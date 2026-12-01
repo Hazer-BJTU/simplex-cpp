@@ -25,6 +25,17 @@ choose a writable allocation root.
 
 ## Paths and ownership
 
+For a local Windows worker, use a drive-qualified or UNC allocation directory
+and `simplex.exe` on PATH or by absolute path. Spaces and Unicode characters
+are passed as literal arguments. Docker and SSH profiles use POSIX paths on
+their targets. On Windows, provision the Hub data directory with a private
+inheritable ACL before startup; the manager checks permissions on worker
+allocations. [PowerShell development setup](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/README.md#windows-local-development)
+
+The Hub flushes each allocation reference before publishing it by rename in
+the same directory. POSIX systems also flush the containing directory. On
+Windows, directory-entry durability after a power loss depends on the filesystem.
+
 | Management field | Required value or default | Location and effect |
 | --- | --- | --- |
 | `target.kind` | Required: `local`, `docker`, or `ssh` | Selects the execution transport for both commands. |

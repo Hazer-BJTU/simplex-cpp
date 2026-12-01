@@ -31,8 +31,10 @@ export const SCENARIOS = ['auto', 'text', 'echo', 'slow', 'error'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** Default command proposed in the `auto` scenario. */
-const DEFAULT_TOOL_COMMAND = "printf 'mock stdout\\n'; printf 'mock stderr\\n' >&2; "
-    + 'touch mock-tool-marker.txt';
+const DEFAULT_TOOL_COMMAND = process.platform === 'win32'
+    ? "[Console]::WriteLine('mock stdout'); [Console]::Error.WriteLine('mock stderr'); "
+        + "[IO.File]::AppendAllText((Join-Path (Get-Location) 'mock-tool-marker.txt'), '')"
+    : "printf 'mock stdout\\n'; printf 'mock stderr\\n' >&2; touch mock-tool-marker.txt";
 
 /** A resolved listen address. */
 export interface MockAddress {

@@ -16,7 +16,7 @@ export function workerUnavailableReason(worker, { required = false } = {}) {
         prerequisites.push(
             ...['compact', 'auto_compact', 'auto_compact_continue'].map(name =>
                 [join(bin, 'prompts', 'operations', `${name}.yaml`), constants.R_OK]),
-            [join(bin, 'plugins', 'llm', 'libllm_deepseek.so'), constants.R_OK],
+            [join(bin, 'plugins', 'llm', process.platform === 'win32' ? 'libllm_deepseek.dll' : 'libllm_deepseek.so'), constants.R_OK],
             ...['poll_process', 'read_process', 'run_command', 'send_process',
                 'spawn_process', 'skill'].map((name) => [
                 join(bin, 'schemas', 'process', `${name}.yaml`), constants.R_OK,
@@ -36,7 +36,7 @@ export function workerUnavailableReason(worker, { required = false } = {}) {
     if (required) {
         // Existence is insufficient: unresolved shared libraries or a damaged
         // executable must fail before node:test can mark the suite skipped.
-        const probe = spawnSync(worker, ['--help'], { encoding: 'utf8', timeout: 10000 });
+        const probe = spawnSync(worker, ['--help'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
         if (probe.error || probe.status !== 0) {
             return `worker cannot start: ${worker}: ${probe.error?.message
                 ?? probe.stderr?.trim() ?? `exit ${probe.status}`}`;

@@ -44,6 +44,14 @@ removal after shutdown. A SQLite store test checks the main database DACL after 
 and reopening. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
+The same manual job stages Release in a path containing spaces, installs the
+locked Hub dependencies on Node 24, typechecks and builds the panel, then runs
+the local launcher and supervisor suites. The required offline Hub/worker
+tests create a managed session through the API, approve a real process tool,
+and verify its SQLite snapshot, restored model conversation and removal. They
+also exercise startup failure, unexpected exit and escalation after a missed
+shutdown. Missing worker binaries, plugins or schemas fail the job.
+
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary
