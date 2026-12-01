@@ -9,7 +9,22 @@ import queue
 import re
 import socketserver
 import struct
+import subprocess
 import threading
+
+
+def manage_request(launcher, request, expected_error=None, *, cwd, env=None):
+    payload = base64.b64encode(json.dumps(request).encode('utf-8')).decode('ascii')
+    result = subprocess.run([launcher, 'manage', '--request', payload], cwd=cwd, env=env,
+                            capture_output=True, encoding='utf-8', timeout=15)
+    assert result.returncode == (1 if expected_error else 0), (result.stdout, result.stderr)
+    reply = json.loads(result.stdout)
+    assert reply['request_id'] == request['request_id'], reply
+    if expected_error:
+        assert not reply['ok'] and reply['error']['code'] == expected_error, reply
+    else:
+        assert reply['ok'], reply
+        return reply['result']
 
 
 def exact(sock, size):
@@ -125,6 +140,8 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.server.observe_request is not None:
+            self.server.observe_request(request)
         if request['messages'][-1]['role'] == 'tool':
             delta, finish = {'role': 'assistant', 'content': 'done'}, 'stop'
         else:
@@ -147,11 +164,12 @@ class Provider(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def worker_services():
+def worker_services(observe_request=None):
     with socketserver.ThreadingTCPServer(('127.0.0.1', 0), WorkerConnection) as router, \
             ThreadingHTTPServer(('127.0.0.1', 0), Provider) as provider:
         router.daemon_threads = True
         router.peers = queue.Queue()
+        provider.observe_request = observe_request
         port = router.server_address[1]
         config = {
             'providers': {'fixture': {'plugin': 'deepseek', 'model': 'fixture',

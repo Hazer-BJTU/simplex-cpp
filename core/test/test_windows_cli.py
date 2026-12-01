@@ -1,6 +1,6 @@
 """Exercise the installed Windows commands outside the build and install directories."""
-import base64
 import ctypes
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+from worker_lifecycle_fixture import manage_request
 
 cmake, build, configuration = sys.argv[1:]
 source = Path(__file__).resolve().parents[2]
@@ -43,16 +45,7 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
     assert run(launcher, "manage", "--version").stdout == run(binary / "simplex_manager.exe", "--version").stdout
     assert "Usage: simplex manage" in run(launcher, "manage", "--help").stdout
 
-    def manage(message, expected_error=None):
-        payload = base64.b64encode(json.dumps(message).encode()).decode()
-        reply = json.loads(run(launcher, "manage", "--request", payload, code=1 if expected_error else 0).stdout)
-        assert reply["request_id"] == message["request_id"], reply
-        if expected_error:
-            assert not reply["ok"] and reply["error"]["code"] == expected_error, reply
-        else:
-            assert reply["ok"], reply
-            return reply["result"]
-
+    manage = partial(manage_request, launcher, cwd=cwd, env=env)
     request = {"version": 1, "request_id": "cli-review", "allocation_id": "cli-review",
                "directory": str(cwd / "allocation 🐈"), "operation": "prepare",
                "configuration": "persistence: {}\n"}

@@ -43,6 +43,10 @@ if(WIN32)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_windows_cli.py"
                 "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>")
         set_tests_properties(windows_native_cli PROPERTIES TIMEOUT 180)
+        add_test(NAME windows_managed_worker_lifecycle
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_managed_worker_lifecycle.py"
+                "$<TARGET_FILE:simplex>")
+        set_tests_properties(windows_managed_worker_lifecycle PROPERTIES TIMEOUT 120)
     endif()
 else()
     configure_file(

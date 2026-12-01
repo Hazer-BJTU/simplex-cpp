@@ -1,0 +1,70 @@
+"""Run a managed worker twice and inspect the model conversation across restart."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from worker_lifecycle_fixture import manage_request, worker_services
+
+
+@contextmanager
+def running_worker(launcher, config_path, session, cwd, peers):
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(
+            [launcher, "run", "--session", session, "--config", config_path],
+            cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+        )
+        try:
+            peer = peers.get(timeout=15)
+            ready = peer.wait("ready")
+            assert ready["session_id"] == session and ready["worker_id"], ready
+            yield peer, ready["worker_id"]
+            peer.stop()
+            assert process.wait(timeout=10) == 0, process.returncode
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            log.seek(0)
+            print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
+
+
+launcher = Path(sys.argv[1]).resolve(strict=True)
+requests = []
+with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
+        worker_services(observe_request=requests.append) as (peers, config):
+    cwd = Path(directory)
+    allocation = cwd / "worker 🐈"
+    session = "managed-lifecycle"
+    config["persistence"] = {"backend": "sqlite", "restore": "if_present"}
+    config["tools"] = {"intrinsic": ["process"]}
+    request = dict(version=1, request_id="prepare", allocation_id="local", directory=str(allocation))
+    prepared = manage_request(launcher, dict(request, operation="prepare", configuration=json.dumps(config)), cwd=cwd)
+    assert prepared["status"] == "ready" and prepared["directory"] == str(allocation), prepared
+    config_path = prepared["config_path"]
+
+    # Only the child can supply the UUID. The user's prompt and the tool
+    # arguments contain its generation code, never the value it produces.
+    spawn = {"executable": sys.executable, "arguments": ["-c", "import uuid; print('child-' + uuid.uuid4().hex)"],
+             "tty": False, "expected_runtime_milliseconds": 5000}
+    with running_worker(launcher, config_path, session, cwd, peers) as (peer, first_worker):
+        output = peer.run("spawn_process", spawn)
+        marker = re.search(r"^child-[0-9a-f]{32}\r?$", output, re.MULTILINE)
+        assert marker and "[[exit_code]]: 0" in output and "[[tty]]: false" in output, output
+        original_tool = requests[-1]["messages"][-1]
+        assert original_tool["role"] == "tool" and original_tool["tool_call_id"], original_tool
+        assert marker.group().strip() in original_tool["content"], original_tool
+    # All requests from the first worker have settled and its process has exited.
+    requests.clear()
+    with running_worker(launcher, config_path, session, cwd, peers) as (peer, second_worker):
+        assert second_worker != first_worker
+        result = peer.run("spawn_process", dict(spawn, arguments=["-c", "print('resumed')"]))
+        assert "[[exit_code]]: 0" in result and "resumed" in result.splitlines(), result
+        messages = requests[0]["messages"]
+        assert messages[-1]["role"] == "user" and "resumed" in json.dumps(messages[-1]["content"]), messages
+        old_tools = [m for m in messages[:-1] if m["role"] == "tool"]
+        assert old_tools == [original_tool], old_tools
