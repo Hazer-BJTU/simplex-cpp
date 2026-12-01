@@ -111,6 +111,7 @@ hub/performance-results/
 /install-local/
 /stage-portable/
 /worker-release/
+/core/test/__pycache__/
 
 # Independent Python PTC interpreter.
 /ptc/.venv/
