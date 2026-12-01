@@ -36,7 +36,11 @@ cleanup. A tool-level session checks input admission and merged output. The
 native CLI suite installs the complete worker, manager and bundled plugins,
 moves the installation to a Unicode path, and starts the real worker from a
 different working directory. It checks the compiled protocol and console
-shutdown. A SQLite store test checks the main database DACL after creation
+shutdown. `windows_managed_worker_lifecycle` drives a real worker through
+`simplex run` using a managed allocation, SQLite and a loopback model. It
+checks inspection and mutation while the worker holds its lease, verifies the
+previous pipe tool result in the first model request after restart, and repeats
+removal after shutdown. A SQLite store test checks the main database DACL after creation
 and reopening. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 

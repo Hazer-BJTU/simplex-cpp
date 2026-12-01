@@ -42,8 +42,13 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     session = "managed-lifecycle"
     config["persistence"] = {"backend": "sqlite", "restore": "if_present"}
     config["tools"] = {"intrinsic": ["process"]}
-    request = dict(version=1, request_id="prepare", allocation_id="local", directory=str(allocation))
-    prepared = manage_request(launcher, dict(request, operation="prepare", configuration=json.dumps(config)), cwd=cwd)
+
+    def manage(operation, expected_error=None, **fields):
+        request = dict(version=1, request_id=operation, allocation_id="local",
+                       directory=str(allocation), operation=operation, **fields)
+        return manage_request(launcher, request, expected_error, cwd=cwd)
+
+    prepared = manage("prepare", configuration=json.dumps(config))
     assert prepared["status"] == "ready" and prepared["directory"] == str(allocation), prepared
     config_path = prepared["config_path"]
 
@@ -52,6 +57,12 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     spawn = {"executable": sys.executable, "arguments": ["-c", "import uuid; print('child-' + uuid.uuid4().hex)"],
              "tty": False, "expected_runtime_milliseconds": 5000}
     with running_worker(launcher, config_path, session, cwd, peers) as (peer, first_worker):
+        inspected = manage("inspect")
+        assert inspected == prepared, inspected
+        # Prepare takes the allocation lease without consulting the legacy
+        # session.lock that also fences remove.
+        manage("prepare", "busy", configuration=json.dumps(config))
+        manage("remove", "busy")
         output = peer.run("spawn_process", spawn)
         marker = re.search(r"^child-[0-9a-f]{32}\r?$", output, re.MULTILINE)
         assert marker and "[[exit_code]]: 0" in output and "[[tty]]: false" in output, output
@@ -68,3 +79,7 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
         assert messages[-1]["role"] == "user" and "resumed" in json.dumps(messages[-1]["content"]), messages
         old_tools = [m for m in messages[:-1] if m["role"] == "tool"]
         assert old_tools == [original_tool], old_tools
+
+    removed = manage("remove")
+    assert removed["status"] == "removed" and not allocation.exists(), removed
+    assert manage("remove") == removed

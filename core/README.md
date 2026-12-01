@@ -258,6 +258,12 @@ suite covers a real worker with tool approval against an offline provider.
 `core_lifecycle_container` uses actual workers to verify session ownership,
 crash recovery with executed children, historical process-ID rejection, and
 shutdown with descendant-held pipes; it is skipped outside Docker.
+`windows_managed_worker_lifecycle` uses the same offline model and event
+fixture with the native CLI. While the worker holds its lease,
+`simplex manage` allows inspection and returns `busy` for prepare and remove.
+After restart, the test checks
+that the first model request contains the previous child's unique output and
+tool call ID. Both runs stop through the worker protocol.
 The Linux test_core_dns fixture blocks an already-running resolver backend
 until explicitly released, covering both timeout and external cancellation.
  A manual real-provider session
