@@ -1,8 +1,10 @@
 /** Target-local management protocol and uncapped asynchronous pipe transport. */
 import { spawn } from 'node:child_process';
+import { posix, win32 } from 'node:path';
 import { TextDecoder } from 'node:util';
+import type { ManagementTarget } from './managed-launcher.ts';
 
-/** Stable storage identity. Paths are POSIX paths on the worker target, not Hub paths. */
+/** Stable storage identity in the target's filesystem. */
 export interface AllocationReference {
     allocationId: string;
     directory: string;
@@ -92,21 +94,48 @@ export class ManagementError extends Error {
     }
 }
 
+/** Remote transports currently run POSIX workers even when the Hub is on Windows. */
+export function targetPaths(target: ManagementTarget) {
+    return target.kind === 'local' && process.platform === 'win32' ? win32 : posix;
+}
+
+export function managedConfigPath(target: ManagementTarget, directory: string): string {
+    return targetPaths(target).join(directory, 'config', 'config.yaml');
+}
+
+function validWindowsDirectory(directory: string): boolean {
+    // Strip the extended-length prefix for validation only. A drive or a
+    // complete UNC share is required; a rooted suffix depends on the cwd.
+    let path = directory.replaceAll('/', '\\');
+    if (path.toUpperCase().startsWith('\\\\?\\UNC\\')) path = '\\\\' + path.slice(8);
+    else if (/^\\\\\?\\[A-Za-z]:\\/.test(path)) path = path.slice(4);
+    let parts: string[];
+    if (/^[A-Za-z]:\\/.test(path)) parts = path.slice(3).split('\\');
+    else if (path.startsWith('\\\\')) {
+        parts = path.slice(2).split('\\');
+        if (parts.length < 3) return false; // server, share, allocation
+    } else return false;
+    return parts.every(part =>
+        part.length > 0 && !/[. ]$|[<>:"|?*\x00-\x1f]/.test(part));
+}
+
 /** Reject malformed identities before transmitting secrets to the configured peer. */
-export function validateAllocation(reference: AllocationReference): void {
+export function validateAllocation(reference: AllocationReference, paths = posix): void {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(reference.allocationId)) {
         throw new TypeError('invalid allocation identity');
     }
     const path = reference.directory;
-    if (!path.startsWith('/') || path === '/' || path.includes('\0')
-        || path.split('/').slice(1).some(part => !part || part === '.' || part === '..')) {
+    const valid = paths === win32 ? validWindowsDirectory(path)
+        : path.startsWith('/') && !path.includes('\0')
+            && path.split('/').slice(1).every(part => part && part !== '.' && part !== '..');
+    if (!valid) {
         throw new TypeError('allocation directory must be a normalized absolute target path');
     }
 }
 
 /** Encode exactly one UTF-8 JSON request for argv; never log the returned string. */
-export function encodeManagementRequest(request: ManagementRequest): string {
-    validateAllocation({ allocationId: request.allocation_id, directory: request.directory });
+export function encodeManagementRequest(request: ManagementRequest, paths = posix): string {
+    validateAllocation({ allocationId: request.allocation_id, directory: request.directory }, paths);
     if (request.version !== 1 || !/^[A-Za-z0-9_-]{1,128}$/.test(request.request_id)) {
         throw new TypeError('invalid management request identity or version');
     }
@@ -172,6 +201,7 @@ export async function executeManagement(
                 env: { ...process.env, ...invocation.env },
                 stdio: ['ignore', 'pipe', 'pipe'],
                 shell: false,
+                windowsHide: true,
             });
         } catch {
             reject(new ManagementError('transport', 'spawn_failed'));

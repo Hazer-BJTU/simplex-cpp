@@ -1,4 +1,4 @@
-import { ManagementError } from './management.ts';
+import { ManagementError, managedConfigPath, targetPaths } from './management.ts';
 /**
  * @file worker process supervision.
  *
@@ -28,7 +28,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync }
     from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { LineSplitter, RingBuffer } from '../util/ring.ts';
 import type { SplitLine } from '../util/ring.ts';
 import { logPreview } from '../util/log-preview.ts';
@@ -374,7 +374,7 @@ export class WorkerSupervisor {
     /** Target configuration reference when managed; legacy Hub-local path otherwise. */
     configPathFor(sessionId: string): string {
         const record = readManagedSession(this.config, sessionId);
-        return record ? `${record.reference.directory}/config/config.yaml` : workerConfigPath(this.config, sessionId);
+        return record ? managedConfigPath(record.launcher.target, record.reference.directory) : workerConfigPath(this.config, sessionId);
     }
 
     /** Installed by the family coordinator; freezes admission before any await. */
@@ -462,7 +462,7 @@ export class WorkerSupervisor {
                 }
                 const policy: ManagementPolicy = saved?.launch.management ?? {
                     ...managed!.launcher,
-                    root: dirname(managed!.reference.directory),
+                    root: targetPaths(managed!.launcher.target).dirname(managed!.reference.directory),
                     timeoutMs: managed!.timeoutMs,
                 };
                 if (policy.target.kind === 'docker') {
@@ -493,13 +493,13 @@ export class WorkerSupervisor {
                     // Clean-fork captures the same manager policy even when
                     // the API request selected no configuration-library files.
                     startupLaunch = { launcher: launchConfig.launcher, management: {
-                        ...managed.launcher, root: dirname(managed.reference.directory),
+                        ...managed.launcher, root: targetPaths(managed.launcher.target).dirname(managed.reference.directory),
                         timeoutMs: managed.timeoutMs,
                     } };
                 }
                 applyConfigurationSpec(spec, document);
                 rendered = { spec, document };
-                configPath = `${managed.reference.directory}/config/config.yaml`;
+                configPath = managedConfigPath(managed.launcher.target, managed.reference.directory);
             } else {
                 rendered = prepareSessionConfig({
                     config: launchConfig,
@@ -1101,7 +1101,7 @@ export class WorkerSupervisor {
         session.closing = true;
         if (!session.process && managed.launcher.target.kind !== 'local') {
             const invocation = new ManagedLauncher(managed.launcher).buildWorkerInvocation(
-                managed.reference, `${managed.reference.directory}/config/config.yaml`, ['--session', session.id]);
+                managed.reference, managedConfigPath(managed.launcher.target, managed.reference.directory), ['--session', session.id]);
             this.adopt(session, { ...invocation, pid: null, pid_start_time: null });
         }
     }

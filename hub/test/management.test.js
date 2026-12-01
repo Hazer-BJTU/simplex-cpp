@@ -2,18 +2,20 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { ManagedLauncher } from '../src/launch/managed-launcher.ts';
+import { separateLocalRoot } from '../src/launch/managed-sessions.ts';
 import {
-    encodeManagementRequest, executeManagement, ManagementError,
+    encodeManagementRequest, executeManagement, ManagementError, validateAllocation,
 } from '../src/launch/management.ts';
 
 const reference = { allocationId: 'demo-1', directory: '/target only/allocations/demo-1' };
 const request = { version: 1, request_id: 'request-1', allocation_id: reference.allocationId,
     directory: reference.directory, operation: 'inspect' };
 const success = { version: 1, request_id: request.request_id, ok: true, result: { status: 'ready' } };
+const local = { ...reference, directory: join(tmpdir(), 'target only', reference.allocationId) };
 const base = { executable: '/opt/simplex install/bin/simplex', cwd: tmpdir(), env: { FIXTURE: 'value' } };
 
 function child(code, args = []) {
@@ -36,18 +38,20 @@ async function rejects(invocation, kind, code) {
 
 test('management local command encodes Unicode source verbatim, without resolving target paths', () => {
     const launcher = new ManagedLauncher({ ...base, target: { kind: 'local' } });
-    const input = { ...request, operation: 'prepare', configuration: '# 注释\nunknown: "秘密"\n' };
+    const input = { ...request, directory: local.directory, operation: 'prepare', configuration: '# 注释\nunknown: "秘密"\n' };
     const invocation = launcher.buildManagementInvocation(input);
     assert.equal(invocation.command, base.executable);
     assert.equal(invocation.cwd, base.cwd);
     assert.deepEqual(invocation.args.slice(0, 2), ['manage', '--request']);
     assert.deepEqual(JSON.parse(Buffer.from(invocation.args[2], 'base64').toString('utf8')), input);
-    assert.deepEqual(launcher.buildWorkerInvocation(reference, `${reference.directory}/config/config.yaml`,
+    const config = join(local.directory, 'config', 'config.yaml');
+    assert.deepEqual(launcher.buildWorkerInvocation(local, config,
         ['--session', 'demo', '--threads', '2']).args,
-    ['run', '--config', `${reference.directory}/config/config.yaml`, '--session', 'demo', '--threads', '2']);
+    ['run', '--config', config, '--session', 'demo', '--threads', '2']);
 });
 
-test('SSH uses no PTY and POSIX quoting preserves each argument without executing metacharacters', () => {
+test('SSH uses no PTY and POSIX quoting preserves each argument without executing metacharacters',
+    { skip: process.platform === 'win32' && 'requires /bin/sh' }, () => {
     const executable = "/remote/it's a path/$(touch SHOULD_NOT_EXIST)/simplex";
     const options = { ...base, executable,
         target: { kind: 'ssh', command: 'ssh', args: ['-p', '2222', '-i', '/keys/id', '-tt'], host: 'user@remote' } };
@@ -92,9 +96,33 @@ test('invalid allocation identities, non-normalized paths and unsafe destination
     const launcher = new ManagedLauncher({ ...base, target: { kind: 'local' } });
     assert.throws(() => launcher.buildWorkerInvocation(reference, '/unrelated/config.yaml', []), /allocation/);
     for (const flag of ['--config', '--config=/other', '-c', '-c/other', '--conf=/other']) {
-        assert.throws(() => launcher.buildWorkerInvocation(reference,
-            `${reference.directory}/config/config.yaml`, [flag]), /override/);
+        assert.throws(() => launcher.buildWorkerInvocation(local,
+            join(local.directory, 'config', 'config.yaml'), [flag]), /override/);
     }
+});
+
+test('Windows targets accept complete volumes and preserve the remote POSIX boundary', () => {
+    for (const directory of ['C:/worker space/猫', 'D:\\root\\child', '\\\\server\\share\\child',
+        '\\\\?\\C:\\root\\child', '\\\\?\\UNC\\server\\share\\child']) {
+        assert.doesNotThrow(() => validateAllocation({ ...reference, directory }, win32));
+        assert.throws(() => encodeManagementRequest({ ...request, directory }), /normalized absolute/);
+    }
+    for (const directory of ['C:', 'C:\\', '\\root', '/root', 'C:relative', 'C:\\x\\..\\y', 'C:\\a\\\\b',
+        '\\\\server\\share', '\\\\server\\share\\', '\\\\.\\pipe\\test', '\\\\?\\GLOBALROOT\\Device\\test']) {
+        assert.throws(() => validateAllocation({ ...reference, directory }, win32), /normalized absolute/);
+    }
+});
+
+test('disjoint local roots include missing suffixes on the target filesystem', t => {
+    const base = mkdtempSync(join(tmpdir(), 'managed paths '));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const config = { dataDir: join(base, 'Hub Data') };
+    const check = root => separateLocalRoot(config, { target: { kind: 'local' }, root });
+    for (const path of [config.dataDir, base, join(config.dataDir, 'workers')]) {
+        assert.throws(() => check(path), /separate/);
+    }
+    if (process.platform === 'win32') assert.throws(() => check(join(base, 'HUB DATA', 'workers')), /separate/);
+    assert.doesNotThrow(() => check(join(base, 'Hub Data-workers')));
 });
 
 test('large stdout and stderr are drained concurrently, without exec maxBuffer limits', async () => {
@@ -130,7 +158,7 @@ test('UTF-8 split across pipe chunks is decoded only after complete collection',
 test('success is not accepted until process exit, including success followed by a failed exit', async () => {
     await rejects(emits(success, 7), 'transport', 'nonzero_exit');
     await rejects(child(`process.stdout.write(${JSON.stringify(JSON.stringify(success))}); process.kill(process.pid, 'SIGTERM');`),
-        'transport', 'terminated');
+        'transport', process.platform === 'win32' ? 'nonzero_exit' : 'terminated');
 });
 
 test('partial, additional and malformed responses cannot turn into empty state or successful deletion', async () => {
@@ -177,7 +205,8 @@ test('lost mutation reply is uncertain, retains published data, and is never ret
     assert.equal(readFileSync(marker, 'utf8'), 'published\n');
 });
 
-test('manage facade invokes simplex manage exactly once with complete operation and reference', async t => {
+test('manage facade invokes simplex manage exactly once with complete operation and reference',
+    { skip: process.platform === 'win32' && 'uses a POSIX shebang executable' }, async t => {
     const directory = mkdtempSync(join(tmpdir(), 'simplex-management-'));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const executable = join(directory, 'simplex');
@@ -196,7 +225,8 @@ test('manage facade invokes simplex manage exactly once with complete operation 
         operation: 'capture_startup', lifecycle_id: 'life-1', expected_revision: 3 });
 });
 
-test('SSH and Docker adapters execute through configured transport, retaining full target-only state', async t => {
+test('SSH and Docker adapters execute through configured transport, retaining full target-only state',
+    { skip: process.platform === 'win32' && 'transport fixtures use shebangs and /bin/sh' }, async t => {
     const directory = mkdtempSync(join(tmpdir(), 'simplex-management-'));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const executable = join(directory, 'simplex');

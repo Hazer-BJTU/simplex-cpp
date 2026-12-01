@@ -4,7 +4,7 @@
  * Session supervision switches to it only with durable allocation/lifecycle
  * ownership; legacy launchers remain unchanged until that integration lands.
  */
-import { encodeManagementRequest, executeManagement, validateAllocation } from './management.ts';
+import { encodeManagementRequest, executeManagement, managedConfigPath, targetPaths, validateAllocation } from './management.ts';
 import type {
     AllocationReference, ManagementInvocation, ManagementOperation, ManagementReply,
     ManagementRequest,
@@ -190,7 +190,7 @@ export class ManagedLauncher {
 
     /** Build a management command without inspecting any target file on the Hub. */
     buildManagementInvocation(request: ManagementRequest): ManagementInvocation {
-        return this.invocation(['manage', '--request', encodeManagementRequest(request)]);
+        return this.invocation(['manage', '--request', encodeManagementRequest(request, targetPaths(this.options.target))]);
     }
 
     /** Execute one request; callers retain the reference/request identity for reconciliation. */
@@ -213,8 +213,8 @@ export class ManagedLauncher {
      * captures the prepared allocation before using this invocation.
      */
     buildWorkerInvocation(reference: AllocationReference, configPath: string, args: string[]): ManagementInvocation {
-        validateAllocation(reference);
-        if (configPath !== `${reference.directory}/config/config.yaml`) {
+        validateAllocation(reference, targetPaths(this.options.target));
+        if (configPath !== managedConfigPath(this.options.target, reference.directory)) {
             throw new TypeError('worker configuration does not belong to the allocation');
         }
         if (args.some(arg => arg.includes('\0') || arg.startsWith('-c')

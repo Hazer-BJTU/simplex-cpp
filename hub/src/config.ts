@@ -172,7 +172,8 @@ export function defaultConfig(): HubConfig {
         // is an approval authority (docs/core/worker-protocol.md).
         panel: { token: '' },
         worker: {
-            bin: '../build/bin/simplex_worker',
+            bin: process.platform === 'win32'
+                ? '../build-windows-msvc/bin/simplex_worker.exe' : '../build/bin/simplex_worker',
             args: [],
             threads: 1,
             // Empty means "derive it from the listener": loopback, or the host

@@ -1,11 +1,11 @@
 /** Durable Hub-side references to manager-owned target allocations. */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, openSync, closeSync, fsyncSync, writeFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, resolve, sep, isAbsolute } from 'node:path';
+import { dirname, join, resolve, relative, sep, isAbsolute } from 'node:path';
 import { mutationNamespace, serializeMutation, retryManagerBusy } from './managed-mutations.ts';
 import { ManagedLauncher, normalizeDockerPreflight } from './managed-launcher.ts';
 import type { ManagedLauncherOptions } from './managed-launcher.ts';
-import { ManagementError, validateAllocation } from './management.ts';
+import { ManagementError, managedConfigPath, targetPaths, validateAllocation } from './management.ts';
 import type { AllocationReference, ManagementOperation, ForkSource } from './management.ts';
 import { sessionDir } from './config-render.ts';
 import type { HubConfig } from '../config.ts';
@@ -29,7 +29,7 @@ export function defaultLocalRoot(config: Pick<HubConfig, 'dataDir'>): string {
 export function defaultLocalManagement(config: HubConfig, env: Record<string, string>): ManagementPolicy {
     return managementPolicy({
         target: { kind: 'local' },
-        executable: join(dirname(config.worker.bin), 'simplex'),
+        executable: join(dirname(config.worker.bin), process.platform === 'win32' ? 'simplex.exe' : 'simplex'),
         cwd: resolve(config.launcher.cwd || process.cwd()),
         env,
         root: defaultLocalRoot(config),
@@ -78,7 +78,9 @@ export function managementPolicy(value: unknown): ManagementPolicy {
         // after a Hub restart or an edit to the source library file.
         policy.target.preflight = normalizeDockerPreflight(policy.target.preflight);
     }
-    validateAllocation({ allocationId: 'validation', directory: policy.root });
+    const paths = targetPaths(policy.target);
+    validateAllocation({ allocationId: 'validation', directory: policy.root }, paths);
+    policy.root = paths.normalize(policy.root);
     if (!isAbsolute(policy.cwd)) throw new Error('management.cwd must be an absolute Hub-local directory');
     if (policy.timeoutMs !== undefined && (!Number.isSafeInteger(policy.timeoutMs)
         || policy.timeoutMs < 1 || policy.timeoutMs > 2147483647)) throw new Error('invalid management.timeoutMs');
@@ -92,10 +94,11 @@ function canonical(path: string): string {
     const suffix: string[] = [];
     while (!existsSync(existing)) {
         const parent = dirname(existing);
+        if (parent === existing) throw new Error('management.root has an inaccessible filesystem root');
         suffix.unshift(existing.slice(parent.length).replace(/^[/\\]/, ''));
         existing = parent;
     }
-    return join(realpathSync(existing), ...suffix);
+    return join(realpathSync.native(existing), ...suffix);
 }
 
 /** Local managed roots must not contain, or be contained by, the Hub data tree. */
@@ -103,7 +106,11 @@ export function separateLocalRoot(config: Pick<HubConfig, 'dataDir'>, policy: Ma
     if (policy.target.kind !== 'local') return;
     const hub = canonical(config.dataDir);
     const root = canonical(policy.root);
-    if (root === hub || root.startsWith(`${hub}${sep}`) || hub.startsWith(`${root}${sep}`)) {
+    const outside = (from: string, to: string) => {
+        const path = relative(from, to);
+        return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path);
+    };
+    if (!outside(hub, root) || !outside(root, hub)) {
         throw new Error('management.root must be outside and separate from Hub dataDir');
     }
 }
@@ -126,8 +133,10 @@ export function readManagedSession(config: Pick<HubConfig, 'dataDir'>, id: strin
         || typeof value.removing !== 'boolean' || !Number.isSafeInteger(value.timeoutMs)
         || (value.timeoutMs as number) < 1 || (value.timeoutMs as number) > 2147483647) throw new Error('invalid managed session reference');
     const record = value as unknown as ManagedSessionRecord;
-    validateAllocation(record.reference);
-    const policy = managementPolicy({ ...record.launcher, root: dirname(record.reference.directory) });
+    if (!mapping(value.launcher.target)) throw new Error('invalid managed session target');
+    const paths = targetPaths(record.launcher.target);
+    validateAllocation(record.reference, paths);
+    const policy = managementPolicy({ ...record.launcher, root: paths.dirname(record.reference.directory) });
     separateLocalRoot(config, policy);
     if (record.lifecycle && (typeof record.lifecycle.id !== 'string'
         || !/^[A-Za-z0-9_-]{1,128}$/.test(record.lifecycle.id)
@@ -143,7 +152,7 @@ export function readManagedSession(config: Pick<HubConfig, 'dataDir'>, id: strin
             || !Number.isSafeInteger(source.revision) || (source.revision as number) < 1) {
             throw new Error('invalid managed fork source');
         }
-        validateAllocation({ allocationId: source.allocation_id, directory: source.directory });
+        validateAllocation({ allocationId: source.allocation_id, directory: source.directory }, paths);
     }
     return record;
 }
@@ -157,9 +166,13 @@ function publish(config: Pick<HubConfig, 'dataDir'>, id: string, record: Managed
         try { writeFileSync(fd, JSON.stringify(record)); fsyncSync(fd); }
         finally { closeSync(fd); }
         renameSync(temporary, path);
-        const directory = openSync(dirname(path), 'r');
-        try { fsyncSync(directory); }
-        finally { closeSync(directory); }
+        // Node cannot open a Windows directory for fsync. File contents have
+        // already been flushed and the same-directory rename publishes them.
+        if (process.platform !== 'win32') {
+            const directory = openSync(dirname(path), 'r');
+            try { fsyncSync(directory); }
+            finally { closeSync(directory); }
+        }
     } finally { rmSync(temporary, { force: true }); }
 }
 
@@ -180,7 +193,7 @@ export function bindManagedSession(config: HubConfig, id: string, policy: Manage
     const allocationId = randomUUID();
     const { root, timeoutMs = 30000, ...launcher } = policy;
     const record: ManagedSessionRecord = { version: 1, reference: {
-        allocationId, directory: `${root}/${allocationId}`,
+        allocationId, directory: targetPaths(launcher.target).join(root, allocationId),
     }, launcher, configuration, timeoutMs, removing: false, ...(forkSource ? { forkSource } : {}) };
     publish(config, id, record);
     return record;
@@ -202,7 +215,7 @@ function mutate<T>(record: ManagedSessionRecord, task: (invoke: (operation: Mana
 /** Validate operation-specific identity; correlated envelopes alone cannot authorize paths. */
 function description(record: ManagedSessionRecord, value: Record<string, unknown>, status: string): void {
     if (value.allocation_id !== record.reference.allocationId || value.directory !== record.reference.directory
-        || value.config_path !== `${record.reference.directory}/config/config.yaml` || value.status !== status
+        || value.config_path !== managedConfigPath(record.launcher.target, record.reference.directory) || value.status !== status
         || !Number.isSafeInteger(value.revision) || (value.revision as number) < 1) {
         throw new Error('manager returned an invalid allocation description; outcome is unknown');
     }
