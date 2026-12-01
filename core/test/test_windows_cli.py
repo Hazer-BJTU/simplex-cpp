@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from worker_lifecycle_fixture import manage_request
+from worker_lifecycle_fixture import manage_request, worker_test_environment
 
 cmake, build, configuration = sys.argv[1:]
 source = Path(__file__).resolve().parents[2]
@@ -27,11 +27,8 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
     launcher = binary / "simplex.exe"
     cwd = root / "caller"
     cwd.mkdir()
-    env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"),
-               PYTHONUTF8="1")
-    for key in list(env):
-        if key.startswith("SIMPLEX_") and key.endswith("_SCHEMA_DIR"):
-            del env[key]
+    env = worker_test_environment()
+    env.update(PATH=str(Path(os.environ["SystemRoot"]) / "System32"), PYTHONUTF8="1")
 
     def run(*args, code=0):
         result = subprocess.run(args, cwd=cwd, env=env, capture_output=True,

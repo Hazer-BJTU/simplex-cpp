@@ -13,6 +13,11 @@ import subprocess
 import threading
 
 
+def worker_test_environment():
+    return {key: value for key, value in os.environ.items()
+            if not (key.startswith('SIMPLEX_') and key.endswith('_SCHEMA_DIR'))}
+
+
 def manage_request(launcher, request, expected_error=None, *, cwd, env=None):
     payload = base64.b64encode(json.dumps(request).encode('utf-8')).decode('ascii')
     result = subprocess.run([launcher, 'manage', '--request', payload], cwd=cwd, env=env,

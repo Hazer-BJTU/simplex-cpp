@@ -7,15 +7,15 @@ import subprocess
 import sys
 import tempfile
 
-from worker_lifecycle_fixture import manage_request, worker_services
+from worker_lifecycle_fixture import manage_request, worker_services, worker_test_environment
 
 
 @contextmanager
-def running_worker(launcher, config_path, session, cwd, peers):
+def running_worker(launcher, config_path, session, cwd, peers, env):
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen(
             [launcher, "run", "--session", session, "--config", config_path],
-            cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+            cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
         )
         try:
             peer = peers.get(timeout=15)
@@ -38,6 +38,7 @@ requests = []
 with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
         worker_services(observe_request=requests.append) as (peers, config):
     cwd = Path(directory)
+    env = worker_test_environment()
     allocation = cwd / "worker 🐈"
     session = "managed-lifecycle"
     config["persistence"] = {"backend": "sqlite", "restore": "if_present"}
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     def manage(operation, expected_error=None, **fields):
         request = dict(version=1, request_id=operation, allocation_id="local",
                        directory=str(allocation), operation=operation, **fields)
-        return manage_request(launcher, request, expected_error, cwd=cwd)
+        return manage_request(launcher, request, expected_error, cwd=cwd, env=env)
 
     prepared = manage("prepare", configuration=json.dumps(config))
     assert prepared["status"] == "ready" and prepared["directory"] == str(allocation), prepared
@@ -56,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     # arguments contain its generation code, never the value it produces.
     spawn = {"executable": sys.executable, "arguments": ["-c", "import uuid; print('child-' + uuid.uuid4().hex)"],
              "tty": False, "expected_runtime_milliseconds": 5000}
-    with running_worker(launcher, config_path, session, cwd, peers) as (peer, first_worker):
+    with running_worker(launcher, config_path, session, cwd, peers, env) as (peer, first_worker):
         inspected = manage("inspect")
         assert inspected == prepared, inspected
         # Prepare takes the allocation lease without consulting the legacy
@@ -85,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     assert token in saved_result["output"]["raw"], saved_result["output"]
     # All requests from the first worker have settled and its process has exited.
     requests.clear()
-    with running_worker(launcher, config_path, session, cwd, peers) as (peer, second_worker):
+    with running_worker(launcher, config_path, session, cwd, peers, env) as (peer, second_worker):
         assert second_worker != first_worker
         result = peer.run("spawn_process", dict(spawn, arguments=["-c", "print('resumed')"]))
         assert "[[exit_code]]: 0" in result and "resumed" in result.splitlines(), result
