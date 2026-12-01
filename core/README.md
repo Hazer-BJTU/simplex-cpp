@@ -261,9 +261,10 @@ shutdown with descendant-held pipes; it is skipped outside Docker.
 `windows_managed_worker_lifecycle` uses the same offline model and event
 fixture with the native CLI. While the worker holds its lease,
 `simplex manage` allows inspection and returns `busy` for prepare and remove.
-After restart, the test checks
-that the first model request contains the previous child's unique output and
-tool call ID. Both runs stop through the worker protocol.
+Between runs, `simplex manage read_state` verifies that the allocation's SQLite
+state contains the child's unique output and tool call ID. After restart, the
+first model request must include the original assistant call immediately
+followed by its matching tool result. Both runs stop through the worker protocol.
 The Linux test_core_dns fixture blocks an already-running resolver backend
 until explicitly released, covering both timeout and external cancellation.
  A manual real-provider session

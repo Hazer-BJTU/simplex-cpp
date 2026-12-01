@@ -66,9 +66,23 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
         output = peer.run("spawn_process", spawn)
         marker = re.search(r"^child-[0-9a-f]{32}\r?$", output, re.MULTILINE)
         assert marker and "[[exit_code]]: 0" in output and "[[tty]]: false" in output, output
-        original_tool = requests[-1]["messages"][-1]
-        assert original_tool["role"] == "tool" and original_tool["tool_call_id"], original_tool
-        assert marker.group().strip() in original_tool["content"], original_tool
+        token = marker.group().strip()
+        original_exchange = requests[-1]["messages"][-2:]
+        assistant, tool = original_exchange
+        assert assistant["role"] == "assistant" and tool["role"] == "tool", original_exchange
+        call, = assistant["tool_calls"]
+        assert call["function"]["name"] == "spawn_process" and call["id"], call
+        assert tool["tool_call_id"] == call["id"] and token in tool["content"], tool
+
+    snapshot = manage("read_state")
+    assert snapshot["backend"] == "sqlite", snapshot["backend"]
+    state = snapshot["state"]
+    assert state and state["meta"]["session_id"] == session, state
+    turn, = state["turns"]
+    saved_result, = [item["invoke_return"] for step in turn["agent_loop_step"]
+                     for item in step.get("invoke_returns", [])]
+    assert saved_result["query"]["id"] == call["id"], saved_result["query"]
+    assert token in saved_result["output"]["raw"], saved_result["output"]
     # All requests from the first worker have settled and its process has exited.
     requests.clear()
     with running_worker(launcher, config_path, session, cwd, peers) as (peer, second_worker):
@@ -77,8 +91,11 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
         assert "[[exit_code]]: 0" in result and "resumed" in result.splitlines(), result
         messages = requests[0]["messages"]
         assert messages[-1]["role"] == "user" and "resumed" in json.dumps(messages[-1]["content"]), messages
-        old_tools = [m for m in messages[:-1] if m["role"] == "tool"]
-        assert old_tools == [original_tool], old_tools
+        positions = [i for i, m in enumerate(messages[:-1]) if m.get("tool_calls") or m["role"] == "tool"]
+        assert len(positions) == 2, messages
+        call_index, result_index = positions
+        assert result_index == call_index + 1, messages
+        assert messages[call_index:result_index + 1] == original_exchange, messages
 
     removed = manage("remove")
     assert removed["status"] == "removed" and not allocation.exists(), removed
