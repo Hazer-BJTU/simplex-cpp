@@ -83,3 +83,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:SIMPLEX_WINDOWS_BROWSER = 'chromium'
           node --test --test-concurrency=1 test/persist.test.js test/e2e/hub-recovery.test.js
+
+      - name: Test the installer with the actual Windows archive and emitted Hub CLI
+        working-directory: hub
+        run: |
+          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-worker-package') -Filter '*.tar.gz')
+          if ($archive.Count -ne 1) { throw 'Expected one Windows worker test archive' }
+          $env:SIMPLEX_WINDOWS_TEST_ARCHIVE = $archive[0].FullName
+          $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
+          node --test --test-concurrency=1 test/windows-worker-installer.test.js

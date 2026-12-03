@@ -8,6 +8,10 @@ export const WORKER_PLATFORMS = {
         suffix: 'linux-x86_64-musl',
         description: 'Linux x86_64; bundles the musl loader, OpenSSL and runtime dependencies. No host glibc/OpenSSL required.',
     },
+    'windows-amd64': {
+        suffix: 'windows-x86_64-msvc',
+        description: 'Native Windows x64 with the Microsoft Visual C++ v14 x64 Redistributable. Interactive terminals require Windows 11 24H2 or Server 2025 and the ConPTY APIs.',
+    },
 } as const;
 
 export type WorkerPlatform = keyof typeof WORKER_PLATFORMS;

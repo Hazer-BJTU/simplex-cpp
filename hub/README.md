@@ -128,6 +128,16 @@ export MODEL_API_KEY=your-key
 
 ### Windows local development
 
+For a release containing the Windows archive, use
+`simplex-hub install-worker --platform windows-amd64`. Install the x64
+Visual C++ v14 Redistributable specified by the package. Use `--update-path`
+to prepend the installed `bin` to your user PATH, then open a new terminal.
+`--no-update-path` prints a command for the current PowerShell session.
+Choose an installation directory under a parent you control; keep worker
+state elsewhere. Stop workers before upgrading. After an interrupted install,
+repeat the same command and directory to recover the previous tree. Use
+`--reinstall` to replace an incomplete installation.
+
 Build the x64 worker using the [Windows build instructions](../docs/building/local.md#windows-x64-dependency-build).
 Before starting the Hub, provision its data directory with a private,
 inheritable ACL. The deployment controls this ACL. Session tokens, configuration

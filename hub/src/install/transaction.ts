@@ -1,20 +1,31 @@
 /** Complete-tree replacement with rollback and recovery under a destination lock. */
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { basename, dirname, join, resolve, relative, sep } from 'node:path';
-import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, parse, resolve, relative, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
 import { acquireLock, atomicWrite, exists, syncDirectory } from './files.ts';
+import { windowsDestination, windowsInstall } from './windows.ts';
 
 /** Stop before creating staging files for dangerous or symlinked destinations. */
 export async function destinationPath(input: string, home = homedir()): Promise<string> {
     if (!input || /[\x00-\x1f\x7f]/.test(input)) throw new Error('Installation directory must be a non-empty path without control characters');
-    const requested = resolve(input);
+    const windows = process.platform === 'win32';
+    const requested = resolve(windows ? windowsDestination(input) : input);
     // Resolve existing ancestors, even when the final parent does not yet exist.
     let ancestor = requested;
     const missing: string[] = [];
     while (!(await exists(ancestor))) {
+        if (ancestor === dirname(ancestor)) throw new Error(`Installation volume is unavailable: ${ancestor}`);
         missing.unshift(basename(ancestor));
         ancestor = dirname(ancestor);
+    }
+    if (windows) {
+        if (missing.some(part => /~\d+(?:\.|$)/.test(part))) {
+            throw new Error('Use the long name for a missing Windows installation directory');
+        }
+        for (let dir = ancestor; dir !== dirname(dir); dir = dirname(dir)) {
+            if ((await lstat(dir)).isSymbolicLink()) throw new Error(`Installation directory contains a symlink or junction: ${dir}`);
+        }
     }
     const canonical = resolve(await realpath(ancestor), ...missing);
     if (await exists(requested) && (await lstat(requested)).isSymbolicLink()) {
@@ -23,13 +34,18 @@ export async function destinationPath(input: string, home = homedir()): Promise<
     const actualHome = await realpath(home);
     const within = (child: string, parent: string) => {
         const path = relative(parent, child);
-        return !path || (!path.startsWith(`..${sep}`) && path !== '..' && !path.startsWith(sep));
+        return !path || (!path.startsWith(`..${sep}`) && path !== '..' && !isAbsolute(path));
     };
     const protectedPaths = ['/', '/bin', '/sbin', '/lib', '/lib64', '/usr', '/usr/bin', '/usr/sbin',
         '/usr/lib', '/usr/lib64', '/usr/libexec', '/usr/share', '/usr/local', '/usr/local/bin',
         '/usr/local/sbin', '/usr/local/lib', '/usr/local/share', '/etc', '/var', '/opt', '/tmp',
         '/home', '/root', '/srv', '/dev', '/proc', '/sys', '/run'];
-    if (protectedPaths.includes(canonical) || within(actualHome, canonical) || within(await realpath(process.cwd()), canonical)) {
+    const windowsProtected = windows && (canonical === parse(canonical).root
+        || [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramData, tmpdir()]
+            .some(dir => dir && within(dir, canonical))
+        || (process.env.SystemRoot && within(canonical, process.env.SystemRoot)));
+    if (windowsProtected || (!windows && protectedPaths.includes(canonical))
+        || within(actualHome, canonical) || within(await realpath(process.cwd()), canonical)) {
         throw new Error(`Refusing dangerous installation target: ${canonical}`);
     }
     if (await exists(canonical) && !(await lstat(canonical)).isDirectory()) {
@@ -57,7 +73,8 @@ export class InstallationTransaction {
         this.destination = destination;
         this.warn = warn;
         this.removeObsolete = removeObsolete;
-        const key = createHash('sha256').update(destination).digest('hex').slice(0, 16);
+        const identity = process.platform === 'win32' ? destination.toUpperCase() : destination;
+        const key = createHash('sha256').update(identity).digest('hex').slice(0, 16);
         this.work = join(dirname(destination), `.simplex-install-${key}`);
         this.preparation = join(this.work, `attempt-${randomUUID()}`);
         this.prepared = join(this.preparation, 'prepared');
@@ -68,14 +85,18 @@ export class InstallationTransaction {
     /** Recover under the destination lock; obsolete cleanup failures are warnings, not recovery failures. */
     async open(): Promise<void> {
         await mkdir(dirname(this.destination), { recursive: true });
-        await mkdir(this.work, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'EEXIST') throw error;
-        });
-        const stat = await lstat(this.work);
-        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o022)) {
-            throw new Error(`Installer workspace must be a private owned directory: ${this.work}`);
+        if (process.platform === 'win32') {
+            await windowsInstall('Prepare', this.work);
+        } else {
+            await mkdir(this.work, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== 'EEXIST') throw error;
+            });
+            const stat = await lstat(this.work);
+            if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o022)) {
+                throw new Error(`Installer workspace must be a private owned directory: ${this.work}`);
+            }
+            await chmod(this.work, 0o700);
         }
-        await chmod(this.work, 0o700);
         this.releaseLock = await acquireLock(join(this.work, 'lock'));
         try {
             await this.recover();
@@ -110,13 +131,15 @@ export class InstallationTransaction {
         const prepared = join(recovery, 'prepared');
         if (await exists(backup)) {
             if (!(await lstat(backup)).isDirectory()) throw new Error('Invalid installation backup');
-            await rm(this.destination, { recursive: true, force: true });
+            // A running Windows image may prevent a directory rename. Keep
+            // the whole tree intact for retry instead of deleting it piecemeal.
+            if (await exists(this.destination)) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
             await rename(backup, this.destination);
             await syncDirectory(dirname(this.destination));
             await syncDirectory(recovery);
         } else if (!record.hadDestination && !(await exists(prepared))) {
             // Fresh installation was published but never committed.
-            await rm(this.destination, { recursive: true, force: true });
+            if (await exists(this.destination)) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
             await syncDirectory(dirname(this.destination));
         } else if (record.hadDestination && !(await exists(this.destination))) {
             throw new Error(`Cannot recover installation automatically; inspect ${this.work}`);

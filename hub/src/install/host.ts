@@ -2,6 +2,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
+import { windowsPowerShell } from '../windows-shell.ts';
+import { windowsInstall } from './windows.ts';
 import type { WorkerPlatform } from './platform.ts';
 
 const exec = promisify(execFile);
@@ -16,6 +18,10 @@ export function runtimeEnvironment(): NodeJS.ProcessEnv {
 }
 
 export function validatePlatform(target: WorkerPlatform, platform: string, arch: string, glibc: string | undefined): void {
+    if (target === 'windows-amd64') {
+        if (platform !== 'win32' || arch !== 'x64') throw new Error(`Windows worker releases require Windows x64; this host is ${platform}/${arch}`);
+        return;
+    }
     if (platform !== 'linux' || arch !== 'x64') {
         throw new Error(`Worker releases require Linux x86_64; this host is ${platform}/${arch}`);
     }
@@ -29,6 +35,11 @@ export function validatePlatform(target: WorkerPlatform, platform: string, arch:
 export async function validateHost(target: WorkerPlatform): Promise<void> {
     const header = (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header;
     validatePlatform(target, process.platform, process.arch, header.glibcVersionRuntime);
+    if (target === 'windows-amd64') {
+        await exec(windowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'exit 0'],
+            { windowsHide: true, timeout: 10000 });
+        return;
+    }
     const commands: [string, string[], string][] = [
         ['bash', ['--version'], 'Bash'],
         ['flock', ['--version'], 'util-linux flock'],
@@ -50,6 +61,13 @@ export async function validateHost(target: WorkerPlatform): Promise<void> {
 /** Validate the selected package with its own launch path and dependency policy. */
 export async function smokeCheck(directory: string, target: WorkerPlatform): Promise<void> {
     const options = { timeout: 15_000, maxBuffer: 256 * 1024, env: runtimeEnvironment() };
+    if (target === 'windows-amd64') {
+        try { await windowsInstall('Probe', directory); }
+        catch (error) {
+            throw new Error(`Windows worker startup failed; check the x64 Visual C++ v14 Redistributable and packaged DLLs: ${(error as Error).message}`);
+        }
+        return;
+    }
     try {
         if (target === 'linux-amd64-standard') {
             const { stdout, stderr } = await exec('ldd', [join(directory, 'bin/simplex_worker')], options);

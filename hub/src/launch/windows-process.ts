@@ -4,10 +4,11 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import type { Socket } from 'node:net';
-import { dirname, join, resolve as absolutePath } from 'node:path';
+import { dirname, resolve as absolutePath } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { windowsPowerShell as powershell } from '../windows-shell.ts';
 import type { LauncherInvocation } from './invocation.ts';
 
 const execute = promisify(execFile);
@@ -33,11 +34,6 @@ try {
     if (!$env:SIMPLEX_EXPECTED_START) { $stamp; exit 0 }
     if ($stamp -ceq $env:SIMPLEX_EXPECTED_START) { $p.Kill(); 'sent' }
 } finally { $p.Dispose() }`;
-
-function powershell() {
-    if (!process.env.SystemRoot) throw new Error('missing Windows system directory');
-    return join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-}
 
 function args(script: string) {
     return ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'\n" + script];
