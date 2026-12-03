@@ -47,6 +47,19 @@ test('an exited Windows worker keeps its job cleanup action', async ({ page }) =
     await expect(page.getByRole('menuitem', { name: /Delete session/ })).toBeDisabled();
     await page.getByRole('menuitem', { name: 'Force kill', exact: true }).click();
     await expect(page.getByTestId('session-confirm')).toContainText('remaining processes in its Windows job');
+
+    // Another client starts a worker while the old confirmation is open.
+    const next = { ...runningSession('demo'), lifecycle_id: 'replacement-launch' };
+    await withSession(page, next);
+    await page.request.post(STUB + '/__stub/message', { data: { type: 'session', session: next } });
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await expect(page.getByTestId('session-confirm')).toHaveCount(0);
+    const actions = async () => (await (await page.request.post(STUB + '/__stub/actions')).json()).actions;
+    expect(await actions()).toHaveLength(0);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Force kill', exact: true }).click();
+    await page.getByTestId('session-confirm').getByRole('button', { name: 'Force kill' }).click();
+    await expect.poll(actions).toEqual([{ session: 'demo', action: 'force-kill', payload: { lifecycle_id: 'replacement-launch' } }]);
 });
 
 test('a destructive action says what it will actually do (D27)', async ({ page }) => {

@@ -69,6 +69,7 @@ export const PROCESS_STATE = {
 export type ProcessState = (typeof PROCESS_STATE)[keyof typeof PROCESS_STATE];
 
 export class SessionBusyError extends Error {}
+const staleForceKill = { ok: false, code: 'stale_lifecycle', error: 'the confirmed worker lifecycle is no longer current' } as const;
 const windowsCleanupMessage = 'wait for the previous Windows job to finish or force-kill its process group';
 
 /** Delay between exit checks while waiting for a stop to complete. */
@@ -1088,11 +1089,21 @@ export class WorkerSupervisor {
      * SIGTERM, and by default kills the process group, which also reaches
      * descendants the worker itself would not have promised to terminate.
      */
-    async forceKill(session: Session, options: { processGroup?: boolean } = {}): Promise<StopResult | { ok: false; error: string }> {
+    async forceKill(session: Session, lifecycleId: unknown, options: { processGroup?: boolean } = {}):
+        Promise<StopResult | { ok: false; error: string; code?: 'invalid_lifecycle' | 'stale_lifecycle' }> {
+        if (typeof lifecycleId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(lifecycleId)) {
+            return { ok: false, code: 'invalid_lifecycle', error: 'force-kill requires the confirmed lifecycle_id' };
+        }
+        const target = session.process;
+        const current = () => this.registry.get(session.id) === session && session.lifecycleId === lifecycleId
+            && session.process === target && (!target?.lifecycleId || target.lifecycleId === lifecycleId);
+        if (!current()) return staleForceKill;
         if (this.pending.has(session.id)) return { ok: false, error: 'session management is in progress' };
         if (!session.process) return { ok: false, error: 'no worker process is recorded for this session' };
-        return this.cascade ? this.cascade(session, () => this.forceKillProcess(session, options))
-            : this.forceKillProcess(session, options);
+        const stopSelf = async () => current() ? this.forceKillProcess(session, options)
+            : { ok: false, how: 'stale-lifecycle', forced: false };
+        const result = await (this.cascade ? this.cascade(session, stopSelf) : stopSelf());
+        return result.how === 'stale-lifecycle' ? staleForceKill : result;
     }
 
     async forceKillProcess(
@@ -1192,6 +1203,9 @@ export class WorkerSupervisor {
         }
         const remoteManaged = pending !== null && pending.launcher.target.kind !== 'local';
         if (identity !== 'same' && !remoteManaged && !cleanup && !unconfirmed) return false;
+        // A verified legacy orphan can predate session launch IDs. Allocate
+        // its first control ID without using it as proof of a pending dispatch.
+        if (!session.lifecycleId && !managed && identity === 'same') session.lifecycleId = randomUUID();
         const record = new ProcessRecord({
             sessionId: session.id,
             lifecycleId: boundLifecycle ?? '',

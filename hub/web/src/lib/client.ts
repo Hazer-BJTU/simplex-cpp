@@ -106,7 +106,8 @@ export interface PanelClient {
         questionId: string,
         answer: { text?: string; option_index?: number },
     ): boolean;
-    workerAction(sessionId: SessionId, action: WorkerAction, spec?: SessionSpec): Promise<void>;
+    workerAction(sessionId: SessionId, ...args: [action: Exclude<WorkerAction, 'force-kill'>, spec?: SessionSpec]
+        | [action: 'force-kill', lifecycleId: string]): Promise<void>;
     createSession(sessionId: SessionId, spec?: SessionSpec): Promise<boolean>;
     deleteSession(sessionId: SessionId): Promise<boolean>;
     /** Replace the panel token and reconnect with it. */
@@ -918,11 +919,12 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             }
         },
 
-        async workerAction(sessionId, action, spec) {
+        async workerAction(sessionId, ...args) {
+            const [action, argument] = args;
             try {
                 const result = action === 'force-kill'
-                    ? await rest.forceKill(sessionId)
-                    : await rest.worker(sessionId, action, spec);
+                    ? await rest.forceKill(sessionId, argument)
+                    : await rest.worker(sessionId, action, argument);
                 if (!result.ok) {
                     store.getState().setNotice(
                         'warn', action, ('error' in result ? result.error : undefined)

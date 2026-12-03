@@ -171,8 +171,9 @@ export interface RestOperations {
     'POST /api/sessions/:id/stop': RestOperation<{ id: string }, never, never, { 200: StopResponse }>;
     /** Restart an ordinary worker; a 409 can contain a supervisor refusal. */
     'POST /api/sessions/:id/restart': RestOperation<{ id: string }, never, StartSessionRequest, { 200: SupervisorResult; 409: SupervisorResult }>;
-    /** Operator forced termination; even a 200 result may have ok: false. */
-    'POST /api/sessions/:id/force-kill': RestOperation<{ id: string }, never, never, { 200: StopResponse | { ok: false; error: string } }>;
+    /** Confirmed launch only. Stale confirmations return 409 before any family cleanup. */
+    'POST /api/sessions/:id/force-kill': RestOperation<{ id: string }, never, { lifecycle_id: string },
+        { 200: StopResponse | { ok: false; error: string }; 400: ApiErrorBody; 409: ApiErrorBody }>;
     /** Read retained Hub transcript events, not authoritative worker history. */
     'GET /api/sessions/:id/events': RestOperation<{ id: string }, EventsQuery, never, { 200: EventsResponse }>;
     /** Read a bounded ordinary-worker process-log tail. */

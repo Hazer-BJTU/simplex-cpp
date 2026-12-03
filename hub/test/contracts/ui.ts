@@ -38,6 +38,10 @@ const badPreview: ConfigPreviewResponse = { endpoints: { events: { host: 'host' 
 const badCreate: RestOperations['POST /api/sessions']['body'] = { spec: {} };
 // @ts-expect-error unknown supervisor action
 const badAction: PanelMessage = { type: 'worker', session: 's', action: 'delete' };
+// @ts-expect-error force-kill must identify the confirmed launch on the socket
+const unboundFrame: PanelMessage = { type: 'worker', session: 's', action: 'force-kill' };
+// @ts-expect-error force-kill requires the same launch identity over HTTP
+const unboundPost: RestOperations['POST /api/sessions/:id/force-kill']['body'] = {};
 // @ts-expect-error GET session has no request body
 const badBody: RestOperations['GET /api/sessions/:id']['body'] = {};
 // @ts-expect-error no Node ambient types

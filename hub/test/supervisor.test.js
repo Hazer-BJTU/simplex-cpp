@@ -351,12 +351,12 @@ describe('worker supervisor', () => {
             const stamp = record.pidStartTime;
             record.pidStartTime = '1'; // Simulate a stale persisted incarnation.
             try {
-                assert.equal((await ctx.hub.supervisor.forceKill(session)).ok, false);
+                assert.equal((await ctx.hub.supervisor.forceKill(session, session.lifecycleId)).ok, false);
                 assert.equal(record.processGroupKilled, false);
                 assert.equal(record.child.exitCode, null);
             } finally { record.pidStartTime = stamp; }
         }
-        const killed = await ctx.hub.supervisor.forceKill(session);
+        const killed = await ctx.hub.supervisor.forceKill(session, session.lifecycleId);
         assert.equal(killed.ok, true);
         assert.equal(killed.how, process.platform === 'win32' ? 'windows-process-tree' : 'sigkill-process-group');
         assert.equal(session.process.processGroupKilled, true);
@@ -379,12 +379,12 @@ describe('worker supervisor', () => {
         leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
         t.after(() => leaf.destroy());
         await waitForWorkerLog(session.process.logPath, ['fixture: intermediary exited 0']);
-        assert.equal((await ctx.hub.supervisor.forceKill(session, { processGroup: false })).how, 'windows-terminate');
+        assert.equal((await ctx.hub.supervisor.forceKill(session, session.lifecycleId, { processGroup: false })).how, 'windows-terminate');
         const reply = once(leaf, 'data');
         leaf.write('root exited');
         assert.equal((await reply)[0].toString(), 'root exited');
         assert.equal(session.process.processGroupKilled, false);
-        const killed = await ctx.hub.supervisor.forceKill(session);
+        const killed = await ctx.hub.supervisor.forceKill(session, session.lifecycleId);
         assert.deepEqual(killed, { ok: true, how: 'windows-process-tree', forced: true });
         assert.equal(session.process.processGroupKilled, true);
         await until(() => leaf.destroyed, { label: 'job drained after root exit' });
@@ -413,7 +413,7 @@ describe('worker supervisor', () => {
             const stamp = readProcessStartTime(child.pid);
             assert.ok(stamp);
             assert.equal(ctx.hub.supervisor.adopt(session, { pid: child.pid, pid_start_time: stamp }), true);
-            const stopped = await ctx.hub.supervisor.forceKill(session, { processGroup: false });
+            const stopped = await ctx.hub.supervisor.forceKill(session, session.lifecycleId, { processGroup: false });
             assert.ok(stopped.ok && stopped.forced, JSON.stringify(stopped));
             assert.equal(session.process.state, PROCESS_STATE.exited);
         } finally { child.kill('SIGKILL'); await exited; }

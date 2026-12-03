@@ -11,10 +11,9 @@ for (const result of [
         const rest = createRest({ fetchImpl: async (url, init) => {
             assert.equal(new URL(url).pathname, '/api/sessions/worker%20one/force-kill');
             assert.equal(init.method, 'POST');
-            // This route consumes no launch overrides or request body.
-            assert.equal(init.body, undefined);
+            assert.deepEqual(JSON.parse(init.body), { lifecycle_id: 'viewed-launch' });
             return Response.json(result);
         } });
-        assert.deepEqual(await rest.forceKill('worker one'), result);
+        assert.deepEqual(await rest.forceKill('worker one', 'viewed-launch'), result);
     });
 }

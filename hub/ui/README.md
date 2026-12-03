@@ -52,7 +52,9 @@ error envelope. Status maps describe operation-specific replies, not an
 exhaustive list of possible HTTP failures: authentication, validation, conflict
 and server errors can occur on any authenticated route. Start/restart may return
 `SupervisorResult` with `ok: false` at HTTP 409. Recovery can return a failed stop
-result plus the session at HTTP 409. Force-kill refusals can be HTTP 200 with
+result plus the session at HTTP 409. Force kill requires the `lifecycle_id`
+displayed when the operator confirmed. A stale launch returns HTTP 409,
+and a missing ID returns HTTP 400. Other force-kill refusals can be HTTP 200 with
 `{ ok: false, error }`. Always inspect the body as well as the status. REST error
 codes are open strings; the WebSocket `ERROR_CODES` array is not an exhaustive
 REST list.

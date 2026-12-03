@@ -423,6 +423,8 @@ export interface SubagentDescription {
 
 /** One session, as the panel sees it. */
 export interface SessionDescription {
+    /** Current supervised launch. Capture this ID when asking for force-kill confirmation. */
+    lifecycle_id?: string;
     /** Ordinary/headless session kind; legacy ordinary sessions may omit it. */
     kind?: 'ordinary' | 'headless';
     /** Headless lifecycle summary; not the child's raw event stream. */
@@ -700,10 +702,11 @@ export type PanelMessage =
         /** Target session ID or description according to the message variant. */
         session: SessionId;
         /** Requested operator action or acknowledged command name. */
-        action: 'start' | 'stop' | 'restart' | 'force-kill';
+        action: 'start' | 'stop' | 'restart';
         /** Operator launch/configuration description, distinct from private launcher state. */
         spec?: SessionSpec;
     }
+    | { v?: number; type: 'worker'; session: SessionId; action: 'force-kill'; lifecycle_id: string }
     | {
         /** Panel protocol version; omission retains legacy v1 behavior. */
         v?: number;

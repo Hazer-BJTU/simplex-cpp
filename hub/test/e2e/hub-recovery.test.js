@@ -128,10 +128,36 @@ async function recoveryDeployment(t, backend, launcher, nodeArgs) {
     });
     await boot();
     await request('/api/sessions', 'POST', { session: 'test', spec }, 201);
-    return { registry, allocation, route, snapshot, boot, crash, request, start };
+    return { registry, allocation, route, panelUrl: 'ws://127.0.0.1:' + settings.port + '/panel/ws',
+        snapshot, boot, crash, request, start };
 }
 
 describe('Hub crash recovery', { skip: e2eSkip }, () => {
+    it('rejects old force-kill confirmations on REST and WebSocket while the replacement worker responds', async t => {
+        const d = await recoveryDeployment(t, 'sqlite');
+        const previous = await d.start();
+        assert.equal((await d.request(d.route)).session.lifecycle_id, previous.lifecycle_id);
+        assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+        const current = await d.start();
+        const peer = await connectWorker(d.panelUrl);
+        try {
+            for (const [body, status, code] of [[{}, 400, 'invalid_lifecycle'],
+                [{ lifecycle_id: previous.lifecycle_id }, 409, 'stale_lifecycle']]) {
+                const denied = await d.request(d.route + '/force-kill', 'POST', body, status);
+                assert.equal(denied.error, code);
+                peer.send({ v: 1, type: 'worker', session: 'test', action: 'force-kill', ...body });
+                const error = await peer.waitFor(m => m.type === 'error' && m.result?.code === code);
+                assert.equal(error.error, 'worker_action_failed');
+                assert.equal(error.result.code, code);
+            }
+            const live = (await d.request(d.route)).session;
+            assert.ok(live.connected);
+            assert.equal(live.lifecycle_id, current.lifecycle_id);
+            assert.ok(isSameProcess(live.process.pid, current.pid_start_time));
+            peer.send({ v: 1, type: 'worker', session: 'test', action: 'force-kill', lifecycle_id: live.lifecycle_id });
+            assert.equal((await peer.waitFor(m => m.type === 'accepted' && m.action === 'force-kill')).result.ok, true);
+        } finally { await peer.close(); }
+    });
     it('adopts a live SQLite worker when the Hub dies before saving its new PID', { timeout: 60000 }, async t => {
         const preload = join(import.meta.dirname, '..', 'fixtures', 'interrupt-process-save.cjs');
         const d = await recoveryDeployment(t, 'sqlite', undefined, ['--require', preload]);
@@ -152,7 +178,7 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
         }, { timeout: 30000 });
         assert.equal(live.process.pid, lifecycle.process.pid);
         assert.ok(isSameProcess(live.process.pid, lifecycle.process.pid_start_time));
-        assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, true);
+        assert.equal((await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: live.lifecycle_id })).ok, true);
         assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'completed');
     });
     it('keeps a concurrent snapshot from settling a newer SQLite dispatch', { timeout: 90000 }, async t => {
@@ -191,12 +217,12 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
             if (hasBinding) {
                 assert.equal(restored.process.pid, current.pid);
                 assert.equal(restored.process.state, 'running');
-                assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, true);
+                assert.equal((await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: restored.lifecycle_id })).ok, true);
                 assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'completed');
             } else {
                 assert.equal(restored.process, null);
                 assert.equal((await d.request(d.route + '/start', 'POST', {}, 409)).ok, false);
-                assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, false);
+                assert.equal((await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: restored.lifecycle_id })).ok, false);
             }
         }
     });
@@ -239,7 +265,7 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
             assert.equal(d.snapshot().sessions.find(s => s.id === 'test').process.windows_job, root.windows_job);
             await echo();
             if (cleanup === 'force-kill') {
-                const killed = await d.request(d.route + '/force-kill', 'POST');
+                const killed = await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: root.lifecycle_id });
                 assert.deepEqual(killed, { ok: true, forced: true, how: 'windows-process-tree' });
                 await until(() => leaf.destroyed);
             } else leaf.end();
@@ -247,6 +273,11 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
                 { timeout: 15000, label: 'verified job drain published to panel' });
             const next = await d.start();
             assert.notEqual(next.lifecycle_id, root.lifecycle_id);
+            const stale = await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: root.lifecycle_id }, 409);
+            assert.equal(stale.error, 'stale_lifecycle');
+            assert.equal((await d.request(d.route + '/force-kill', 'POST', {}, 400)).error, 'invalid_lifecycle');
+            assert.ok(isSameProcess(next.pid, next.pid_start_time));
+            assert.equal((await d.request(d.route)).session.lifecycle_id, next.lifecycle_id);
             assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
             await d.request(d.route, 'DELETE');
         });

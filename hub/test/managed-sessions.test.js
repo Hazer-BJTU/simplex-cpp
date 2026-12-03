@@ -216,7 +216,7 @@ test('retained-container target supports snapshots without a shared path and ref
     assert.equal(stopped.body.ok, false, JSON.stringify({ result: stopped.body }));
     assert.equal(stopped.body.how, 'remote-ownership-unconfirmed',
         JSON.stringify({ result: stopped.body }));
-    assert.equal((await ctx.api('/api/sessions/demo/force-kill', 'POST')).body.ok, false);
+    assert.equal((await ctx.api('/api/sessions/demo/force-kill', 'POST', { lifecycle_id: record.lifecycle.id })).body.ok, false);
     const lease = join(ctx.target, `${record.reference.allocationId}.lease`);
     const pid = Number(readFileSync(lease, 'utf8'));
     process.kill(pid, 0);

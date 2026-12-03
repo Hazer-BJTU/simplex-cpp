@@ -62,6 +62,7 @@ interface Pending {
     confirm: string;
     danger: boolean;
 }
+type Confirmation = Pending & { sessionId: string; lifecycleId: string | undefined };
 
 /** Describe the explicit panel action. The configurable group policy applies only to automatic stop escalation. */
 function describe(action: Pending['action'], cleanupPending: boolean): Pending {
@@ -119,12 +120,12 @@ export function SessionHeader() {
     const view = useView(selected);
     const inspectorOpen = usePanel((state) => state.inspectorOpen);
     const setInspectorOpen = usePanel((state) => state.setInspectorOpen);
-    const [pending, setPending] = useState<Pending | null>(null);
+    const [pending, setPending] = useState<Confirmation | null>(null);
     const cancelRef = useRef<HTMLButtonElement>(null);
     // What the open menu asked for, readable from the menu's close handler: the
     // state update has not rendered there yet, and the ref is the only way to
     // know whether the close is a confirmation or a plain dismissal.
-    const asked = useRef<Pending | null>(null);
+    const asked = useRef<Confirmation | null>(null);
     const moreRef = useRef<HTMLButtonElement>(null);
     const confirmRef = useRef<HTMLDivElement>(null);
     // Closing without deciding is always available and never remembers state.
@@ -148,10 +149,11 @@ export function SessionHeader() {
     }, [pending]);
     // A confirmation belongs to the session that asked for it. Switching
     // sessions drops it rather than leaving another session's process on offer.
+    const lifecycleId = session?.lifecycle_id;
     useEffect(() => {
         asked.current = null;
         setPending(null);
-    }, [selected]);
+    }, [selected, lifecycleId]);
 
     if (!selected || !session) return null;
 
@@ -172,13 +174,20 @@ export function SessionHeader() {
         : session.connected ? 'the worker is still attached' : undefined;
 
     function ask(action: Pending['action']): void {
-        const next = describe(action, cleanupPending);
+        if (action === 'force-kill' && !lifecycleId) return;
+        const next = { ...describe(action, cleanupPending), sessionId, lifecycleId };
         asked.current = next;
         setPending(next);
     }
 
-    function run(action: Pending['action']): void {
+    function run(confirmation: Confirmation): void {
         dismiss();
+        if (confirmation.sessionId !== sessionId || confirmation.lifecycleId !== lifecycleId) return;
+        const { action } = confirmation;
+        if (action === 'force-kill') {
+            if (confirmation.lifecycleId) void client.workerAction(sessionId, action, confirmation.lifecycleId);
+            return;
+        }
         if (action === 'delete') {
             void client.deleteSession(sessionId);
             return;
@@ -287,8 +296,8 @@ export function SessionHeader() {
                         <MenuLabel>destructive</MenuLabel>
                         <MenuItem
                             danger
-                            disabled={!state.running && !cleanupPending}
-                            hint={state.running || cleanupPending ? undefined : 'no process is running'}
+                            disabled={!lifecycleId || (!state.running && !cleanupPending)}
+                            hint={state.running || cleanupPending ? (lifecycleId ? undefined : 'no verified launch ID') : 'no process is running'}
                             onSelect={() => ask('force-kill')}
                         >
                             <span className="inline-flex items-center gap-2">
@@ -347,7 +356,7 @@ export function SessionHeader() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => run(pending.action)}
+                                    onClick={() => run(pending)}
                                     className={`rounded px-2 py-1 text-sm font-medium
                                         ${pending.danger
                                             ? 'text-danger hover:bg-danger-soft'

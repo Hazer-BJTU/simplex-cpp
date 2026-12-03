@@ -12,7 +12,7 @@ and the response body for supervisor outcomes.
 
 | Surface | Operations |
 | --- | --- |
-| Sessions and processes | List, create, inspect or delete sessions under `/api/sessions`. Start, stop, restart and force-kill actions are scoped to a session. |
+| Sessions and processes | List, create, inspect or delete sessions under `/api/sessions`. Force kill is bound to one supervised launch. |
 | Display and inspection | Read event/log tails and a saved snapshot by session. Use `POST /api/sessions/:id/answer` for exact answer pages. |
 | Configuration | Read templates and validate, save or preview reusable launch and worker files under `/api/configurations`. |
 | Delegation | Inspect recovery and update headless approval policy. See [Headless subagents](subagents.md). |
@@ -22,6 +22,12 @@ Session descriptions expose the effective `spec.autoCompactThreshold` and
 `spec.maxAutoCompactions` for the worker's automatic compaction policy. Full
 method/path pairs and status-specific request and reply types are available in
 [the REST contract](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/ui/rest.ts).
+
+Capture `session.lifecycle_id` from the displayed session when opening a
+force-kill confirmation. Send `{"lifecycle_id":"<captured ID>"}` to
+`POST /api/sessions/:id/force-kill`. A missing or malformed ID returns 400.
+A superseded launch returns 409 (`stale_lifecycle`). Dismiss the old
+confirmation and ask again for the current launch.
 
 ## Panel WebSocket
 
@@ -39,7 +45,7 @@ a `type` discriminator. The Hub announces its protocol and capabilities in
 | `list_sessions` | — | answers with `sessions` |
 | `create_session` | `session`, optional `spec` | answers with `created`, or `session_exists` / `invalid_session` |
 | `delete_session` | `session` | requests session removal and emits `session_removed` on success |
-| `worker` | `session`, `action`: `start`\|`stop`\|`restart`\|`force-kill`, optional `spec` | answers with `accepted` (carrying the result) or `worker_action_failed` |
+| `worker` | `session`, `action`: `start`\|`stop`\|`restart`\|`force-kill`. Force kill requires the captured `lifecycle_id`. Start and restart accept `spec`. | answers with `accepted` (carrying the result) or `worker_action_failed` |
 | `input` | `session`, `operation?`: `message` \| `continue` \| `compact`, optional `content`, `request_id`, `options` | Omitted `operation` means `message`. `message` requires content; `continue` and `compact` omit it. Validates, sends a payload, answers with `accepted` and `request_id` |
 | `history` | `session`, optional `request_id`, `start`, `step`, `limit` | if the current worker advertises `session-history`, sends a read-only payload; otherwise returns `input_not_sent`. The response arrives as a transient `history` worker event |
 | `signal` | `session`, `operation`: `status`\|`options`\|`cancel`\|`shutdown`, optional `run_id` | answers with `accepted` or `signal_not_sent` |

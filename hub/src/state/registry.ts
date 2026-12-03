@@ -473,6 +473,7 @@ export class Session {
         };
         return {
             session_id: this.id,
+            ...(this.lifecycleId ? { lifecycle_id: this.lifecycleId } : {}),
             kind: this.kind,
             ...(this.subagent ? { subagent: { ...this.subagent } } : {}),
             created_at: this.createdAt,
