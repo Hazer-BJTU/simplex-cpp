@@ -16,7 +16,7 @@ if (process.argv.length !== 2) {
 }
 mkdirSync(dist, { recursive: true });
 chmodSync(resolve(dist, 'bin', 'simplex-hub.js'), 0o755);
-for (const resource of ['schemas', 'web/dist']) {
+for (const resource of ['schemas', 'web/dist', 'src/launch/windows-job.cs']) {
     const destination = resolve(dist, resource);
     rmSync(destination, { recursive: true, force: true });
     cpSync(resolve(root, resource), destination, { recursive: true });

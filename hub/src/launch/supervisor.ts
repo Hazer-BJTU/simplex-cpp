@@ -25,7 +25,8 @@ import { captureStartup, resolvedStartupLaunch } from '../subagents/fork.ts';
 import { sessionLaunch, launchEndpoints } from '../configurations/session.ts';
 import { createLauncher } from './launcher.ts';
 import { spawn } from 'node:child_process';
-import { terminateWindowsProcess, windowsProcessStamp, windowsProcessStampSync } from './windows-process.ts';
+import { launchWindowsWorker, terminateWindowsProcess, windowsProcessStamp, windowsProcessStampSync } from './windows-process.ts';
+import type { WindowsWorker } from './windows-process.ts';
 import type { ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync }
     from 'node:fs';
@@ -237,6 +238,7 @@ export class ProcessRecord {
     state: ProcessState;
     pid: number | null;
     pidStartTime: string | null;
+    windowsJob: string | null = null;
     startedAt: string;
     exitedAt: string | null;
     exitCode: number | null;
@@ -621,18 +623,22 @@ export class WorkerSupervisor {
         session.process = record;
 
         let child: ChildProcess;
+        let windows: WindowsWorker | undefined;
         try {
             if (managed) markManagedDispatch(this.config, session.id, managed);
-            child = spawn(invocation.command, invocation.args, {
-                cwd: invocation.cwd,
-                // Startup inherits the worker environment plus launch overrides.
-                env: { ...process.env, ...invocation.env },
-                // A dedicated process group makes an explicit force-kill able
-                // to reach descendants; it is never used implicitly.
-                detached: process.platform !== 'win32',
-                windowsHide: true,
-                stdio: ['ignore', 'pipe', 'pipe'],
-            });
+            if (process.platform === 'win32' && !invocation.pidFile && (!managed || managed.launcher.target.kind === 'local')) {
+                windows = await launchWindowsWorker(invocation, session.lifecycleId);
+                child = windows.owner;
+                record.windowsJob = session.lifecycleId;
+            } else {
+                child = spawn(invocation.command, invocation.args, {
+                    cwd: invocation.cwd,
+                    env: { ...process.env, ...invocation.env },
+                    detached: process.platform !== 'win32',
+                    windowsHide: true,
+                    stdio: ['ignore', 'pipe', 'pipe'],
+                });
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (managed) {
@@ -660,7 +666,8 @@ export class WorkerSupervisor {
             return { ok: false, error: `cannot spawn ${invocation.command}: ${failure.message}`,
                 config: session.spec };
         }
-        record.pid = child.pid;
+        record.pid = windows?.pid ?? child.pid;
+        if (windows) record.pidStartTime = windows.stamp;
         if (process.platform !== 'win32') record.pidStartTime = readProcessStartTime(child.pid);
 
         for (const pipe of [child.stdout, child.stderr]) {
@@ -684,11 +691,12 @@ export class WorkerSupervisor {
             logStream.end();
         };
         child.once('close', closeOutput);
+        if (child.stdout?.closed && child.stderr?.closed) closeOutput();
         child.on('error', (error: Error) => {
             record.error = error.message;
             this.log.error(`session ${session.id}: worker process error: ${error.message}`);
         });
-        child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+        const workerExited = (code: number | null, signal: NodeJS.Signals | null) => {
             if (managed && (managed.launcher.target.kind === 'local' || (code === 0 && signal === null))) {
                 try { completeManagedDispatch(this.config, session.id, managed); }
                 catch { this.log.warn(`session ${session.id}: cannot persist managed command completion; ownership remains unconfirmed`); }
@@ -699,10 +707,12 @@ export class WorkerSupervisor {
             outputTimer = setTimeout(closeOutput, 1000);
             outputTimer.unref();
             this.finish(record, { exitCode: code, signal, closeLog: false });
-        });
+        };
 
         if (record.pid) record.state = PROCESS_STATE.running;
-        if (process.platform === 'win32') {
+        if (windows) void windows.exited.then(code => workerExited(code, null));
+        else child.once('exit', workerExited);
+        if (process.platform === 'win32' && !windows) {
             // Register exit handlers first; querying the creation time must not
             // stall the Hub or resurrect a worker that exited during startup.
             const stamp = await windowsProcessStamp(child.pid);
@@ -747,7 +757,7 @@ export class WorkerSupervisor {
                 await removeManagedSession(this.config, session.id, record);
                 // The retired allocation now rejects delayed workers. Only at
                 // this point may we retire a still-running local transport.
-                (session.process as ProcessRecord | null)?.child?.kill('SIGKILL');
+                if (record.launcher.target.kind !== 'local') (session.process as ProcessRecord | null)?.child?.kill('SIGKILL');
             }
             removeLocal();
         })();
@@ -854,7 +864,7 @@ export class WorkerSupervisor {
     ): boolean {
         if (record.managed && record.managed.launcher.target.kind !== 'local') return false;
         if (process.platform === 'win32') {
-            if (processGroup || record.pidFile || !record.child || record.child.exitCode !== null
+            if (processGroup || record.windowsJob || record.pidFile || !record.child || record.child.exitCode !== null
                 || record.child.signalCode !== null) return false;
             return record.child.kill(signal);
         }
@@ -1014,7 +1024,7 @@ export class WorkerSupervisor {
         const record = session.process as ProcessRecord | null;
         if (!record) return { ok: true, how: 'not-started', forced: false };
         if ((record.state === PROCESS_STATE.exited || record.state === PROCESS_STATE.failed)
-            && (!record.managed || record.managed.launcher.target.kind === 'local')) {
+            && (!record.managed || record.managed.launcher.target.kind === 'local') && !(processGroup && record.windowsJob)) {
             return { ok: true, how: 'already-exited', forced: false };
         }
         if (record.managed && record.managed.launcher.target.kind !== 'local') {
@@ -1035,18 +1045,16 @@ export class WorkerSupervisor {
         // A daemonizing wrapper may have exited before its pid file appears.
         // Only the directly supervised foreground process has a bound identity.
         if (record.pidFile || !record.pid) return { ok: false, how: 'unverified-process', forced: false };
-        let sent: boolean;
-        if (!tree && record.child) {
-            sent = this.signalProcess(record, 'SIGKILL');
-        } else {
-            sent = await terminateWindowsProcess(record.pid, record.pidStartTime, tree);
-        }
-        if (tree && sent) record.processGroupKilled = true;
+        if (tree && !record.windowsJob) return { ok: false, how: 'unverified-process-group', forced: false };
+        const result = !tree && record.child && !record.windowsJob
+            ? (this.signalProcess(record, 'SIGKILL') ? 'sent' : 'unknown')
+            : await terminateWindowsProcess(record.pid, record.pidStartTime, tree ? record.windowsJob! : undefined);
         const exited = await this.waitForExit(record, record.stopPolicy?.sigkillGraceMs ?? this.config.worker.sigkillGraceMs);
-        if (!sent) {
-            if (exited && !tree) return { ok: true, how: 'already-exited', forced: false };
+        if (result !== 'sent') {
+            if (exited && (!tree || result === 'absent')) return { ok: true, how: 'already-exited', forced: false };
             return { ok: false, how: 'termination-unconfirmed', forced: false };
         }
+        if (tree && exited) record.processGroupKilled = true;
         return { ok: exited, how: tree ? 'windows-process-tree' : 'windows-terminate', forced: true };
     }
 
@@ -1117,6 +1125,7 @@ export class WorkerSupervisor {
         record.managed = managed;
         record.pid = typeof entry.pid === 'number' ? entry.pid : null;
         record.pidStartTime = typeof entry.pid_start_time === 'string' ? entry.pid_start_time : null;
+        if (typeof entry.windows_job === 'string' && entry.windows_job === session.lifecycleId) record.windowsJob = entry.windows_job;
         record.startedAt = typeof entry.started_at === 'string' ? entry.started_at : record.startedAt;
         record.state = remoteManaged ? PROCESS_STATE.stopping : PROCESS_STATE.running;
         if (remoteManaged) record.error = 'managed start outcome is unconfirmed';

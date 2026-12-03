@@ -40,12 +40,22 @@ if (argv.includes('--hang')) {
 const ignoreShutdown = argv.includes('--ignore-shutdown');
 const childPort = option('--child-port');
 if (childPort) {
-    spawn(process.execPath, ['-e', `
+    const listener = `
         const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');
-        const timeout = setTimeout(() => socket.destroy(), 30000);
+        socket.on('data', data => socket.write(data));
+        const timeout = setTimeout(() => socket.destroy(), 60000);
         socket.on('close', () => clearTimeout(timeout));
-    `, childPort],
-        { stdio: 'ignore', windowsHide: true });
+    `;
+    if (argv.includes('--through-intermediary')) {
+        const intermediary = spawn(process.execPath, ['-e', `
+            const leaf = require('node:child_process').spawn(process.execPath,
+                ['-e', process.argv[1], process.argv[2]], { detached: true, stdio: 'ignore', windowsHide: true });
+            leaf.unref();
+        `, listener, childPort], { stdio: 'ignore', windowsHide: true });
+        intermediary.on('exit', code => console.log('fixture: intermediary exited ' + code));
+    } else {
+        spawn(process.execPath, ['-e', listener, childPort], { stdio: 'ignore', windowsHide: true });
+    }
 }
 
 if (endpoint) {

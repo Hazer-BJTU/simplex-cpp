@@ -1,67 +1,136 @@
-/** Windows process incarnation checks for the local Hub supervisor. */
-import { execFile, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+/** Local Windows process identity, launch-time job membership, and termination. */
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
+import type { Socket } from 'node:net';
+import { dirname, join, resolve as absolutePath } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import type { LauncherInvocation } from './invocation.ts';
 
 const execute = promisify(execFile);
-const probeTimeoutMs = 5000;
-
-// Keep the process handle open from the creation-time check through termination.
-// Windows cannot recycle its PID while that handle exists. All inputs are
-// passed as data; neither the worker command nor its arguments enter the script.
-const inspectOrStop = `
-$ErrorActionPreference = 'Stop'
+const jobSource = fileURLToPath(new URL('./windows-job.cs', import.meta.url));
+const loadJob = "Add-Type -TypeDefinition ([IO.File]::ReadAllText('" + jobSource.replaceAll("'", "''") + "'))\n";
+const input = "$r = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | ConvertFrom-Json\n";
+const runWorker = input + loadJob + 'exit [SimplexWorkerJob]::Run($r.job,$r.channel,$r.file,$r.arguments,$r.cwd)';
+// Windows PowerShell exits without running its command under DETACHED_PROCESS.
+// A detached Node parent starts it hidden with working standard handles. Its
+// libuv child job also reaps PowerShell if this parent fails.
+const startOwner = `
+const { spawn } = require('node:child_process');
+const child = spawn(process.argv[1], process.argv.slice(2), { windowsHide: true, stdio: 'inherit' });
+child.once('error', () => { process.exitCode = 1; });
+child.once('exit', code => { process.exitCode = code ?? 1; });`;
+const inspect = `
 try { $p = [Diagnostics.Process]::GetProcessById([int]$env:SIMPLEX_INSPECT_PID) }
 catch [ArgumentException] { 'gone'; exit 0 }
 try {
     $null = $p.Handle
     if ($p.HasExited) { 'gone'; exit 0 }
-    $start = $p.StartTime.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
-    if (!$env:SIMPLEX_EXPECTED_START) { $start; exit 0 }
-    if ($env:SIMPLEX_EXPECTED_START -cne $start) { 'gone'; exit 0 }
-    $remaining = [long]$env:SIMPLEX_STOP_DEADLINE - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    if ($remaining -le 0) { exit 1 }
-    if ($env:SIMPLEX_STOP_TREE -eq '1') {
-        $info = [Diagnostics.ProcessStartInfo]::new()
-        $info.FileName = [IO.Path]::Combine([Environment]::SystemDirectory, 'taskkill.exe')
-        $info.Arguments = '/PID ' + $p.Id + ' /T /F'
-        $info.UseShellExecute = $false
-        $info.CreateNoWindow = $true
-        $info.RedirectStandardOutput = $info.RedirectStandardError = $true
-        $killer = [Diagnostics.Process]::Start($info)
-        try {
-            $killer.BeginOutputReadLine()
-            $killer.BeginErrorReadLine()
-            if (!$killer.WaitForExit([int][Math]::Min([long]${probeTimeoutMs}, $remaining))) { exit 1 }
-            if ($killer.ExitCode -ne 0) { exit 1 }
-        } finally {
-            try { if (!$killer.HasExited) { $killer.Kill(); $killer.WaitForExit() } }
-            finally { $killer.Dispose() }
-        }
-    } else { $p.Kill() }
-    'sent'
-} finally { $p.Dispose() }
-`;
+    $stamp = $p.StartTime.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
+    if (!$env:SIMPLEX_EXPECTED_START) { $stamp; exit 0 }
+    if ($stamp -ceq $env:SIMPLEX_EXPECTED_START) { $p.Kill(); 'sent' }
+} finally { $p.Dispose() }`;
 
-function invocation(pid: number, expected = '', tree = false) {
-    const root = process.env.SystemRoot;
-    if (!root || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
-    return {
-        file: join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        args: ['-NoProfile', '-NonInteractive', '-Command', inspectOrStop],
-        options: { windowsHide: true, timeout: probeTimeoutMs, encoding: 'utf8' as const,
-            env: { ...process.env, SIMPLEX_INSPECT_PID: String(pid),
-                SIMPLEX_EXPECTED_START: expected, SIMPLEX_STOP_TREE: tree ? '1' : '0',
-                SIMPLEX_STOP_DEADLINE: String(Date.now() + probeTimeoutMs) } },
-    };
+function powershell() {
+    if (!process.env.SystemRoot) throw new Error('missing Windows system directory');
+    return join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-/** A FILETIME stamp, confirmed absence, or null for an inconclusive probe. */
-export function windowsProcessStampSync(pid: number): string | null {
-    const call = invocation(pid);
-    if (!call) return null;
-    const result = spawnSync(call.file, call.args, call.options);
-    return result.status === 0 ? stamp(result.stdout) : null;
+function args(script: string) {
+    return ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'\n" + script];
+}
+
+function quoteArgument(arg: string): string {
+    if (arg && !/[\s"]/.test(arg)) return arg;
+    return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&') + '"';
+}
+
+export interface WindowsWorker {
+    owner: ChildProcess;
+    pid: number;
+    stamp: string;
+    exited: Promise<number>;
+}
+
+/** The private status pipe carries only the actual worker identity and exit code.
+ * The independently running owner keeps stdout/stderr flowing after Hub loss. */
+export async function launchWindowsWorker(invocation: LauncherInvocation, job: string): Promise<WindowsWorker> {
+    if ([invocation.command, ...invocation.args].some(value => value.includes('\0'))) {
+        throw new TypeError('Windows worker arguments must not contain NUL');
+    }
+    const channel = 'simplex-worker-' + randomUUID();
+    const server = createServer();
+    await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen('\\\\.\\pipe\\' + channel, resolve);
+    });
+    let owner;
+    try {
+        const systemShell = powershell();
+        // A job may outlive the root. Its supervisors must release the worker
+        // directory before the manager can retire or replace that allocation.
+        owner = spawn(process.execPath, ['-e', startOwner, systemShell, ...args(runWorker)], { cwd: dirname(systemShell),
+            env: { ...process.env, ...invocation.env }, detached: true, windowsHide: true,
+            stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (error) { server.close(); throw error; }
+    const child = owner;
+    return new Promise((resolve, reject) => {
+        let socket: Socket | undefined;
+        let diagnostic = 'Windows worker launcher exited before reporting the process identity';
+        let reportExit!: (code: number) => void;
+        const exited = new Promise<number>(done => { reportExit = done; });
+        const cleanup = () => { if (server.listening) server.close(); socket?.destroy(); };
+        const timeout = setTimeout(() => child.kill('SIGKILL'), 15000);
+        const failed = (error: Error) => { clearTimeout(timeout); cleanup(); reject(error); };
+        child.once('error', failed);
+        child.once('close', code => {
+            clearTimeout(timeout);
+            const finish = () => {
+                // A job kill also terminates the owner. Prefer the worker's
+                // status if the final status line and owner exit arrived together.
+                reportExit(code ?? 1);
+                failed(new Error(diagnostic));
+            };
+            if (socket && !socket.closed) socket.once('close', finish);
+            else finish();
+        });
+        server.on('connection', connection => {
+            if (socket) { connection.destroy(); return; }
+            socket = connection;
+            server.close();
+            connection.on('error', () => connection.destroy());
+            const lines = createInterface({ input: connection });
+            lines.on('line', line => {
+                const error = /^error (\d+)$/.exec(line);
+                if (error) {
+                    const reason = error[1] === '2' || error[1] === '3' ? 'ENOENT' : 'Windows could not start the worker';
+                    diagnostic = reason + ' (Win32 error ' + error[1] + ')';
+                }
+                const started = /^started ([1-9]\d*) (\d+)$/.exec(line);
+                if (started?.[2]) {
+                    clearTimeout(timeout);
+                    resolve({ owner: child, pid: Number(started[1]), stamp: started[2], exited });
+                }
+                const end = /^exit (-?\d+)$/.exec(line);
+                if (end) {
+                    reportExit(Number(end[1]));
+                    child.unref();
+                    connection.unref();
+                }
+            });
+        });
+        child.stdin.on('error', () => child.kill('SIGKILL'));
+        child.stdin.end(JSON.stringify({ job, channel, file: invocation.command, cwd: absolutePath(invocation.cwd),
+            arguments: invocation.args.map(quoteArgument).join(' ') }), 'utf8');
+    });
+}
+
+function options(pid: number, expected = '') {
+    return { windowsHide: true, timeout: 5000, encoding: 'utf8' as const,
+        env: { ...process.env, SIMPLEX_INSPECT_PID: String(pid), SIMPLEX_EXPECTED_START: expected } };
 }
 
 function stamp(output: string): string | null {
@@ -69,31 +138,25 @@ function stamp(output: string): string | null {
     return value === 'gone' || /^\d+$/.test(value) ? value : null;
 }
 
+export function windowsProcessStampSync(pid: number): string | null {
+    const result = spawnSync(powershell(), args(inspect), options(pid));
+    return result.status === 0 ? stamp(result.stdout) : null;
+}
+
 export async function windowsProcessStamp(pid: number): Promise<string | null> {
-    const call = invocation(pid);
-    if (!call) return null;
-    try { return stamp((await execute(call.file, call.args, call.options)).stdout); }
+    try { return stamp((await execute(powershell(), args(inspect), options(pid))).stdout); }
     catch { return null; }
 }
 
-export async function terminateWindowsProcess(pid: number, expected: string | null, tree: boolean): Promise<boolean> {
-    if (!expected || !/^\d+$/.test(expected)) return false;
-    const call = invocation(pid, expected, tree);
-    if (!call) return false;
-    // Bound the Hub's wait. Let the helper reap taskkill before releasing the
-    // pinned root handle even if the caller's deadline expires first.
-    const helper = execute(call.file, call.args, { ...call.options, timeout: 0 });
-    const operation = helper.then(result => result.stdout.trim() === 'sent', () => false);
-    let timer: NodeJS.Timeout | undefined;
+export async function terminateWindowsProcess(pid: number, expected: string | null, job?: string): Promise<'sent' | 'absent' | 'unknown'> {
+    if (!expected || !/^\d+$/.test(expected)) return 'unknown';
     try {
-        return await Promise.race([operation, new Promise<boolean>(resolve => {
-            timer = setTimeout(() => {
-                helper.child.unref();
-                helper.child.stdout?.destroy();
-                helper.child.stderr?.destroy();
-                resolve(false);
-            }, probeTimeoutMs);
-            timer.unref();
-        })]);
-    } finally { clearTimeout(timer); }
+        if (job === undefined) return (await execute(powershell(), args(inspect), options(pid, expected))).stdout.trim() === 'sent' ? 'sent' : 'unknown';
+        const stop = loadJob + '[SimplexWorkerJob]::Stop($env:SIMPLEX_JOB,$env:SIMPLEX_INSPECT_PID,$env:SIMPLEX_EXPECTED_START)';
+        const call = options(pid, expected);
+        const result = await execute(powershell(), args(stop), { ...call, timeout: 12000,
+            env: { ...call.env, SIMPLEX_JOB: job } });
+        const resultCode = result.stdout.trim();
+        return resultCode === 'sent' || resultCode === 'absent' ? resultCode : 'unknown';
+    } catch { return 'unknown'; }
 }

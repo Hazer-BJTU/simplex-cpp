@@ -337,11 +337,16 @@ describe('worker supervisor', () => {
         server.listen(0, '127.0.0.1');
         await once(server, 'listening');
         const start = await ctx.hub.supervisor.start(session, {
-            extraArgs: ['--hang', '--ignore-shutdown', '--child-port', String(server.address().port)] });
+            extraArgs: ['--hang', '--ignore-shutdown', '--child-port', String(server.address().port),
+                ...(process.platform === 'win32' ? ['--through-intermediary'] : [])] });
         assert.ok(start.ok, start.error);
         await until(() => descendant, { label: 'fixture descendant connection', timeout: 5000 });
         if (process.platform === 'win32') {
             const record = session.process;
+            await waitForWorkerLog(record.logPath, ['fixture: intermediary exited 0']);
+            const echoed = once(descendant, 'data');
+            descendant.write('still alive');
+            assert.equal((await echoed)[0].toString(), 'still alive');
             const stamp = record.pidStartTime;
             record.pidStartTime = '1'; // Simulate a stale persisted incarnation.
             try {
@@ -355,6 +360,33 @@ describe('worker supervisor', () => {
         assert.equal(killed.how, process.platform === 'win32' ? 'windows-process-tree' : 'sigkill-process-group');
         assert.equal(session.process.processGroupKilled, true);
         await until(() => descendant.destroyed, { label: 'fixture descendant exit' });
+    });
+
+    it('can terminate only the Windows root, then drain its surviving job', { skip: process.platform !== 'win32' }, async t => {
+        const ctx = await startTestHub(supervisorOverrides());
+        hubs.push(ctx);
+        const session = ctx.hub.registry.create('sup-single');
+        const server = createServer();
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const connected = once(server, 'connection');
+        t.after(() => server.close());
+        const started = await ctx.hub.supervisor.start(session, { extraArgs: ['--through-intermediary',
+            '--child-port', String(server.address().port)] });
+        assert.ok(started.ok, started.error);
+        const [leaf] = await connected;
+        leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+        t.after(() => leaf.destroy());
+        await waitForWorkerLog(session.process.logPath, ['fixture: intermediary exited 0']);
+        assert.equal((await ctx.hub.supervisor.forceKill(session, { processGroup: false })).how, 'windows-terminate');
+        const reply = once(leaf, 'data');
+        leaf.write('root exited');
+        assert.equal((await reply)[0].toString(), 'root exited');
+        assert.equal(session.process.processGroupKilled, false);
+        const killed = await ctx.hub.supervisor.forceKill(session);
+        assert.deepEqual(killed, { ok: true, how: 'windows-process-tree', forced: true });
+        assert.equal(session.process.processGroupKilled, true);
+        await until(() => leaf.destroyed, { label: 'job drained after root exit' });
     });
 
     it('records an unexpected exit and starts a responsive replacement', async () => {

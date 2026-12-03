@@ -179,7 +179,7 @@ test('local startup failure, unexpected exit and stop timeout release the manage
             };
             assert.equal(saved().lifecycle.dispatch, 'completed');
             await start();
-            assert.ok(session.process.child.kill('SIGKILL'));
+            assert.ok(process.kill(session.process.pid, 'SIGKILL'));
             await until(() => !session.connected && session.process.state === 'failed');
             assert.equal(saved().lifecycle.dispatch, 'completed');
             await start();

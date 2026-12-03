@@ -1,0 +1,167 @@
+// Loaded by system Windows PowerShell on the Hub host. The detached owner
+// joins the job before starting any worker code and holds it across Hub death.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+
+public static class SimplexWorkerJob {
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateJobObject(IntPtr security, string name);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle OpenJobObject(uint access, bool inherit, string name);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool IsProcessInJob(IntPtr process, SafeFileHandle job, out bool member);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool TerminateJobObject(SafeFileHandle job, uint code);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool QueryInformationJobObject(SafeFileHandle job, int kind,
+        out Accounting data, int size, IntPtr returned);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref Limits limits, int size);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool GetProcessTimes(IntPtr process, out long created, out long exited,
+        out long kernel, out long user);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern SafeFileHandle OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern uint WaitForSingleObject(SafeFileHandle handle, int milliseconds);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Accounting {
+        public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
+        public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BasicLimits {
+        public long ProcessTime, JobTime;
+        public uint Flags;
+        public UIntPtr MinWorkingSet, MaxWorkingSet;
+        public uint MaxProcesses;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Limits {
+        public BasicLimits Basic;
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    static void KillOnOwnerExit(SafeFileHandle job, bool enabled) {
+        var limits = new Limits();
+        limits.Basic.Flags = enabled ? 0x2000u : 0u; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits))));
+    }
+
+    static string Name(string id) { return @"Local\Simplex-Hub-" + Guid.ParseExact(id, "D"); }
+    static void Check(bool success) { if (!success) throw new Win32Exception(); }
+
+    static uint Active(SafeFileHandle job) {
+        Accounting data;
+        Check(QueryInformationJobObject(job, 1, out data, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero));
+        return data.ActiveProcesses;
+    }
+
+    static string Stamp(IntPtr process) {
+        long created, exited, kernel, user;
+        Check(GetProcessTimes(process, out created, out exited, out kernel, out user));
+        return created.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // Continue draining after a Hub crash closes its log readers. Backpressure
+    // while the Hub is connected and the worker's byte streams stay independent.
+    static async Task Forward(Stream source, Stream destination) {
+        var buffer = new byte[16384];
+        int count;
+        while ((count = await source.ReadAsync(buffer, 0, buffer.Length)) != 0) {
+            if (destination == null) continue;
+            try { await destination.WriteAsync(buffer, 0, count); }
+            catch (IOException) { destination = null; }
+        }
+    }
+
+    static void Report(StreamWriter channel, string message) {
+        try { channel.WriteLine(message); } catch (IOException) { /* Hub exited. */ }
+    }
+
+    public static int Run(string id, string channelName, string file, string arguments, string cwd) {
+        using (var pipe = new NamedPipeClientStream(".", channelName, PipeDirection.Out)) {
+            pipe.Connect(10000);
+            using (var status = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true })
+            using (var job = CreateJobObject(IntPtr.Zero, Name(id))) {
+                int error = Marshal.GetLastWin32Error();
+                if (job.IsInvalid || error == 183) throw new Win32Exception(error);
+                KillOnOwnerExit(job, true);
+                using (var owner = Process.GetCurrentProcess())
+                    Check(AssignProcessToJobObject(job, owner.Handle));
+                var start = new ProcessStartInfo(file, arguments) {
+                    WorkingDirectory = cwd, UseShellExecute = false,
+                    CreateNoWindow = true, RedirectStandardInput = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                Process launched;
+                var ownerDirectory = Environment.CurrentDirectory;
+                try {
+                    // CreateProcess searches relative commands from its caller's
+                    // directory. Hold that directory only across process creation.
+                    Environment.CurrentDirectory = cwd;
+                    launched = Process.Start(start);
+                }
+                catch (DirectoryNotFoundException) { Report(status, "error 3"); throw; }
+                catch (Win32Exception failure) {
+                    Report(status, "error " + failure.NativeErrorCode);
+                    throw;
+                }
+                finally { Environment.CurrentDirectory = ownerDirectory; }
+                using (var worker = launched) {
+                    worker.StandardInput.Close();
+                    Report(status, "started " + worker.Id + " " + Stamp(worker.Handle));
+                    var stdout = Forward(worker.StandardOutput.BaseStream, Console.OpenStandardOutput());
+                    var stderr = Forward(worker.StandardError.BaseStream, Console.OpenStandardError());
+                    worker.WaitForExit();
+                    int code = worker.ExitCode;
+                    Report(status, "exit " + code);
+                    // An exited intermediary can leave live members. Keep the
+                    // named job and the original PID handle available for stop.
+                    while (Active(job) > 1) Thread.Sleep(100);
+                    Task.WaitAll(new[] { stdout, stderr }, 1000);
+                    KillOnOwnerExit(job, false);
+                    return code;
+                }
+            }
+        }
+    }
+
+    public static string Stop(string id, int pid, string expected) {
+        const uint queryAndTerminate = 0x0004 | 0x0008;
+        using (var job = OpenJobObject(queryAndTerminate, false, Name(id))) {
+            if (job.IsInvalid) return Marshal.GetLastWin32Error() == 2 ? "absent" : "unknown";
+            // The owner pins the original PID even after root exit while
+            // descendants remain. Process enumeration omits such a root.
+            using (var root = OpenProcess(0x1000 | 0x100000, false, pid)) {
+                if (root.IsInvalid) return "unknown";
+                bool member;
+                var handle = root.DangerousGetHandle();
+                if (Stamp(handle) != expected || !IsProcessInJob(handle, job, out member) || !member) return "unknown";
+                Check(TerminateJobObject(job, 1));
+                var clock = Stopwatch.StartNew();
+                while (Active(job) != 0) {
+                    if (clock.ElapsedMilliseconds >= 5000) return "unknown";
+                    Thread.Sleep(10);
+                }
+                return WaitForSingleObject(root, 5000) == 0 ? "sent" : "unknown";
+            }
+        }
+    }
+}

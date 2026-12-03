@@ -27,6 +27,7 @@ const SAVE_DEBOUNCE_MS = 200;
 export interface StoredProcess {
     pid: number;
     pid_start_time: string | null;
+    windows_job?: string;
     started_at: string;
     command: string;
     args: string[];
@@ -70,6 +71,7 @@ export interface LoadedState {
 export interface PersistableProcess {
     pid: number | null;
     pidStartTime: string | null;
+    windowsJob?: string | null;
     startedAt: string;
     command: string;
     args: string[];
@@ -172,6 +174,7 @@ export class HubState {
                 ? {
                     pid: session.process.pid,
                     pid_start_time: session.process.pidStartTime,
+                    ...(session.process.windowsJob ? { windows_job: session.process.windowsJob } : {}),
                     started_at: session.process.startedAt,
                     command: session.process.command,
                     args: session.process.args,

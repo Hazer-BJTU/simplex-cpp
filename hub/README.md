@@ -453,11 +453,15 @@ table can still stop a worker it can reach over the socket.
 the whole process group, which also reaches descendants the worker itself does
 not promise to terminate. `forceKillProcessGroup` applies the same behaviour to
 the automatic escalation; it is off by default. On Windows the foreground
-worker runs with a hidden console. After a shutdown timeout the Hub terminates
-the child through its process handle. A tree stop checks the process creation
-time and holds its handle while the system `taskkill /T /F` terminates the
-tree. Windows supervision uses the system Windows PowerShell. Use a foreground
-launcher so the Hub can verify the worker itself during forced cleanup.
+worker starts inside a per-launch Windows Job Object. A detached owner keeps
+the job and log pipes alive across a Hub crash. The replacement Hub checks the
+worker PID and its creation FILETIME before supervision resumes. A single-process
+stop targets that worker. A tree stop checks job membership, terminates the job
+and waits for its active process count to reach zero, including descendants
+whose parent has exited. The npm package includes the Win32 supervision code
+and runs it through system Windows PowerShell. Use a foreground launcher for
+verified forced cleanup. Workers started by an older Hub support individual
+termination using their recorded creation time.
 
 After a Hub restart, sessions, tokens and process records are restored from
 `hub.json`. A surviving foreground worker can reconnect at the same address.
