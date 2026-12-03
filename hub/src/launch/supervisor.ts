@@ -36,7 +36,7 @@ import { LineSplitter, RingBuffer } from '../util/ring.ts';
 import type { SplitLine } from '../util/ring.ts';
 import { logPreview } from '../util/log-preview.ts';
 import { BoundedWriter } from '../util/bounded-writer.ts';
-import { processDocument, processLifecycle } from '../state/persist.ts';
+import { matchesProcessLifecycle, processDocument, processLifecycle } from '../state/persist.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from './config-render.ts';
 import { prepareSessionConfig, applyConfigurationSpec, missingPromptDiagnostic } from './config-file.ts';
 import { normalizeSpec } from './spec.ts';
@@ -1169,7 +1169,7 @@ export class WorkerSupervisor {
             catch { return false; }
         }
         const boundLifecycle = processLifecycle(entry);
-        if ((entry.lifecycle_id !== undefined || entry.windows_job !== undefined) && boundLifecycle !== session.lifecycleId) return false;
+        if (!matchesProcessLifecycle(entry, session.lifecycleId, true)) return false;
         const pending = managed && managedStartUnconfirmed(managed) ? managed : null;
         const localPending = pending?.launcher.target.kind === 'local' ? pending : null;
         if (localPending && (boundLifecycle !== localPending.lifecycle!.id || session.lifecycleId !== boundLifecycle)) return false;
@@ -1252,9 +1252,9 @@ export class WorkerSupervisor {
         return true;
     }
 
-    /** Prefer the allocation's bound process if a crash interrupted publication
-     * of its session snapshot. A matching snapshot also carries later stop intent. */
-    restoreProcess(session: Session, stored: unknown, managed = readManagedSession(this.config, session.id)): void {
+    /** Prefer the allocation's bound process if publication was interrupted.
+     * Return correlated family stop intent even if the root has already gone. */
+    restoreProcess(session: Session, stored: unknown, managed = readManagedSession(this.config, session.id)): boolean {
         const lifecycle = managed?.lifecycle;
         if (lifecycle?.process) {
             const bound = lifecycle.process;
@@ -1265,18 +1265,23 @@ export class WorkerSupervisor {
             }
             session.lifecycleId = lifecycle.id;
         }
+        const entry = stored as Record<string, unknown> | null;
+        const resumeStop = entry?.state === PROCESS_STATE.stopping
+            && matchesProcessLifecycle(entry, session.lifecycleId, managed?.launcher.target.kind !== 'local')
+            && (!lifecycle || lifecycle.id === session.lifecycleId);
         if (stored) this.adopt(session, stored, managed);
-        if (!managed || !managedStartUnconfirmed(managed)) return;
+        if (!managed || !managedStartUnconfirmed(managed)) return resumeStop;
         session.lifecycleId = managed.lifecycle!.id;
         // A matching local process was already adopted above. It remains
         // supervised and can reconnect normally; pending means running here.
-        if (session.process && managed.launcher.target.kind === 'local' && this.isRunning(session)) return;
+        if (session.process && managed.launcher.target.kind === 'local' && this.isRunning(session)) return resumeStop;
         session.closing = true;
         if (!session.process && managed.launcher.target.kind !== 'local') {
             const invocation = new ManagedLauncher(managed.launcher).buildWorkerInvocation(
                 managed.reference, managedConfigPath(managed.launcher.target, managed.reference.directory), ['--session', session.id]);
             this.adopt(session, { ...invocation, pid: null, pid_start_time: null }, managed);
         }
+        return resumeStop;
     }
 
     /** Stop every session that may still own a worker or an unconfirmed dispatch. */

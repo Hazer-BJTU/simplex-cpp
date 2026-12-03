@@ -118,6 +118,11 @@ export function processLifecycle(record: Record<string, unknown>): string | unde
     return record.windows_job === id && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : undefined;
 }
 
+export function matchesProcessLifecycle(record: Record<string, unknown>, lifecycle: string, allowUntagged: boolean): boolean {
+    if (record.lifecycle_id === undefined && record.windows_job === undefined) return allowUntagged;
+    return processLifecycle(record) === lifecycle;
+}
+
 /** Everything `HubState` needs. */
 export interface HubStateOptions {
     config: { dataDir: string };

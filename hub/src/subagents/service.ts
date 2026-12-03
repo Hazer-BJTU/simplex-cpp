@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { HubConfig } from '../config.ts';
 import type { Logger } from '../log.ts';
 import type { Session, SessionRegistry } from '../state/registry.ts';
-import { HubState, processLifecycle } from '../state/persist.ts';
+import { HubState, matchesProcessLifecycle, processLifecycle } from '../state/persist.ts';
 import { readManagedSession, managedStartUnconfirmed, removeManagedSession } from '../launch/managed-sessions.ts';
 import { processIdentity } from '../launch/supervisor.ts';
 import type { WorkerSupervisor, ProcessRecord, StopResult } from '../launch/supervisor.ts';
@@ -1014,7 +1014,8 @@ export class SubagentService {
                         if (!adopted) {
                             // A recorded Linux incarnation that disappeared/reused
                             // is evidence; unreadable or malformed identity is not.
-                            record.terminationConfirmed = !!stored && stored.pid_file == null && processLifecycle(stored) === session.lifecycleId
+                            record.terminationConfirmed = !!stored && stored.pid_file == null
+                                && matchesProcessLifecycle(stored, session.lifecycleId, true)
                                 && processIdentity(stored.pid, stored.pid_start_time) === 'gone';
                             record.uncertainStart = !record.terminationConfirmed;
                         }

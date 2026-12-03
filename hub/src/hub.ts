@@ -389,12 +389,13 @@ export function createHub({
                     if (selected) session.spec = { ...session.spec, ...selected };
                     // allocation.json is published before dispatch; hub.json may
                     // still contain no process entry after an interrupted start.
-                    try { supervisor.restoreProcess(session, entry.process); }
-                    catch { session.closing = true; log.warn(`session ${session.id}: managed recovery requires operator inspection`); }
-                    if ((session.process as ProcessRecord | null)?.stopRequested) {
-                        session.closing = true;
-                        stopping.push(session);
+                    try {
+                        if (supervisor.restoreProcess(session, entry.process)) {
+                            session.closing = true;
+                            stopping.push(session);
+                        }
                     }
+                    catch { session.closing = true; log.warn(`session ${session.id}: managed recovery requires operator inspection`); }
                     restored += 1;
                 }
                 if (restored > 0) log.info(`restored ${restored} session(s) from ${state.path}`);
