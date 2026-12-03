@@ -97,6 +97,13 @@ pipe child, exchanges input and merged output over ConPTY, and resumes its
 SQLite conversation. The `windows-installed-runtime-evidence` artifact
 contains the worker digest, runtime versions and session results.
 
+Leave `runtime_from` empty for a full baseline. To recheck the exact same
+worker and npm packages after changing the clean-host test, enter the earlier
+baseline run ID. Its package-producing job must have succeeded on the same
+branch. The verifier checks the producer revision and accepts changes limited
+to the runtime test or its CI configuration. The evidence records the producer
+run, both package digests and the verifier revision.
+
 To rehearse the installed workflow on a development machine, pass
 `-WorkerArchive`, `-HubTarball`, and `-Local` to
 `cmake/windows/test/check_clean_runtime.ps1`. Local mode uses a process-scoped

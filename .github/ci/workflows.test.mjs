@@ -83,6 +83,9 @@ test('Windows dependency validation runs only on manual dispatch', () => {
     const triggers = windows.split(/^on:\s*$/m)[1].split(/^\S/m)[0];
     const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
     assert.deepEqual(events, ['workflow_dispatch']);
+    assert.match(windows, /if: inputs\.runtime_from == ''/);
+    assert.match(windows, /needs\.baseline\.result == 'success'/);
+    assert.equal([...windows.matchAll(/run-id: \$\{\{ inputs\.runtime_from \|\| github\.run_id \}\}/g)].length, 2);
     assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
     assert.match(windows, /node --test .*test\/e2e\/hub-recovery\.test\.js/);
 });

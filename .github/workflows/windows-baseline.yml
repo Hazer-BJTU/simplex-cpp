@@ -1,4 +1,5 @@
 name: Windows x64 baseline
+run-name: ${{ inputs.runtime_from && format('Windows installed-runtime recheck of run {0}', inputs.runtime_from) || 'Windows x64 baseline' }}
 
 on:
   workflow_dispatch:
@@ -7,6 +8,10 @@ on:
         description: Reuse and save compiled vcpkg packages
         type: boolean
         default: true
+      runtime_from:
+        description: Optional baseline run ID to recheck its two existing packages on clean Server Core
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -14,6 +19,7 @@ permissions:
 jobs:
   baseline:
     name: MSVC worker, native CLI and local Hub
+    if: inputs.runtime_from == ''
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -112,6 +118,10 @@ jobs:
   installed-runtime:
     name: Installed Hub and worker on clean Windows Server Core
     needs: baseline
+    if: ${{ !cancelled() && (needs.baseline.result == 'success' || (inputs.runtime_from != '' && needs.baseline.result == 'skipped')) }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -121,6 +131,32 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the previous package producer
+        if: inputs.runtime_from != ''
+        id: producer
+        env:
+          SOURCE_RUN: ${{ inputs.runtime_from }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:SOURCE_RUN -notmatch '^[1-9][0-9]*$') { throw 'Expected a numeric workflow run ID' }
+          $api = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN"
+          $source = gh api $api | ConvertFrom-Json
+          if ($LASTEXITCODE -or $source.status -ne 'completed' -or $source.event -ne 'workflow_dispatch' -or
+              $source.path -cne '.github/workflows/windows-baseline.yml' -or $source.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or
+              $source.head_branch -cne $env:GITHUB_REF_NAME) { throw 'Select a completed Windows baseline on this branch' }
+          $jobs = gh api "$api/attempts/$($source.run_attempt)/jobs?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !($jobs.jobs | Where-Object { $_.name -ceq 'MSVC worker, native CLI and local Hub' -and $_.conclusion -eq 'success' })) {
+            throw 'The selected run did not successfully build and test both packages'
+          }
+          git merge-base --is-ancestor $source.head_sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'The producer must be an ancestor of the verifier' }
+          $changes = @(git diff --name-only $source.head_sha $env:GITHUB_SHA --)
+          $files = '.github/workflows/windows-baseline.yml','.github/ci/README.md','.github/ci/workflows.test.mjs','cmake/windows/test/check_clean_runtime.ps1','hub/test/installed/windows-session.mjs'
+          if ($LASTEXITCODE -or ($changes | Where-Object { $_ -cnotin $files -and !$_.StartsWith('cmake/windows/test/clean-runtime/') })) {
+            throw 'Package or build sources changed. Dispatch the full baseline.'
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "revision=$($source.head_sha)" -Encoding utf8
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -128,15 +164,22 @@ jobs:
         with:
           name: windows-x64-worker
           path: ${{ runner.temp }}/accept-worker
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runtime_from || github.run_id }}
       - uses: actions/download-artifact@v4
         with:
           name: windows-hub-npm
           path: ${{ runner.temp }}/accept-hub
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runtime_from || github.run_id }}
       - name: Install both packages and exercise TLS, pipes, ConPTY and SQLite recovery
+        env:
+          SIMPLEX_RUNTIME_SOURCE_RUN: ${{ inputs.runtime_from || github.run_id }}
+          SIMPLEX_RUNTIME_SOURCE_REVISION: ${{ steps.producer.outputs.revision || github.sha }}
         run: |
           $archive = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-worker') -Filter '*.tar.gz').FullName
           $hub = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-hub') -Filter '*.tgz').FullName
-          .\cmake\windows\test\check_clean_runtime.ps1 -WorkerArchive $archive -HubTarball $hub -ScratchRoot $env:RUNNER_TEMP -ReportFile (Join-Path $env:RUNNER_TEMP 'windows-runtime.json')
+          .\cmake\windows\test\check_clean_runtime.ps1 -WorkerArchive $archive -HubTarball $hub -ScratchRoot $env:RUNNER_TEMP -ExpectedRevision $env:SIMPLEX_RUNTIME_SOURCE_REVISION -ReportFile (Join-Path $env:RUNNER_TEMP 'windows-runtime.json')
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installed-runtime-evidence

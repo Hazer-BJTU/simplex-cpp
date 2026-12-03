@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$HubTarball,
     [string]$ScratchRoot = [IO.Path]::GetTempPath(),
     [string]$ReportFile,
+    [string]$ExpectedRevision = $env:GITHUB_SHA,
     [switch]$Local
 )
 $ErrorActionPreference = 'Stop'
@@ -58,8 +59,8 @@ if ($Local) {
     $root = [IO.Path]::GetFileName($archive) -replace '\.tar\.gz$',''
     $info = (& tar.exe -xOf $archive "$root/BUILD-INFO.json") | ConvertFrom-Json
     if ($LASTEXITCODE -or !$info.msvcTools) { throw 'Cannot read the worker build information' }
-    if ($env:GITHUB_SHA -and ($info.sourceRevision -ne $env:GITHUB_SHA -or $info.modifiedCheckout)) {
-        throw 'The clean runtime job requires a worker built from the exact workflow commit'
+    if ($ExpectedRevision -and ($info.sourceRevision -ne $ExpectedRevision -or $info.modifiedCheckout)) {
+        throw 'The worker build does not match the selected artifact producer revision'
     }
     $where = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $redist = $null
@@ -97,6 +98,10 @@ if ($line.Count -ne 1) { throw "Missing runtime acceptance result in $transcript
 if ($ReportFile) {
     $report = $line[0].Substring('SIMPLEX_RUNTIME_RESULT '.Length) | ConvertFrom-Json
     if (!$Local) { $report | Add-Member -NotePropertyName baseImage -NotePropertyValue $digest }
+    if ($env:GITHUB_SHA -and !$Local) {
+        $report | Add-Member -NotePropertyName verifierRevision -NotePropertyValue $env:GITHUB_SHA
+        $report | Add-Member -NotePropertyName packageRun -NotePropertyValue $env:SIMPLEX_RUNTIME_SOURCE_RUN
+    }
     [IO.File]::WriteAllText([IO.Path]::GetFullPath($ReportFile), ($report | ConvertTo-Json -Depth 5),
         [Text.UTF8Encoding]::new($false))
 }
