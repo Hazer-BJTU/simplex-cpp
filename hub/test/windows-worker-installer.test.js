@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, copyFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, copyFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -72,8 +72,8 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         await writeFile(join(destination, 'version'), 'old');
         await writeFile(join(next, 'version'), 'new');
         const transaction = pathToFileURL(resolve(import.meta.dirname, '../src/install/transaction.ts')).href;
-        const script = `import { InstallationTransaction } from ${JSON.stringify(transaction)};
-            const tx = new InstallationTransaction(process.argv[1]);
+        const script = `import { destinationPath, InstallationTransaction } from ${JSON.stringify(transaction)};
+            const tx = new InstallationTransaction(await destinationPath(process.argv[1]));
             await tx.open();
             await tx.replace(process.argv[2], async () => {
                 process.stdout.write("previous saved\\n"); await new Promise(() => {});
@@ -85,7 +85,12 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         const output = once(child.stdout, 'data').then(([data]) => String(data).trim());
         assert.equal(await Promise.race([output, closed.then(() => 'owner exited')]), 'previous saved');
         const competing = new InstallationTransaction(await destinationPath(join(home, 'worker home'), home));
-        await assert.rejects(competing.open(), /lock|EBUSY/i);
+        try {
+            await assert.rejects(competing.open(), /lock|EBUSY/i);
+        } finally {
+            // A failed exclusion assertion must still release its helper process.
+            await competing.close();
+        }
         child.kill('SIGKILL');
         await closed;
         const recovery = new InstallationTransaction(await destinationPath(destination, home));
@@ -97,7 +102,7 @@ test('an independent Windows installer is excluded and recovers an interrupted r
             await mkdir(candidate);
             await writeFile(join(candidate, 'version'), 'replacement');
             await assert.rejects(recovery.replace(candidate, undefined, async directory => {
-                assert.equal(directory, destination);
+                assert.equal(directory, await realpath(destination));
                 assert.equal(await readFile(join(directory, 'version'), 'utf8'), 'replacement');
                 throw new Error('startup probe refused the new tree');
             }), /startup probe refused/);

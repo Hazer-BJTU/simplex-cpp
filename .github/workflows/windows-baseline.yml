@@ -85,6 +85,7 @@ jobs:
           node --test --test-concurrency=1 test/persist.test.js test/e2e/hub-recovery.test.js
 
       - name: Test the installer with the actual Windows archive and emitted Hub CLI
+        timeout-minutes: 10
         working-directory: hub
         run: |
           $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-worker-package') -Filter '*.tar.gz')
