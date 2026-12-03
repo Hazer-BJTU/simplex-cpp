@@ -36,6 +36,19 @@ test('the header offers one primary action, and the state picks which (D8/D9/D10
     await expect(page.getByRole('button', { name: 'Start' })).toHaveCount(0);
 });
 
+test('an exited Windows worker keeps its job cleanup action', async ({ page }) => {
+    await open(page);
+    const session = stoppedSession('demo');
+    await withSession(page, { ...session, process: { ...session.process, process_group_cleanup_pending: true } });
+    await page.reload();
+    await page.getByTestId('session-row').click();
+    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await expect(page.getByRole('menuitem', { name: /Delete session/ })).toBeDisabled();
+    await page.getByRole('menuitem', { name: /Force kill/ }).click();
+    await expect(page.getByTestId('session-confirm')).toContainText('remaining processes in its Windows job');
+});
+
 test('a destructive action says what it will actually do (D27)', async ({ page }) => {
     await open(page);
     await withRunningSession(page);
@@ -45,13 +58,9 @@ test('a destructive action says what it will actually do (D27)', async ({ page }
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: /Force kill/ }).click();
 
-    // The hub is not configured to kill the process group, and the question
-    // says so in place. The old panel's `window.confirm` claimed it
-    // unconditionally, which is how a confirmation teaches an operator to stop
-    // reading them.
+    // Explicit force-kill targets the group for either automatic escalation policy.
     const confirm = page.getByTestId('session-confirm');
-    await expect(confirm).toContainText('not');
-    await expect(confirm).toContainText('process group');
+    await expect(confirm).toContainText('whole process group');
     // It is answered in the page: no overlay, and focus is on the safe answer.
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -59,7 +68,7 @@ test('a destructive action says what it will actually do (D27)', async ({ page }
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect(confirm).toHaveCount(0);
 
-    // Configured the other way, the same question says the opposite.
+    // Changing automatic escalation leaves the explicit action's scope intact.
     await page.request.post(`${STUB}/__stub/settings`, {
         data: { force_kill_process_group: true },
     });
@@ -68,7 +77,7 @@ test('a destructive action says what it will actually do (D27)', async ({ page }
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: /Force kill/ }).click();
     await expect(page.getByTestId('session-confirm')).toContainText(
-        'kill the whole process group',
+        'whole process group',
     );
 });
 

@@ -25,11 +25,7 @@ const PORT = Number(process.env.STUB_HUB_PORT ?? 4180);
 /** Identifies this stub's transcript series; `/__stub/restart` changes it. */
 let epoch = 'stub-epoch-1';
 
-/**
- * What `/api/meta` reports, so a test can change the configuration the panel
- * describes consequences from. `force_kill_process_group` is the one that
- * matters: the old panel's force-kill confirmation claimed it unconditionally.
- */
+/** Test settings advertised by `/api/meta`, including the automatic stop policy. */
 let settings = { force_kill_process_group: false };
 let historyResponseIndex = 0;
 const streams = new Set();
