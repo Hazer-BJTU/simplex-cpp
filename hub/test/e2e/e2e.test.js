@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import { describe, it } from 'node:test';
 import { hubRoot, loadConfig } from '../../src/config.ts';
 import { parseArguments } from '../../bin/simplex-hub.ts';
 import { persistenceRoot, sessionDir } from '../../src/launch/config-render.ts';
+import { isSameProcess } from '../../src/launch/supervisor.ts';
 import { WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { boundedHistoryPages, HISTORY_PAGE_MAX_BYTES,
@@ -51,24 +52,23 @@ function freePort() {
 }
 
 /** Start a hub as a child process and wait until it answers. */
-async function startHubProcess({ port, dataDir, mock = true }) {
-    // This legacy local-path suite intentionally keeps JSON; managed SQLite has
-    // its own end-to-end manager/compact/restart coverage.
+async function startHubProcess({ port, dataDir, backend, mockPort, toolsPort }) {
     mkdirSync(dataDir, { recursive: true });
     const configPath = join(dataDir, 'hub-test.json');
-    writeFileSync(configPath, JSON.stringify({ worker: { persistence: { backend: 'json' } } }));
+    writeFileSync(configPath, JSON.stringify({ worker: { persistence: { backend } },
+        mock: { enabled: true, listen: '127.0.0.1:' + mockPort }, toolRequests: { port: toolsPort } }));
     const args = [
-        join(hubRoot, 'bin', 'simplex-hub.ts'),
+        process.env.SIMPLEX_E2E_HUB_CLI || join(hubRoot, 'bin', 'simplex-hub.ts'),
         '--config', configPath,
         '--listen', `127.0.0.1:${port}`,
         '--data-dir', dataDir,
         '--worker-bin', WORKER_BIN,
         '--log-level', 'info',
     ];
-    if (mock) args.push('--mock');
     const { overrides, run } = parseArguments(args.slice(1));
     const { config } = loadConfig({ file: run.config, overrides });
-    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^SIMPLEX_.*_SCHEMA_DIR$/i.test(key)));
+    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true });
     let output = '';
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
@@ -490,51 +490,70 @@ describe('end to end with the real worker', { skip }, () => {
         }
     });
 
-    it('adopts a worker that outlives a crashed hub', { timeout: 180000 }, async () => {
+    for (const backend of ['sqlite', 'json']) it('adopts a worker that outlives a crashed hub with ' + backend,
+        { timeout: 180000 }, async () => {
         const port = await freePort();
-        const dataDir = mkdtempSync(join(tmpdir(), 'simplex-hub-orphan-'));
-        const first = await startHubProcess({ port, dataDir });
+        const scratch = mkdtempSync(join(tmpdir(), 'simplex-hub-orphan-'));
+        const dataDir = join(scratch, 'hub');
+        // The surviving worker retains all three endpoints across Hub replacement.
+        const settings = { port, dataDir, backend, mockPort: await freePort(), toolsPort: await freePort() };
+        const first = await startHubProcess(settings);
         let second = null;
+        let panel, original;
         try {
             await api(first.base, '/api/sessions', {
                 method: 'POST',
-                body: { session: 'orphan', spec: { provider: 'mock', model: 'mock-text' } },
+                body: { session: 'orphan', spec: { provider: 'mock', model: 'mock-text', modalityAssistProvider: null } },
             });
             const started = await api(first.base, '/api/sessions/orphan/start', { method: 'POST' });
             assert.equal(started.body.ok, true, started.body.error);
             const workerPid = started.body.pid;
 
-            await until(async () => {
+            const workerId = await until(async () => {
                 const described = await api(first.base, '/api/sessions/orphan');
-                return described.body.session.connected;
+                const { connected, identity } = described.body.session;
+                return connected && identity.state === 'live' && identity.worker_id;
             }, { timeout: 60000, label: 'the first hub to see the worker' });
             // Adoption is only possible when the process record reached disk.
-            await until(() => existsSync(join(dataDir, 'hub.json')),
-                { timeout: 10000, label: 'the hub state file' });
-            const stored = JSON.parse(readFileSync(join(dataDir, 'hub.json'), 'utf8'));
-            assert.equal(stored.sessions[0].process.pid, workerPid);
-            assert.ok(stored.sessions[0].process.pid_start_time);
+            const storedProcess = () => {
+                const path = join(dataDir, 'hub.json');
+                return existsSync(path) && JSON.parse(readFileSync(path, 'utf8')).sessions[0]?.process;
+            };
+            original = await until(() => {
+                const p = storedProcess();
+                return p?.pid === workerPid && p.pid_start_time && p;
+            }, { timeout: 10000, label: 'persisted worker identity' });
 
             // Simulate a hub crash: the process dies without stopping anything.
             first.child.kill('SIGKILL');
-            await waitForExit(first.child);
+            assert.ok(await waitForExit(first.child));
 
             // The replacement Hub may take time to start. Exercise several
             // reconnect attempts with the original log pipe readers gone.
             await new Promise(resolve => setTimeout(resolve, 2500));
-            second = await startHubProcess({ port, dataDir });
-            // The restored session must remember the worker's pid, prove it is
-            // the same incarnation through /proc, and see it reconnect.
+            assert.ok(isSameProcess(workerPid, original.pid_start_time));
+            second = await startHubProcess(settings);
             const adopted = await until(async () => {
                 const described = await api(second.base, '/api/sessions/orphan');
                 const session = described.body.session;
-                return session.process?.state === 'running' ? session : false;
+                return session.process?.state === 'running' && session.connected && session.identity.state === 'live' && session;
             }, { timeout: 30000, label: 'the second hub to adopt the worker' });
             assert.equal(adopted.process.pid, workerPid);
-            await until(async () => {
-                const described = await api(second.base, '/api/sessions/orphan');
-                return described.body.session.connected;
-            }, { timeout: 60000, label: 'the worker to reconnect' });
+            assert.equal(adopted.identity.worker_id, workerId);
+            panel = await connectWorker(second.base.replace('http:', 'ws:') + '/panel/ws');
+            panel.send({ v: 1, type: 'subscribe', session: 'orphan' });
+            await panel.waitFor(m => m.type === 'subscribed');
+            panel.send({ v: 1, type: 'input', session: 'orphan', request_id: 'after-crash',
+                content: [{ type: 'text', modality: 'text', raw: 'after-crash' }] });
+            const { envelope } = await panel.waitFor(m => m.type === 'event' && m.envelope.event === 'run_finished'
+                && m.envelope.request_id === 'after-crash', { timeout: 20000 });
+            assert.equal(envelope.worker_id, workerId);
+            assert.equal(envelope.data.status, 'completed');
+            if (backend === 'sqlite') {
+                const snapshot = await api(second.base, '/api/sessions/orphan/snapshot');
+                assert.equal(snapshot.body.backend, 'sqlite');
+                assert.equal(snapshot.body.state.meta.session_id, 'orphan');
+            }
 
             const stopped = await api(second.base, '/api/sessions/orphan/stop', { method: 'POST' });
             assert.equal(stopped.body.ok, true, JSON.stringify(stopped.body));
@@ -547,11 +566,18 @@ describe('end to end with the real worker', { skip }, () => {
                 + `second hub:\n${second?.output() ?? '(not started)'}\nworker log:\n${logs}`,
                 { cause: error });
         } finally {
+            await panel?.close();
             second?.child.kill('SIGTERM');
             if (second) await waitForExit(second.child);
             if (first.child.exitCode === null && first.child.signalCode === null) {
                 first.child.kill('SIGKILL');
+                await waitForExit(first.child);
             }
+            if (original && isSameProcess(original.pid, original.pid_start_time)) {
+                process.kill(original.pid, 'SIGKILL');
+                await until(() => !isSameProcess(original.pid, original.pid_start_time));
+            }
+            rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
     });
 });

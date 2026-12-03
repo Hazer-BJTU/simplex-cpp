@@ -6,7 +6,7 @@ const directory = new URL('../workflows/', import.meta.url);
 const workflows = readdirSync(directory)
     .filter((name) => /\.ya?ml$/.test(name))
     .sort()
-    .map((name) => ({ name, text: readFileSync(new URL(name, directory), 'utf8') }));
+    .map((name) => ({ name, text: readFileSync(new URL(name, directory), 'utf8').replaceAll('\r\n', '\n') }));
 
 for (const action of ['actions/checkout', 'actions/setup-node']) {
     test(`${action} uses one reference across all workflows`, () => {
@@ -84,6 +84,7 @@ test('Windows dependency validation runs only on manual dispatch', () => {
     const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
     assert.deepEqual(events, ['workflow_dispatch']);
     assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
+    assert.match(windows, /adopts a worker that outlives a crashed hub.*test\/e2e\/e2e\.test\.js/);
 });
 
 test('musl validation stays manual for development and is reusable for releases', () => {

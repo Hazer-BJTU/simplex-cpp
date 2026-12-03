@@ -49,8 +49,11 @@ locked Hub dependencies on Node 24, typechecks and builds the panel, then runs
 the local launcher and supervisor suites. The required offline Hub/worker
 tests create a managed session through the API, approve a real process tool,
 and verify its SQLite snapshot, restored model conversation and removal. They
-also exercise startup failure, unexpected exit and escalation after a missed
-shutdown. Missing worker binaries, plugins or schemas fail the job.
+also exercise startup failure, oversized management requests, retrying removal,
+and job termination after an intermediary exits. The staged npm CLI runs twice
+against the same data directory. After the first Hub is killed, its SQLite or
+JSON worker must reconnect with the original PID, creation time and worker ID
+and complete a model request. Missing worker binaries, plugins or schemas fail the job.
 
 ## Separate manual musl validation
 

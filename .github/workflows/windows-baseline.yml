@@ -57,6 +57,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm.cmd run typecheck
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm.cmd run build
+          npm.cmd run build:release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
+          node --test --test-name-pattern 'adopts a worker that outlives a crashed hub' test/e2e/e2e.test.js
