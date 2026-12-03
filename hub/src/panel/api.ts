@@ -334,7 +334,10 @@ export function createPanelApi({
 
     /** One description for panel consumers, including its pending questions. */
     function describeForPanel(session: Session): SessionDescription {
-        return { ...session.describe(), pending_questions: questions.count(session.id) };
+        const description = session.describe();
+        if (session.kind === 'ordinary' && (!session.process || ['exited', 'failed'].includes(session.process.state))
+            && supervisor.hasChildJobs?.(session)) description.child_job_cleanup_pending = true;
+        return { ...description, pending_questions: questions.count(session.id) };
     }
 
     /** Publish the current pending-question set for one session. */
@@ -481,6 +484,7 @@ export function createPanelApi({
             broadcastToSession(session.id, {
                 type: 'process',
                 session: session.id,
+                ...(session.lifecycleId ? { lifecycle_id: session.lifecycleId } : {}),
                 process: session.process?.describe() ?? null,
             });
             broadcastSession(session);

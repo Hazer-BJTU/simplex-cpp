@@ -1,19 +1,157 @@
 /** The local Hub owns configuration, process supervision and target-side storage. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { renderWorkerConfig } from '../../src/launch/config-render.ts';
 import { readManagedSession } from '../../src/launch/managed-sessions.ts';
+import { ManagedLauncher } from '../../src/launch/managed-launcher.ts';
+import { terminateWindowsProcess } from '../../src/launch/windows-process.ts';
 import { normalizeSpec } from '../../src/launch/spec.ts';
-import { WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
+import { api, WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 
 // Exercise the declarations shipped with the test worker, including when the
 // developer's environment points individual schema roots at a different tree.
 const workerEnv = Object.fromEntries(Object.keys(process.env)
     .filter(name => /^SIMPLEX_.*_SCHEMA_DIR$/i.test(name)).map(name => [name, '']));
+
+for (const phase of ['with live workers', 'during a graceful stop', 'after Hub restart']) test(
+    'parent force kill drains a clean-fork Windows family ' + phase,
+{ skip: process.platform !== 'win32' || e2eSkip, timeout: 120000 }, async t => {
+    const scratch = mkdtempSync(join(tmpdir(), 'simplex family '));
+    const server = createServer();
+    let ctx, leaf;
+    const jobs = [];
+    t.after(async () => {
+        leaf?.destroy();
+        server.close();
+        for (const p of jobs) await terminateWindowsProcess(p.pid, p.pid_start_time, p.windows_job);
+        await ctx?.hub.stop();
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const connected = once(server, 'connection');
+    const script = join(scratch, 'echo.cjs');
+    writeFileSync(script, `
+        if (process.argv[2] === 'leaf') {
+            const socket = require('node:net').connect(${server.address().port}, '127.0.0.1');
+            socket.on('data', bytes => socket.write(bytes));
+            const timer = setTimeout(() => socket.destroy(), 90000);
+            socket.on('close', () => clearTimeout(timer));
+        } else {
+            require('node:child_process').spawn(process.execPath, [__filename, 'leaf'],
+                { stdio: 'ignore', detached: true, windowsHide: true }).unref();
+        }`);
+    const quote = value => "'" + value.replaceAll("'", "''") + "'";
+    const settings = { dataDir: join(scratch, 'hub'), worker: { persistence: { enabled: true, backend: 'sqlite' } },
+        mock: { toolCommand: '& ' + quote(process.execPath) + ' ' + quote(script) } };
+    ctx = await startE2eHub(settings);
+    const post = (id, action, body) => api(ctx.base, '/api/sessions/' + id + '/' + action, { method: 'POST', body });
+    const parent = ctx.hub.registry.create('family');
+    assert.equal((await post(parent.id, 'start', { spec: { provider: 'mock', model: 'mock-auto',
+        modalityAssistProvider: null, env: workerEnv } })).body.ok, true);
+    await until(() => parent.workerCapabilities?.names.includes('session-history'), { timeout: 15000 });
+    const capture = session => {
+        const record = readManagedSession(ctx.config, session.id);
+        jobs.push(record.lifecycle.process);
+        return record;
+    };
+    capture(parent);
+    const rpc = async (caller, route, args = {}) => {
+        const url = new URL(ctx.hub.supervisor.endpointsFor(caller.id, caller.token).tools);
+        url.pathname += '/' + route;
+        const peer = await connectWorker(url.href);
+        try {
+            peer.send({ type: 'tool_request', data: { session_id: caller.id, worker_id: caller.identity.workerId,
+                run_id: caller.activeRunId, request_id: randomUUID(), arguments: args } });
+            const reply = (await peer.waitFor(m => m.type === 'tool_response')).data;
+            assert.equal(reply.status, 'succeeded', JSON.stringify(reply));
+            return reply.result;
+        } finally { await peer.close(); }
+    };
+    const message = [{ type: 'text', modality: 'text', raw: 'family test' }];
+    parent.connection.sendPayload({ type: 'payload', data: { operation: 'message', content: message, request_id: randomUUID() } });
+    const fork = async caller => {
+        await until(() => caller.activeRunId, { timeout: 15000 });
+        const { subagent_id } = await rpc(caller, 'subagent/clean-fork');
+        const child = ctx.hub.registry.require(subagent_id);
+        await until(() => child.subagent.lifecycle === 'ready', { timeout: 15000 });
+        return child;
+    };
+    const child = await fork(parent);
+    const childAllocation = capture(child);
+    await rpc(parent, 'subagent/send', { subagent_id: child.id, operation: 'message', content: message });
+    const grandchild = await fork(child);
+    const grandAllocation = capture(grandchild);
+    assert.equal((await post(grandchild.id, 'subagent-policy', { policy: 'approve' })).status, 200);
+    await rpc(child, 'subagent/send', { subagent_id: grandchild.id, operation: 'message', content: message });
+    [leaf] = await connected;
+    leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+    const echo = async () => {
+        const reply = once(leaf, 'data');
+        leaf.write('still alive');
+        assert.equal((await reply)[0].toString(), 'still alive');
+    };
+    await echo();
+    const lifecycle = parent.lifecycleId;
+    if (phase === 'after Hub restart') {
+        assert.equal((await post(parent.id, 'stop')).body.ok, false);
+        await until(() => !parent.connected && !grandchild.connected);
+        await ctx.hub.stop();
+        ctx = await startE2eHub(settings);
+        const restored = (await api(ctx.base, '/api/sessions/family')).body.session;
+        assert.equal(restored.lifecycle_id, lifecycle);
+        assert.equal(restored.process, null);
+        assert.equal(restored.child_job_cleanup_pending, true);
+        assert.equal((await api(ctx.base, '/api/sessions/family', { method: 'DELETE' })).status, 409);
+        await echo();
+    }
+    assert.equal((await post(grandchild.id, 'force-kill', { lifecycle_id: grandchild.lifecycleId })).status, 403);
+    const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+    try {
+        panel.send({ v: 1, type: 'worker', session: child.id, action: 'force-kill', lifecycle_id: child.lifecycleId });
+        assert.equal((await panel.waitFor(m => m.type === 'error')).error, 'headless_restricted');
+    } finally { await panel.close(); }
+    assert.equal((await post(parent.id, 'force-kill', { lifecycle_id: 'older-launch' })).status, 409);
+    await echo();
+    let killing;
+    if (phase === 'during a graceful stop') {
+        // Hold only the parent shutdown after the descendants have received
+        // theirs. The explicit request must retain its stronger intent.
+        const resume = Promise.withResolvers();
+        const original = ctx.hub.supervisor.stopProcess.bind(ctx.hub.supervisor);
+        let waiting = false;
+        ctx.hub.supervisor.stopProcess = async (session, options) => {
+            if (session === parent) { waiting = true; await resume.promise; }
+            return original(session, options);
+        };
+        const graceful = post(parent.id, 'stop');
+        try {
+            await until(() => waiting, { timeout: 30000, label: 'ordinary parent stop' });
+            await echo();
+            killing = post(parent.id, 'force-kill', { lifecycle_id: lifecycle });
+            await until(() => ctx.hub.subagents.stops.get(parent.id)?.forceChildJobs, { label: 'reserved explicit cleanup' });
+        } finally { resume.resolve(); ctx.hub.supervisor.stopProcess = original; }
+        assert.equal((await graceful).body.ok, false);
+    } else killing = post(parent.id, 'force-kill', { lifecycle_id: lifecycle });
+    const killed = await killing;
+    assert.equal(killed.status, 200);
+    assert.equal(killed.body.ok, true, JSON.stringify(killed.body));
+    assert.equal(killed.body.forced, true);
+    await until(() => leaf.destroyed);
+    for (const record of [childAllocation, grandAllocation]) {
+        const { result } = await new ManagedLauncher(record.launcher).manage(record.reference, randomUUID(), { operation: 'inspect' });
+        assert.equal(result.status, 'removed');
+    }
+    await until(() => !ctx.hub.registry.require(parent.id).connected);
+    assert.equal((await api(ctx.base, '/api/sessions/family', { method: 'DELETE' })).status, 200);
+});
 
 test('a default SQLite API session rejects drive-dependent launcher cwd before binding storage',
     { skip: process.platform !== 'win32' || e2eSkip }, async () => {

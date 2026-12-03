@@ -101,7 +101,7 @@ export class SubagentService {
     private operations = new Map<string, Operations>();
     /** Failed synchronous publications stay dirty until a later successful write. */
     private readonly dirtyOperations = new Set<string>();
-    private stops = new Map<string, Promise<StopResult>>();
+    private stops = new Map<string, { promise: Promise<StopResult>; forceChildJobs: boolean }>();
     private closing = false;
     private recovering = false;
     private recoveryBlocked = false;
@@ -111,7 +111,9 @@ export class SubagentService {
     readonly options: SubagentServiceOptions;
     constructor(options: SubagentServiceOptions) {
         this.options = options;
-        options.supervisor.cascade = (session, stopSelf) => this.cascade(session, stopSelf);
+        options.supervisor.cascade = (session, stopSelf, forceChildJobs) => this.cascade(session, stopSelf, undefined, forceChildJobs);
+        options.supervisor.hasChildJobs = session => process.platform === 'win32' && [...this.children.values()].some(child =>
+            !child.removed && child.session.process?.windowsJob === child.session.lifecycleId && this.ordinaryOwner(child) === session);
         options.supervisor.removalBlocked = session => {
             // A fork whose target ownership was never published still needs
             // the parent's captured source to reconcile and retire its intent.
@@ -131,6 +133,18 @@ export class SubagentService {
         };
     }
 
+    /** Follow only parent links belonging to the recorded launch, including after Hub recovery. */
+    private ordinaryOwner(child: ChildRecord): Session | undefined {
+        const seen = new Set<string>();
+        for (let link: ChildRecord | undefined = child; link; link = this.children.get(link.parent.session_id)) {
+            if (seen.has(link.session.id)) return;
+            seen.add(link.session.id);
+            const parent = this.options.registry.get(link.parent.session_id);
+            if (!parent || parent.lifecycleId !== link.parent.lifecycle_id) return;
+            if (parent.kind === 'ordinary') return parent;
+        }
+    }
+
     /** Lifecycle/ownership/policy changes supersede any queued observation immediately. */
     private publish(record: ChildRecord): void {
         const { session } = record;
@@ -148,6 +162,10 @@ export class SubagentService {
             this.metadataStorageFailures.delete(session.id);
         }
         this.options.changed(session);
+        if (process.platform === 'win32') {
+            const owner = this.ordinaryOwner(record);
+            if (owner && (!owner.process || ['exited', 'failed'].includes(owner.process.state))) this.options.changed(owner);
+        }
     }
 
     /** Event observations are reconstructible; batch their disk copy and list broadcast. */
@@ -737,9 +755,27 @@ export class SubagentService {
     }
 
     /** Freeze eligible ownership synchronously, then attempt each eligible cleanup. */
-    private cascade(session: Session, stopSelf: () => Promise<StopResult>, automatic?: AutomaticCleanup): Promise<StopResult> {
+    private cascade(session: Session, stopSelf: () => Promise<StopResult>, automatic?: AutomaticCleanup,
+        forceChildJobs = false): Promise<StopResult> {
         const pending = this.stops.get(session.id);
-        if (pending) return pending;
+        if (pending) {
+            if (!forceChildJobs || pending.forceChildJobs) return pending.promise;
+            // Reserve the explicit pass before yielding. A graceful attempt
+            // may already have stopped the root while leaving a populated job.
+            const launch = session.lifecycleId;
+            const target = session.process;
+            const resume = (): Promise<StopResult> => {
+                this.stops.delete(session.id);
+                if (this.options.registry.get(session.id) !== session || session.lifecycleId !== launch
+                    || (target && session.process !== target)) {
+                    return Promise.resolve({ ok: false, how: 'stale-lifecycle', forced: false });
+                }
+                return this.cascade(session, stopSelf, undefined, true);
+            };
+            const promise = pending.promise.then(resume, resume);
+            this.stops.set(session.id, { promise, forceChildJobs: true });
+            return promise;
+        }
         if (this.children.get(session.id)?.removed) {
             return Promise.resolve({ ok: true, how: 'already-stopped', forced: false });
         }
@@ -753,9 +789,10 @@ export class SubagentService {
         let rejectStop!: (error: unknown) => void;
         const promise = new Promise<StopResult>((resolve, reject) => { resolveStop = resolve; rejectStop = reject; });
         // Publish the coordination slot before synchronous process observers.
-        this.stops.set(session.id, promise);
-        const descendants = [...this.children.values()].filter(record =>
+        this.stops.set(session.id, { promise, forceChildJobs });
+        const children = [...this.children.values()].filter(record =>
             record.parent.session_id === session.id && !record.removed);
+        const descendants = forceChildJobs ? children.filter(record => record.parent.lifecycle_id === session.lifecycleId) : children;
         session.closing = true;
         const process = session.process as ProcessRecord | null;
         if (process && this.options.supervisor.isRunning(session) && process.state !== 'stopping') {
@@ -765,20 +802,32 @@ export class SubagentService {
             // are being stopped, before the parent's shutdown signal is sent.
             this.options.supervisor.notify(session, process);
         }
-        for (const record of descendants) this.freeze(record, new Set(), automatic);
+        for (const record of descendants) this.freeze(record, new Set(), automatic, forceChildJobs);
         if (child) {
             child.cleanupAttempts = (child.cleanupAttempts ?? 0) + 1;
             this.freezeSession(child);
         }
         const task = Promise.resolve().then(async () => {
-            let ok = true;
+            let ok = descendants.length === children.length;
+            let forcedChild = false;
             // Resource bounds cap concurrency, and siblings never short-circuit.
             for (let index = 0; index < descendants.length; index += 4) {
                 const outcomes = await Promise.allSettled(descendants.slice(index, index + 4)
-                    .map(record => automatic
-                        ? this.cascade(record.session, () => this.options.supervisor.stopProcess(record.session), automatic)
-                        : this.options.supervisor.stop(record.session)));
+                    .map(record => {
+                        const target = record.session;
+                        if (forceChildJobs) {
+                            return this.cascade(target, async () => {
+                                const job = target.process?.windowsJob;
+                                if (!job) return this.options.supervisor.stopProcess(target);
+                                if (job !== target.lifecycleId) return { ok: false, how: 'unverified-child-job', forced: false };
+                                return this.options.supervisor.forceKillProcess(target);
+                            }, undefined, true);
+                        }
+                        return automatic ? this.cascade(target, () => this.options.supervisor.stopProcess(target), automatic)
+                            : this.options.supervisor.stop(target);
+                    }));
                 if (outcomes.some(outcome => outcome.status === 'rejected' || !outcome.value.ok)) ok = false;
+                if (outcomes.some(outcome => outcome.status === 'fulfilled' && outcome.value.forced)) forcedChild = true;
             }
             if (child?.startup) await child.startup.catch(() => {});
             let result: StopResult;
@@ -879,10 +928,11 @@ export class SubagentService {
                 }
                 this.publish(child);
             }
+            if (forceChildJobs && forcedChild && result.ok && !result.forced) return { ok, how: 'windows-child-jobs', forced: true };
             return { ...result, ok };
         });
         void task.then(resolveStop, rejectStop);
-        void promise.finally(() => { if (this.stops.get(session.id) === promise) this.stops.delete(session.id); }).catch(() => {});
+        void promise.finally(() => { if (this.stops.get(session.id)?.promise === promise) this.stops.delete(session.id); }).catch(() => {});
         return promise;
     }
 
@@ -900,13 +950,14 @@ export class SubagentService {
         return null;
     }
 
-    private freeze(record: ChildRecord, seen = new Set<string>(), automatic?: AutomaticCleanup): void {
+    private freeze(record: ChildRecord, seen = new Set<string>(), automatic?: AutomaticCleanup, boundLaunch = false): void {
         if (seen.has(record.session.id)) return;
         if (automatic && this.deferAutomaticCleanup(record, automatic)) return;
         seen.add(record.session.id);
         this.freezeSession(record);
         for (const child of this.children.values()) {
-            if (!child.removed && child.parent.session_id === record.session.id) this.freeze(child, seen, automatic);
+            if (!child.removed && child.parent.session_id === record.session.id
+                && (!boundLaunch || child.parent.lifecycle_id === record.session.lifecycleId)) this.freeze(child, seen, automatic, boundLaunch);
         }
     }
 

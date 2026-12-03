@@ -402,7 +402,8 @@ export class WorkerSupervisor {
     }
 
     /** Installed by the family coordinator; freezes admission before any await. */
-    cascade: ((session: Session, stopSelf: () => Promise<StopResult>) => Promise<StopResult>) | undefined;
+    cascade: ((session: Session, stopSelf: () => Promise<StopResult>, forceChildJobs?: boolean) => Promise<StopResult>) | undefined;
+    hasChildJobs?: (session: Session) => boolean;
     beforeStart: ((session: Session) => void) | undefined;
     /** Family-owned reservations can outlive the process and still need its allocation. */
     removalBlocked: ((session: Session) => boolean) | undefined;
@@ -430,6 +431,7 @@ export class WorkerSupervisor {
 
     /** Called only while this session's local lifecycle admission is reserved. */
     private async startPrepared(session: Session, rawSpec?: unknown): Promise<StartResult> {
+        if (this.hasChildJobs?.(session)) return { ok: false, error: windowsCleanupMessage };
         if (session.process?.windowsJob && await this.retainsWindowsJob(session)) {
             return { ok: false, error: windowsCleanupMessage };
         }
@@ -1099,10 +1101,13 @@ export class WorkerSupervisor {
             && session.process === target && (!target?.lifecycleId || target.lifecycleId === lifecycleId);
         if (!current()) return staleForceKill;
         if (this.pending.has(session.id)) return { ok: false, error: 'session management is in progress' };
-        if (!session.process) return { ok: false, error: 'no worker process is recorded for this session' };
+        const forceChildJobs = process.platform === 'win32' && options.processGroup !== false;
+        if (!target && !(forceChildJobs && this.hasChildJobs?.(session))) {
+            return { ok: false, error: 'no worker process is recorded for this session' };
+        }
         const stopSelf = async () => current() ? this.forceKillProcess(session, options)
             : { ok: false, how: 'stale-lifecycle', forced: false };
-        const result = await (this.cascade ? this.cascade(session, stopSelf) : stopSelf());
+        const result = await (this.cascade ? this.cascade(session, stopSelf, forceChildJobs) : stopSelf());
         return result.how === 'stale-lifecycle' ? staleForceKill : result;
     }
 

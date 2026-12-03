@@ -471,6 +471,12 @@ restarts. Wait for the remaining processes to exit or use **Force kill**.
 The Hub checks that the group has drained before admitting a new start or
 deleting the session.
 
+Force-kill confirmation belongs to the displayed launch. If another client
+starts a replacement, the panel closes the old confirmation and the Hub
+rejects its launch ID. A parent's explicit force kill also drains verified
+Windows jobs belonging to its headless children, including nested children.
+Use the parent action if its root exited while a child job is still running.
+
 After a Hub restart, sessions, tokens and process records are restored from
 `hub.json`. A surviving foreground worker can reconnect at the same address.
 The Hub adopts it when its PID and creation stamp still match (Linux `/proc`

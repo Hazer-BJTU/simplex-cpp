@@ -79,13 +79,13 @@ function describe(action: Pending['action'], cleanupPending: boolean): Pending {
         case 'force-kill':
             if (cleanupPending) return {
                 action, title: 'Terminate the remaining processes?',
-                body: 'The worker has exited. Force kill terminates any remaining processes in its Windows job.',
+                body: 'The worker has exited. Force kill terminates remaining processes in the Windows jobs owned by this launch and its headless children.',
                 confirm: 'Force kill', danger: true,
             };
             return {
                 action,
                 title: 'Force kill this worker?',
-                body: 'Force kill requests immediate termination of the worker and its whole process group, including descendants.',
+                body: 'Force kill requests immediate termination of the worker and its whole process group. On Windows it also terminates verified jobs owned by this launch’s headless descendants.',
                 confirm: 'Force kill',
                 danger: true,
             };
@@ -147,21 +147,21 @@ export function SessionHeader() {
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
     }, [pending]);
-    // A confirmation belongs to the session that asked for it. Switching
-    // sessions drops it rather than leaving another session's process on offer.
+    // Both session changes and replacement launches invalidate an open confirmation.
     const lifecycleId = session?.lifecycle_id;
+    const cleanupPending = session?.process?.process_group_cleanup_pending === true || session?.child_job_cleanup_pending === true;
+    const state = session && processState(session);
+    const canForce = Boolean(lifecycleId && (state?.running || cleanupPending));
     useEffect(() => {
-        asked.current = null;
-        setPending(null);
-    }, [selected, lifecycleId]);
+        const open = asked.current;
+        if (open && (open.sessionId !== selected || open.lifecycleId !== lifecycleId || (open.action === 'force-kill' && !canForce))) dismiss();
+    }, [selected, lifecycleId, canForce]);
 
-    if (!selected || !session) return null;
+    if (!selected || !session || !state) return null;
 
     // Bound to a local so the narrowing survives into the callbacks below,
     // which the compiler cannot narrow through.
     const sessionId: string = selected;
-    const state = processState(session);
-    const cleanupPending = session.process?.process_group_cleanup_pending === true;
     const cleanupHint = 'wait for remaining processes to exit or use Force kill';
     const pendingApprovals = [...(view?.confirmations.values() ?? [])]
         .filter((prompt) => prompt.settled_at === null).length;
@@ -174,7 +174,7 @@ export function SessionHeader() {
         : session.connected ? 'the worker is still attached' : undefined;
 
     function ask(action: Pending['action']): void {
-        if (action === 'force-kill' && !lifecycleId) return;
+        if (action === 'force-kill' && !canForce) return;
         const next = { ...describe(action, cleanupPending), sessionId, lifecycleId };
         asked.current = next;
         setPending(next);
@@ -185,7 +185,7 @@ export function SessionHeader() {
         if (confirmation.sessionId !== sessionId || confirmation.lifecycleId !== lifecycleId) return;
         const { action } = confirmation;
         if (action === 'force-kill') {
-            if (confirmation.lifecycleId) void client.workerAction(sessionId, action, confirmation.lifecycleId);
+            if (canForce && confirmation.lifecycleId) void client.workerAction(sessionId, action, confirmation.lifecycleId);
             return;
         }
         if (action === 'delete') {
@@ -296,7 +296,7 @@ export function SessionHeader() {
                         <MenuLabel>destructive</MenuLabel>
                         <MenuItem
                             danger
-                            disabled={!lifecycleId || (!state.running && !cleanupPending)}
+                            disabled={!canForce}
                             hint={state.running || cleanupPending ? (lifecycleId ? undefined : 'no verified launch ID') : 'no process is running'}
                             onSelect={() => ask('force-kill')}
                         >

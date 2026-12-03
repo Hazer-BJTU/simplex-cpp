@@ -425,6 +425,8 @@ export interface SubagentDescription {
 export interface SessionDescription {
     /** Current supervised launch. Capture this ID when asking for force-kill confirmation. */
     lifecycle_id?: string;
+    /** An exited ordinary parent still owns a headless descendant's Windows job. */
+    child_job_cleanup_pending?: boolean;
     /** Ordinary/headless session kind; legacy ordinary sessions may omit it. */
     kind?: 'ordinary' | 'headless';
     /** Headless lifecycle summary; not the child's raw event stream. */
@@ -925,7 +927,7 @@ export type HubMessage =
         /** Optional explanation of why an approval closed. */
         outcome?: ConfirmationOutcome;
     }
-    | { v?: number; type: 'process'; session: SessionId; process: ProcessDescription | null }
+    | { v?: number; type: 'process'; session: SessionId; lifecycle_id?: string; process: ProcessDescription | null }
     | {
         /** Panel protocol version; omission retains legacy v1 behavior. */
         v?: number;
