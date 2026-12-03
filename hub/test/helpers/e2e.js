@@ -59,3 +59,14 @@ export async function startE2eHub(overrides = {}) {
         mock: { enabled: true, ...mock },
     });
 }
+
+/** Fetch JSON from a hub base URL. */
+export async function api(base, path, options = {}) {
+    const response = await fetch(`${base}${path}`, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+}

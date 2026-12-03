@@ -1,0 +1,343 @@
+/** Recovery of real foreground processes across independent Hub CLI invocations. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
+import { parseArguments } from '../../bin/simplex-hub.ts';
+import { hubRoot, loadConfig } from '../../src/config.ts';
+import { sessionDir } from '../../src/launch/config-render.ts';
+import { managedRecordPath } from '../../src/launch/managed-sessions.ts';
+import { isSameProcess } from '../../src/launch/supervisor.ts';
+import { terminateWindowsProcess } from '../../src/launch/windows-process.ts';
+import { api, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
+import { connectWorker, until } from '../helpers/worker.js';
+
+/** An unused loopback port. */
+function freePort() {
+    return new Promise((resolve, reject) => {
+        const server = createServer();
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            server.close(() => resolve(port));
+        });
+    });
+}
+
+/** Start a hub as a child process and wait until it answers. */
+async function startHubProcess({ port, dataDir, backend, mockPort, toolsPort, launcher, nodeArgs = [] }) {
+    mkdirSync(dataDir, { recursive: true });
+    const configPath = join(dataDir, 'hub-test.json');
+    writeFileSync(configPath, JSON.stringify({ launcher, worker: { persistence: { backend } },
+        mock: { enabled: true, listen: '127.0.0.1:' + mockPort }, toolRequests: { port: toolsPort } }));
+    const args = [
+        process.env.SIMPLEX_E2E_HUB_CLI || join(hubRoot, 'bin', 'simplex-hub.ts'),
+        '--config', configPath,
+        '--listen', `127.0.0.1:${port}`,
+        '--data-dir', dataDir,
+        '--worker-bin', WORKER_BIN,
+        '--log-level', 'info',
+    ];
+    const { overrides, run } = parseArguments(args.slice(1));
+    const { config } = loadConfig({ file: run.config, overrides });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^SIMPLEX_.*_SCHEMA_DIR$/i.test(key)));
+    const child = spawn(process.execPath, [...nodeArgs, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    const base = `http://127.0.0.1:${port}`;
+    await until(async () => {
+        try {
+            const response = await fetch(`${base}/api/meta`);
+            return response.ok;
+        } catch {
+            return false;
+        }
+    }, { timeout: 15000, label: 'hub to start' }).catch((error) => {
+        throw new Error(`${error.message}\nhub output:\n${output}`);
+    });
+    return { child, base, config, output: () => output };
+}
+
+/** Wait for a hub started as a child to exit. */
+function waitForExit(child, timeoutMs = 10000) {
+    return Promise.race([
+        new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
+        new Promise((resolve) => {
+            const timer = setTimeout(() => resolve(null), timeoutMs);
+            timer.unref?.();
+        }),
+    ]);
+}
+
+/** One private deployment. Crash only its Hub; remember independently
+ * verified fixture processes for cleanup even if an assertion fails. */
+async function recoveryDeployment(t, backend, launcher, nodeArgs) {
+    const scratch = mkdtempSync(join(tmpdir(), 'simplex recovered job '));
+    const dataDir = join(scratch, 'hub');
+    const settings = { dataDir, backend, launcher, nodeArgs, port: await freePort(), mockPort: await freePort(), toolsPort: await freePort() };
+    const registry = join(dataDir, 'hub.json');
+    const allocation = managedRecordPath({ dataDir }, 'test');
+    const route = '/api/sessions/test';
+    const spec = { provider: 'mock', model: 'mock-text', modalityAssistProvider: null };
+    const identities = [];
+    let hub;
+    const boot = async () => { hub = await startHubProcess(settings); };
+    const crash = async () => {
+        if (!hub || hub.child.exitCode !== null || hub.child.signalCode !== null) return;
+        const exited = waitForExit(hub.child);
+        hub.child.kill('SIGKILL');
+        assert.ok(await exited);
+        hub = null;
+    };
+    const request = async (path, method = 'GET', body, status = 200) => {
+        const result = await api(hub.base, path, { method, body });
+        assert.equal(result.status, status, JSON.stringify(result.body));
+        return result.body;
+    };
+    const snapshot = () => JSON.parse(readFileSync(registry, 'utf8'));
+    const start = async (extraArgs = []) => {
+        const result = await request(route + '/start', 'POST', { spec: { ...spec, extraArgs } });
+        assert.ok(result.ok, result.error);
+        const record = await until(() => {
+            const p = snapshot().sessions.find(s => s.id === 'test').process;
+            return p?.pid === result.pid && p.pid_start_time && p;
+        }, { timeout: 15000, label: 'published process identity' });
+        identities.push(record);
+        await until(async () => (await request(route)).session.identity.state === 'live', { timeout: 15000 });
+        return record;
+    };
+    t.after(async () => {
+        await crash();
+        if (existsSync(allocation)) {
+            const saved = JSON.parse(readFileSync(allocation, 'utf8')).lifecycle?.process;
+            if (saved && !identities.some(p => p.pid === saved.pid && p.pid_start_time === saved.pid_start_time)) identities.push(saved);
+        }
+        for (const p of identities) {
+            if (p.windows_job) await terminateWindowsProcess(p.pid, p.pid_start_time, p.windows_job);
+            else if (isSameProcess(p.pid, p.pid_start_time)) {
+                process.kill(p.pid, 'SIGKILL');
+                await until(() => !isSameProcess(p.pid, p.pid_start_time));
+            }
+        }
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    await boot();
+    await request('/api/sessions', 'POST', { session: 'test', spec }, 201);
+    return { registry, allocation, route, snapshot, boot, crash, request, start };
+}
+
+describe('Hub crash recovery', { skip: e2eSkip }, () => {
+    it('adopts a live SQLite worker when the Hub dies before saving its new PID', { timeout: 60000 }, async t => {
+        const preload = join(import.meta.dirname, '..', 'fixtures', 'interrupt-process-save.cjs');
+        const d = await recoveryDeployment(t, 'sqlite', undefined, ['--require', preload]);
+        const previous = await d.start();
+        assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+        const marker = join(dirname(d.registry), 'interrupt-after-lifecycle');
+        writeFileSync(marker, previous.lifecycle_id);
+        await assert.rejects(d.request(d.route + '/start', 'POST', {}), /fetch failed|socket/i);
+        assert.equal(existsSync(marker), false);
+        const { lifecycle } = JSON.parse(readFileSync(d.allocation, 'utf8'));
+        assert.equal(lifecycle.dispatch, 'pending');
+        assert.notEqual(lifecycle.id, previous.lifecycle_id);
+        assert.notEqual(d.snapshot().sessions.find(s => s.id === 'test').process?.pid, lifecycle.process.pid);
+        await d.boot();
+        const live = await until(async () => {
+            const { session } = await d.request(d.route);
+            return session.connected && session.identity.state === 'live' && session;
+        }, { timeout: 30000 });
+        assert.equal(live.process.pid, lifecycle.process.pid);
+        assert.ok(isSameProcess(live.process.pid, lifecycle.process.pid_start_time));
+        assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, true);
+        assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'completed');
+    });
+    it('keeps a concurrent snapshot from settling a newer SQLite dispatch', { timeout: 90000 }, async t => {
+        const d = await recoveryDeployment(t, 'sqlite');
+        const old = await d.start();
+        assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+        const starting = d.start();
+        await d.request('/api/sessions', 'POST', { session: 'concurrent' }, 201);
+        const concurrent = d.snapshot().sessions.find(s => s.id === 'test');
+        if (concurrent.process) assert.equal(concurrent.process.lifecycle_id, concurrent.lifecycle_id);
+        const current = await starting;
+        const workerId = (await d.request(d.route)).session.identity.worker_id;
+        assert.notEqual(old.lifecycle_id, current.lifecycle_id);
+        const mixed = d.snapshot();
+        const row = mixed.sessions.find(s => s.id === 'test');
+        assert.equal(row.lifecycle_id, current.lifecycle_id);
+        row.process = { ...old, state: 'exited' };
+        delete row.process.lifecycle_id; // 7e07aed could combine these fields on disk.
+        const journal = JSON.parse(readFileSync(d.allocation, 'utf8'));
+        assert.equal(journal.lifecycle.process.pid, current.pid);
+        assert.equal(journal.lifecycle.process.pid_start_time, current.pid_start_time);
+        const legacy = structuredClone(journal);
+        delete legacy.lifecycle.process;
+        for (const [saved, hasBinding] of [[legacy, false], [journal, true]]) {
+            await d.crash();
+            assert.ok(isSameProcess(current.pid, current.pid_start_time));
+            writeFileSync(d.registry, JSON.stringify(mixed));
+            writeFileSync(d.allocation, JSON.stringify(saved));
+            await d.boot();
+            const restored = await until(async () => {
+                const { session } = await d.request(d.route);
+                return session.connected && session.identity.state === 'live' && session;
+            }, { timeout: 30000, label: 'same worker reconnects to replacement Hub' });
+            assert.equal(restored.identity.worker_id, workerId);
+            assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'pending');
+            if (hasBinding) {
+                assert.equal(restored.process.pid, current.pid);
+                assert.equal(restored.process.state, 'running');
+                assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, true);
+                assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'completed');
+            } else {
+                assert.equal(restored.process, null);
+                assert.equal((await d.request(d.route + '/start', 'POST', {}, 409)).ok, false);
+                assert.equal((await d.request(d.route + '/force-kill', 'POST')).ok, false);
+            }
+        }
+    });
+
+    for (const cleanup of ['force-kill', 'natural exit']) it('recovers an exited root with a responding descendant: ' + cleanup,
+        { skip: process.platform !== 'win32', timeout: 90000 }, async t => {
+            const server = createServer();
+            server.listen(0, '127.0.0.1');
+            await once(server, 'listening');
+            const connected = once(server, 'connection');
+            let leaf;
+            t.after(() => { leaf?.destroy(); server.close(); });
+            const fixture = join(import.meta.dirname, '..', 'fixtures', 'fake-worker.js');
+            const d = await recoveryDeployment(t, 'json', { kind: 'command',
+                command: [process.execPath, fixture, '--config', '{config}', '--session', '{session}'] });
+            const root = await d.start(['--through-intermediary', '--child-port', String(server.address().port)]);
+            [leaf] = await connected;
+            leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+            const echo = async () => {
+                const reply = once(leaf, 'data');
+                leaf.write('still responding');
+                assert.equal((await reply)[0].toString(), 'still responding');
+            };
+            await until(() => readFileSync(root.log_path, 'utf8').includes('intermediary exited 0'));
+            assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+            const retired = d.snapshot();
+            const entry = retired.sessions.find(s => s.id === 'test');
+            assert.equal(entry.process.state, 'exited');
+            assert.equal(entry.process.windows_job, root.windows_job);
+            await d.crash();
+            delete entry.process.lifecycle_id; // Upgrade a genuine job from the previous snapshot format.
+            writeFileSync(d.registry, JSON.stringify(retired));
+            await d.boot();
+            const recovered = (await d.request(d.route)).session.process;
+            assert.equal(recovered.state, 'exited');
+            assert.equal(recovered.process_group_cleanup_pending, true);
+            assert.equal(recovered.pid, root.pid);
+            assert.match((await d.request(d.route + '/start', 'POST', {}, 409)).error, /Windows job/);
+            assert.equal((await d.request(d.route, 'DELETE', undefined, 409)).error, 'session_busy');
+            assert.equal(d.snapshot().sessions.find(s => s.id === 'test').process.windows_job, root.windows_job);
+            await echo();
+            if (cleanup === 'force-kill') {
+                const killed = await d.request(d.route + '/force-kill', 'POST');
+                assert.deepEqual(killed, { ok: true, forced: true, how: 'windows-process-tree' });
+                await until(() => leaf.destroyed);
+            } else leaf.end();
+            await until(async () => !(await d.request(d.route)).session.process?.process_group_cleanup_pending,
+                { timeout: 15000, label: 'verified job drain published to panel' });
+            const next = await d.start();
+            assert.notEqual(next.lifecycle_id, root.lifecycle_id);
+            assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+            await d.request(d.route, 'DELETE');
+        });
+    for (const backend of ['sqlite', 'json']) it('adopts a worker that outlives a crashed hub with ' + backend,
+        { timeout: 180000 }, async () => {
+        const port = await freePort();
+        const scratch = mkdtempSync(join(tmpdir(), 'simplex-hub-orphan-'));
+        const dataDir = join(scratch, 'hub');
+        // The surviving worker retains all three endpoints across Hub replacement.
+        const settings = { port, dataDir, backend, mockPort: await freePort(), toolsPort: await freePort() };
+        const first = await startHubProcess(settings);
+        let second = null;
+        let panel, original;
+        try {
+            await api(first.base, '/api/sessions', {
+                method: 'POST',
+                body: { session: 'orphan', spec: { provider: 'mock', model: 'mock-text', modalityAssistProvider: null } },
+            });
+            const started = await api(first.base, '/api/sessions/orphan/start', { method: 'POST' });
+            assert.equal(started.body.ok, true, started.body.error);
+            const workerPid = started.body.pid;
+
+            const workerId = await until(async () => {
+                const described = await api(first.base, '/api/sessions/orphan');
+                const { connected, identity } = described.body.session;
+                return connected && identity.state === 'live' && identity.worker_id;
+            }, { timeout: 60000, label: 'the first hub to see the worker' });
+            // Adoption is only possible when the process record reached disk.
+            const storedProcess = () => {
+                const path = join(dataDir, 'hub.json');
+                return existsSync(path) && JSON.parse(readFileSync(path, 'utf8')).sessions[0]?.process;
+            };
+            original = await until(() => {
+                const p = storedProcess();
+                return p?.pid === workerPid && p.pid_start_time && p;
+            }, { timeout: 10000, label: 'persisted worker identity' });
+
+            // Simulate a hub crash: the process dies without stopping anything.
+            first.child.kill('SIGKILL');
+            assert.ok(await waitForExit(first.child));
+
+            // The replacement Hub may take time to start. Exercise several
+            // reconnect attempts with the original log pipe readers gone.
+            await new Promise(resolve => setTimeout(resolve, 2500));
+            assert.ok(isSameProcess(workerPid, original.pid_start_time));
+            second = await startHubProcess(settings);
+            const adopted = await until(async () => {
+                const described = await api(second.base, '/api/sessions/orphan');
+                const session = described.body.session;
+                return session.process?.state === 'running' && session.connected && session.identity.state === 'live' && session;
+            }, { timeout: 30000, label: 'the second hub to adopt the worker' });
+            assert.equal(adopted.process.pid, workerPid);
+            assert.equal(adopted.identity.worker_id, workerId);
+            panel = await connectWorker(second.base.replace('http:', 'ws:') + '/panel/ws');
+            panel.send({ v: 1, type: 'subscribe', session: 'orphan' });
+            await panel.waitFor(m => m.type === 'subscribed');
+            panel.send({ v: 1, type: 'input', session: 'orphan', request_id: 'after-crash',
+                content: [{ type: 'text', modality: 'text', raw: 'after-crash' }] });
+            const { envelope } = await panel.waitFor(m => m.type === 'event' && m.envelope.event === 'run_finished'
+                && m.envelope.request_id === 'after-crash', { timeout: 20000 });
+            assert.equal(envelope.worker_id, workerId);
+            assert.equal(envelope.data.status, 'completed');
+            if (backend === 'sqlite') {
+                const snapshot = await api(second.base, '/api/sessions/orphan/snapshot');
+                assert.equal(snapshot.body.backend, 'sqlite');
+                assert.equal(snapshot.body.state.meta.session_id, 'orphan');
+            }
+
+            const stopped = await api(second.base, '/api/sessions/orphan/stop', { method: 'POST' });
+            assert.equal(stopped.body.ok, true, JSON.stringify(stopped.body));
+            assert.equal(stopped.body.how, 'shutdown-signal');
+        } catch (error) {
+            const workerLog = join(sessionDir(first.config, 'orphan'), 'logs', 'worker.log');
+            const logs = existsSync(workerLog) ? readFileSync(workerLog, 'utf8').slice(-8192) : '(no worker log)';
+            throw new Error(
+                `${error.message}\nfirst hub:\n${first.output()}\n`
+                + `second hub:\n${second?.output() ?? '(not started)'}\nworker log:\n${logs}`,
+                { cause: error });
+        } finally {
+            await panel?.close();
+            second?.child.kill('SIGTERM');
+            if (second) await waitForExit(second.child);
+            if (first.child.exitCode === null && first.child.signalCode === null) {
+                first.child.kill('SIGKILL');
+                await waitForExit(first.child);
+            }
+            if (original && isSameProcess(original.pid, original.pid_start_time)) {
+                process.kill(original.pid, 'SIGKILL');
+                await until(() => !isSameProcess(original.pid, original.pid_start_time));
+            }
+            rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        }
+    });
+});

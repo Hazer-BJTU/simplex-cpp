@@ -84,7 +84,7 @@ test('Windows dependency validation runs only on manual dispatch', () => {
     const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
     assert.deepEqual(events, ['workflow_dispatch']);
     assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
-    assert.match(windows, /adopts a worker that outlives a crashed hub.*test\/e2e\/e2e\.test\.js/);
+    assert.match(windows, /node --test .*test\/e2e\/hub-recovery\.test\.js/);
 });
 
 test('musl validation stays manual for development and is reusable for releases', () => {

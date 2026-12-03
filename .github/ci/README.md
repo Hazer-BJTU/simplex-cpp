@@ -50,10 +50,13 @@ the local launcher and supervisor suites. The required offline Hub/worker
 tests create a managed session through the API, approve a real process tool,
 and verify its SQLite snapshot, restored model conversation and removal. They
 also exercise startup failure, oversized management requests, retrying removal,
-and job termination after an intermediary exits. The staged npm CLI runs twice
-against the same data directory. After the first Hub is killed, its SQLite or
-JSON worker must reconnect with the original PID, creation time and worker ID
-and complete a model request. Missing worker binaries, plugins or schemas fail the job.
+and job termination after an intermediary exits. The recovery suite runs the
+staged npm CLI across crashes, including interruption before publishing a new
+PID and recovery with old or mixed lifecycle metadata. Its SQLite and JSON
+workers reconnect with the original PID, creation time and worker ID and
+complete a model request. A root that exits first retains its job across
+Hub restart until natural or forced descendant exit permits start and deletion.
+Missing worker binaries, plugins or schemas fail the job.
 
 ## Separate manual musl validation
 
