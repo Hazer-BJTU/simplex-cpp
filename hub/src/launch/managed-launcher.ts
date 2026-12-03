@@ -4,7 +4,7 @@
  * Session supervision switches to it only with durable allocation/lifecycle
  * ownership; legacy launchers remain unchanged until that integration lands.
  */
-import { encodeManagementRequest, executeManagement, managedConfigPath, targetPaths, validateAllocation } from './management.ts';
+import { executeManagement, managedConfigPath, serializeManagementRequest, targetPaths, validateAllocation } from './management.ts';
 import type {
     AllocationReference, ManagementInvocation, ManagementOperation, ManagementReply,
     ManagementRequest,
@@ -171,7 +171,7 @@ export class ManagedLauncher {
     }
 
     /** Build one no-PTY invocation, using exactly the same target for both commands. */
-    private invocation(args: string[]): ManagementInvocation {
+    private invocation(args: string[], stdin?: string): ManagementInvocation {
         const { target, executable, cwd, env } = this.options;
         let command = executable;
         let arguments_ = args;
@@ -183,14 +183,21 @@ export class ManagedLauncher {
                 [executable, ...args].map(shellQuote).join(' ')];
         } else if (target.kind === 'docker') {
             command = target.command;
-            arguments_ = [...target.args, 'exec', target.container, executable, ...args];
+            arguments_ = [...target.args, 'exec', ...(stdin === undefined ? [] : ['-i']), target.container, executable, ...args];
         }
-        return { command, args: arguments_, cwd, env: { ...env } };
+        return { command, args: arguments_, cwd, env: { ...env }, ...(stdin === undefined ? {} : { stdin }) };
     }
 
     /** Build a management command without inspecting any target file on the Hub. */
     buildManagementInvocation(request: ManagementRequest): ManagementInvocation {
-        return this.invocation(['manage', '--request', encodeManagementRequest(request, targetPaths(this.options.target))]);
+        const json = serializeManagementRequest(request, targetPaths(this.options.target));
+        const encoded = Buffer.from(json).toString('base64');
+        const invocation = this.invocation(['manage', '--request', encoded]);
+        // Bound even worst-case Windows quoting (doubled backslashes and quotes)
+        // in the transport prefix. The Base64 argument needs no escaping.
+        const prefix = [invocation.command, ...invocation.args].join(' ').length - encoded.length;
+        if (2 * prefix + 3 * (invocation.args.length + 1) + encoded.length < 32767) return invocation;
+        return this.invocation(['manage', '--request-stdin'], json);
     }
 
     /** Execute one request; callers retain the reference/request identity for reconciliation. */

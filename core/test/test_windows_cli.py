@@ -30,9 +30,9 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
     env = worker_test_environment()
     env.update(PATH=str(Path(os.environ["SystemRoot"]) / "System32"), PYTHONUTF8="1")
 
-    def run(*args, code=0):
+    def run(*args, code=0, input=None):
         result = subprocess.run(args, cwd=cwd, env=env, capture_output=True,
-                                encoding="utf-8", timeout=15)
+                                input=input, encoding="utf-8", timeout=15)
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
         return result
 
@@ -75,6 +75,12 @@ with tempfile.TemporaryDirectory(prefix="simplex cli ") as directory:
         print("No distinct NTFS short name for the parent; skipping short-name fork retries")
     bad_request = run(launcher, "manage", "--request", "invalid!", code=1)
     assert not json.loads(bad_request.stdout)["ok"]
+    for arguments, payload, expected in [
+            ([], "", "invalid_arguments"),
+            (["--request-stdin", "--request", "e30="], "{}", "invalid_arguments"),
+            (["--request-stdin"], "{}{}", "invalid_request")]:
+        reply = run(launcher, "manage", *arguments, input=payload, code=1)
+        assert json.loads(reply.stdout)["error"]["code"] == expected
     assert json.loads(run(launcher, "protocol").stdout) == manifest
     assert run(launcher, "protocol", "--hash").stdout.strip() == manifest["fingerprint"]
     assert "Usage:" in run(launcher, "protocol", "--help").stdout

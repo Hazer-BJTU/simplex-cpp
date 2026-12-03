@@ -27,9 +27,12 @@ launcher fills managed endpoints when it starts the worker. [Worker settings](wo
 
 ## Manage worker storage
 
-The Hub normally invokes `simplex manage --request BASE64` on the target.
-Each invocation accepts one UTF-8 JSON object encoded as standard padded
-Base64 in the command-line argument. All operations require `version: 1`,
+The target accepts one UTF-8 JSON object per invocation. With
+`simplex manage --request-stdin`, write the JSON bytes to stdin and close it.
+`simplex manage --request BASE64` accepts the same object encoded as standard
+padded Base64. The Hub uses stdin when the request and transport arguments
+approach the Windows command-line limit. Remote targets handling these requests
+also need a manager with `--request-stdin` support. All operations require `version: 1`,
 `request_id`, `operation`, `allocation_id` and the absolute, normalized
 allocation `directory` on that target. Use the allocation ID and path from the
 managed session record. The directory belongs to one allocation beneath the configured root.

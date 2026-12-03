@@ -48,6 +48,7 @@ export interface ManagementInvocation {
     args: string[];
     cwd: string;
     env: Record<string, string>;
+    stdin?: string;
 }
 
 /**
@@ -133,13 +134,13 @@ export function validateAllocation(reference: AllocationReference, paths = posix
     }
 }
 
-/** Encode exactly one UTF-8 JSON request for argv; never log the returned string. */
-export function encodeManagementRequest(request: ManagementRequest, paths = posix): string {
+/** Serialize one validated request. The result may contain credentials. */
+export function serializeManagementRequest(request: ManagementRequest, paths = posix): string {
     validateAllocation({ allocationId: request.allocation_id, directory: request.directory }, paths);
     if (request.version !== 1 || !/^[A-Za-z0-9_-]{1,128}$/.test(request.request_id)) {
         throw new TypeError('invalid management request identity or version');
     }
-    return Buffer.from(JSON.stringify(request), 'utf8').toString('base64');
+    return JSON.stringify(request);
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -199,7 +200,7 @@ export async function executeManagement(
             child = spawn(invocation.command, invocation.args, {
                 cwd: invocation.cwd,
                 env: { ...process.env, ...invocation.env },
-                stdio: ['ignore', 'pipe', 'pipe'],
+                stdio: ['pipe', 'pipe', 'pipe'],
                 shell: false,
                 windowsHide: true,
             });
@@ -212,12 +213,15 @@ export async function executeManagement(
             // Terminate only our transport. A remote mutation may still finish;
             // destroying pipes cannot imply rollback or authorize worker deletion.
             child.kill('SIGKILL');
+            child.stdin.destroy();
             child.stdout.destroy();
             child.stderr.destroy();
         };
         signal?.addEventListener('abort', abort, { once: true });
         if (signal?.aborted) abort();
         child.on('error', () => { if (!failure) failure = 'spawn_failed'; });
+        child.stdin.on('error', () => { failure ??= 'pipe_failed'; });
+        child.stdin.end(invocation.stdin, 'utf8');
         child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
         child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
         for (const pipe of [child.stdout, child.stderr]) {

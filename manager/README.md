@@ -20,7 +20,8 @@ results, ownership rules, and examples.
 
 ## Implementation boundaries
 
-- `src/main.cpp` decodes one Base64 argv request and writes one JSON response.
+- `src/main.cpp` reads one UTF-8 JSON request from stdin or decodes a Base64
+  command-line request, then writes one JSON response.
   It does not initialize providers, networking, tools, or the agent loop.
 - `src/service.cpp` validates target paths and allocation identities, acquires
   stable sibling locks, and publishes the allocation control document atomically.
@@ -118,7 +119,7 @@ allocation means storage preparation succeeded, not that a worker is running.
 The tests cover shared/exclusive lifetime fencing, legacy locks, wrong identity,
 symlinks, startup capture, interrupted mutation recovery, full 10 MiB state reads,
 and the real CLI/router protocol. No receive-size budget is imposed. Full
-in-memory collection is intentional; argv limits still apply to requests.
+in-memory collection is intentional. Use `--request-stdin` for large requests.
 
 ## Persistence backends
 

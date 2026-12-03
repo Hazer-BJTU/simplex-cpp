@@ -8,13 +8,14 @@ import { test } from 'node:test';
 import { ManagedLauncher } from '../src/launch/managed-launcher.ts';
 import { managementPolicy, separateLocalRoot } from '../src/launch/managed-sessions.ts';
 import {
-    encodeManagementRequest, executeManagement, ManagementError, validateAllocation,
+    serializeManagementRequest, executeManagement, ManagementError, validateAllocation,
 } from '../src/launch/management.ts';
 
 const reference = { allocationId: 'demo-1', directory: '/target only/allocations/demo-1' };
 const request = { version: 1, request_id: 'request-1', allocation_id: reference.allocationId,
     directory: reference.directory, operation: 'inspect' };
 const success = { version: 1, request_id: request.request_id, ok: true, result: { status: 'ready' } };
+const encodedRequest = Buffer.from(JSON.stringify(request)).toString('base64');
 const local = { ...reference, directory: join(tmpdir(), 'target only', reference.allocationId) };
 const base = { executable: '/opt/simplex install/bin/simplex', cwd: tmpdir(), env: { FIXTURE: 'value' } };
 
@@ -61,7 +62,7 @@ test('SSH uses no PTY and POSIX quoting preserves each argument without executin
     // Parse using an actual POSIX shell, but only print the resulting argv.
     const parse = command => execFileSync('/bin/sh', ['-c', `set -- ${command}; printf '%s\\0' "$@"`]);
     assert.deepEqual(parse(invocation.args.at(-1)).toString().split('\0').slice(0, -1),
-        [executable, 'manage', '--request', encodeManagementRequest(request)]);
+        [executable, 'manage', '--request', encodedRequest]);
     const run = launcher.buildWorkerInvocation(reference, `${reference.directory}/config/config.yaml`, ['--session', "a'b"]);
     assert.deepEqual(parse(run.args.at(-1)).toString().split('\0').slice(0, -1),
         [executable, 'run', '--config', `${reference.directory}/config/config.yaml`, '--session', "a'b"]);
@@ -76,7 +77,7 @@ test('Docker manager and worker use the same explicit context and existing conta
         target: { kind: 'docker', command: '/usr/bin/docker', args: ['--context', 'remote'], container: 'worker-1' } });
     const invocation = launcher.buildManagementInvocation(request);
     assert.deepEqual(invocation.args, ['--context', 'remote', 'exec', 'worker-1', base.executable,
-        'manage', '--request', encodeManagementRequest(request)]);
+        'manage', '--request', encodedRequest]);
     const run = launcher.buildWorkerInvocation(reference, `${reference.directory}/config/config.yaml`, []);
     assert.deepEqual(run.args.slice(0, 5), invocation.args.slice(0, 5));
     assert.equal(run.command, invocation.command);
@@ -85,12 +86,12 @@ test('Docker manager and worker use the same explicit context and existing conta
 
 test('invalid allocation identities, non-normalized paths and unsafe destinations fail before spawning', () => {
     for (const directory of ['relative', '/', '/x/../y', '/x/./y', '/x//y', '/x/', '/x\0y']) {
-        assert.throws(() => encodeManagementRequest({ ...request, directory }), /normalized absolute/);
+        assert.throws(() => serializeManagementRequest({ ...request, directory }), /normalized absolute/);
     }
     for (const allocation_id of ['', '../other', 'a'.repeat(129)]) {
-        assert.throws(() => encodeManagementRequest({ ...request, allocation_id }), /identity/);
+        assert.throws(() => serializeManagementRequest({ ...request, allocation_id }), /identity/);
     }
-    assert.throws(() => encodeManagementRequest({ ...request, request_id: 'with spaces' }), /identity/);
+    assert.throws(() => serializeManagementRequest({ ...request, request_id: 'with spaces' }), /identity/);
     assert.throws(() => new ManagedLauncher({ ...base,
         target: { kind: 'ssh', command: 'ssh', args: [], host: '-oProxyCommand=bad' } }), /transport/);
     const launcher = new ManagedLauncher({ ...base, target: { kind: 'local' } });
@@ -105,7 +106,7 @@ test('Windows targets accept complete volumes and preserve the remote POSIX boun
     for (const directory of ['C:/worker space/猫', 'D:\\root\\child', '\\\\server\\share\\child',
         '\\\\?\\C:\\root\\child', '\\\\?\\UNC\\server\\share\\child']) {
         assert.doesNotThrow(() => validateAllocation({ ...reference, directory }, win32));
-        assert.throws(() => encodeManagementRequest({ ...request, directory }), /normalized absolute/);
+        assert.throws(() => serializeManagementRequest({ ...request, directory }), /normalized absolute/);
     }
     for (const directory of ['C:', 'C:\\', '\\root', '/root', 'C:relative', 'C:\\x\\..\\y', 'C:\\a\\\\b',
         '\\\\server\\share', '\\\\server\\share\\', '\\\\.\\pipe\\test', '\\\\?\\GLOBALROOT\\Device\\test']) {
@@ -134,6 +135,25 @@ test('every transport requires a fully qualified Hub-local cwd', () => {
         for (const cwd of invalid) {
             assert.throws(() => managementPolicy({ ...policy, cwd }), /absolute Hub-local/);
         }
+    }
+});
+
+test('large sources use UTF-8 stdin through local, SSH and Docker invocations', async () => {
+    const configuration = '# ' + '🐈'.repeat(50000) + '\n';
+    for (const target of [{ kind: 'local' }, { kind: 'ssh', command: 'ssh', args: [], host: 'target' },
+        { kind: 'docker', command: 'docker', args: [], container: 'target' }]) {
+        const input = { ...request, directory: target.kind === 'local' ? local.directory : request.directory,
+            operation: 'prepare', configuration };
+        const invocation = new ManagedLauncher({ ...base, target }).buildManagementInvocation(input);
+        assert.deepEqual(JSON.parse(invocation.stdin), input);
+        assert.match(invocation.args.join(' '), /--request-stdin/);
+        assert.ok(invocation.args.join(' ').length < 256);
+        if (target.kind === 'docker') assert.deepEqual(invocation.args.slice(0, 3), ['exec', '-i', 'target']);
+        if (target.kind === 'ssh') assert.deepEqual(invocation.args.slice(0, 3), ['-T', '--', 'target']);
+        const probe = child(`const r = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            process.stdout.write(JSON.stringify({version: 1, request_id: r.request_id, ok: true, result: r}));`);
+        const reply = await executeManagement({ ...probe, stdin: invocation.stdin }, input.request_id);
+        assert.deepEqual(reply.result, input);
     }
 });
 

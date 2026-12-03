@@ -54,7 +54,10 @@ test('Hub runs, inspects, resumes and removes a local managed worker', { skip: e
             persistence: { enabled: true, backend: 'sqlite' } });
         const document = renderWorkerConfig({ config: ctx.config, sessionId: id, spec,
             endpoints: ctx.hub.supervisor.endpointsFor(id, 'before-prepare'), mock: { baseUrl: ctx.hub.mock.baseUrl } });
-        await api('/api/configurations/worker/offline', 'PUT', { text: JSON.stringify(document), revision: null });
+        // A valid source above the Windows command-line limit must survive both
+        // prepare on start and the reconciliation prepare during deletion.
+        const yaml = '# ' + '🐈'.repeat(48000) + '\n' + JSON.stringify(document);
+        await api('/api/configurations/worker/offline', 'PUT', { text: yaml, revision: null });
         const local = await api('/api/configurations/launch/local');
         const launch = { management: { target: { kind: 'local' }, root: join(scratch, 'worker allocations'),
             executable, cwd: scratch, env: workerEnv } };
@@ -128,6 +131,23 @@ test('Hub runs, inspects, resumes and removes a local managed worker', { skip: e
         await stop();
         await api(route, 'DELETE');
         assert.equal(existsSync(allocation), false);
+
+        // Reconcile an allocation left removing=true by an earlier failed
+        // dispatch. Only the target executable becomes available on retry.
+        const unavailable = join(scratch, 'restored installation');
+        launch.management.executable = join(unavailable, process.platform === 'win32' ? 'simplex.exe' : 'simplex');
+        await api('/api/configurations/launch/restore', 'PUT', { text: JSON.stringify(launch), revision: null });
+        await api('/api/sessions', 'POST', { session: 'retry-remove', spec: { launchConfig: 'restore', workerConfig: 'offline' } });
+        const retryRoute = '/api/sessions/retry-remove';
+        assert.equal((await fetch(ctx.base + retryRoute + '/start', { method: 'POST' })).status, 409);
+        assert.equal((await fetch(ctx.base + retryRoute, { method: 'DELETE' })).status, 500);
+        const pending = readManagedSession(ctx.config, 'retry-remove');
+        assert.equal(pending.removing, true);
+        assert.equal(pending.configuration, yaml);
+        symlinkSync(dirname(WORKER_BIN), unavailable, process.platform === 'win32' ? 'junction' : 'dir');
+        await api(retryRoute, 'DELETE');
+        assert.equal(readManagedSession(ctx.config, 'retry-remove'), null);
+        assert.equal(existsSync(pending.reference.directory), false);
     } finally {
         await panel?.close();
         await ctx.hub.stop();
