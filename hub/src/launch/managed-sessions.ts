@@ -9,6 +9,7 @@ import { ManagementError, managedConfigPath, targetPaths, validateAllocation } f
 import type { AllocationReference, ManagementOperation, ForkSource } from './management.ts';
 import { sessionDir } from './config-render.ts';
 import type { HubConfig } from '../config.ts';
+import { resolveLauncherCwd } from '../config.ts';
 import type { WorkerEndpoints } from './invocation.ts';
 
 /** Operator-owned launch policy. The root belongs to the target, not the Hub. */
@@ -30,7 +31,7 @@ export function defaultLocalManagement(config: HubConfig, env: Record<string, st
     return managementPolicy({
         target: { kind: 'local' },
         executable: join(dirname(config.worker.bin), process.platform === 'win32' ? 'simplex.exe' : 'simplex'),
-        cwd: resolve(config.launcher.cwd || process.cwd()),
+        cwd: resolveLauncherCwd(process.cwd(), config.launcher.cwd),
         env,
         root: defaultLocalRoot(config),
     });

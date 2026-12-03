@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
 import { SCENARIOS } from './mock/provider.ts';
 import type { Scenario } from './mock/provider.ts';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIN_LOG_RING_BYTES } from './util/log-preview.ts';
 
@@ -413,6 +413,15 @@ export function parseConfigText(text: string, file: string): Record<string, unkn
 /** Resolve a possibly relative path against `base`; absolute paths pass through. */
 export function resolveAgainst(base: string, value: string): string {
     return isAbsolute(value) ? value : resolve(base, value);
+}
+
+/** Resolve ordinary relative launcher paths without consulting a drive's current directory. */
+export function resolveLauncherCwd(base: string, value: string): string {
+    const root = parse(value).root;
+    if (process.platform === 'win32' && root && (!isAbsolute(value) || root.length === 1)) {
+        throw new Error('launcher.cwd must be relative to its base or a fully qualified Windows path');
+    }
+    return resolve(base, value);
 }
 
 /** Apply path resolution to a merged configuration. */

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs
 import { join, resolve, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { sessionDir } from '../launch/config-render.ts';
-import { mergeConfig } from '../config.ts';
+import { mergeConfig, resolveLauncherCwd } from '../config.ts';
 import type { HubConfig } from '../config.ts';
 import type { WorkerEndpoints } from '../launch/invocation.ts';
 import { ConfigurationStore, launchDocument, workerDocument, writeConfigFile, configError } from './store.ts';
@@ -82,7 +82,7 @@ export function sessionLaunch(config: HubConfig, id: string): { config: HubConfi
     const launch = launchDocument(readFileSync(path, 'utf8'), config);
     const resolved = mergeConfig(config, { launcher: launch.launcher, worker: launch.worker ?? {} });
     const directory = join(sessionDir(config, id), 'config');
-    if (resolved.launcher.cwd) resolved.launcher.cwd = resolve(directory, resolved.launcher.cwd);
+    if (resolved.launcher.cwd) resolved.launcher.cwd = resolveLauncherCwd(directory, resolved.launcher.cwd);
     if (!launch.management && launch.worker?.bin && !isAbsolute(launch.worker.bin)) resolved.worker.bin = resolve(directory, launch.worker.bin);
     return { config: resolved, launch };
 }

@@ -15,6 +15,21 @@ import { connectWorker, until } from '../helpers/worker.js';
 const workerEnv = Object.fromEntries(Object.keys(process.env)
     .filter(name => /^SIMPLEX_.*_SCHEMA_DIR$/i.test(name)).map(name => [name, '']));
 
+test('a default SQLite API session rejects drive-dependent launcher cwd before binding storage',
+    { skip: process.platform !== 'win32' || e2eSkip }, async () => {
+        const { hub, base, config } = await startE2eHub({ launcher: { cwd: '\\work' },
+            worker: { persistence: { backend: 'sqlite' } } });
+        try {
+            const created = await fetch(base + '/api/sessions', { method: 'POST',
+                headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: 'ambiguous' }) });
+            assert.equal(created.status, 201);
+            const started = await fetch(base + '/api/sessions/ambiguous/start', { method: 'POST' });
+            assert.equal(started.status, 409);
+            assert.match((await started.json()).error, /launcher\.cwd.*fully qualified/);
+            assert.equal(readManagedSession(config, 'ambiguous'), null);
+        } finally { await hub.stop(); }
+    });
+
 test('Hub runs, inspects, resumes and removes a local managed worker', { skip: e2eSkip, timeout: 90000 }, async t => {
     const scratch = mkdtempSync(join(tmpdir(), 'simplex local Hub '));
     t.after(() => rmSync(scratch, { recursive: true, force: true }));
