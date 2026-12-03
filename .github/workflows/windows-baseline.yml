@@ -62,4 +62,7 @@ jobs:
           node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
+          .\node_modules\.bin\playwright.cmd install --only-shell chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_WINDOWS_BROWSER = 'chromium'
           node --test --test-concurrency=1 test/persist.test.js test/e2e/hub-recovery.test.js

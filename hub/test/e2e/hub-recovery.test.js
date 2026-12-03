@@ -128,8 +128,45 @@ async function recoveryDeployment(t, backend, launcher, nodeArgs) {
     });
     await boot();
     await request('/api/sessions', 'POST', { session: 'test', spec }, 201);
-    return { registry, allocation, route, panelUrl: 'ws://127.0.0.1:' + settings.port + '/panel/ws',
+    return { registry, allocation, route, base: 'http://127.0.0.1:' + settings.port, panelUrl: 'ws://127.0.0.1:' + settings.port + '/panel/ws',
         snapshot, boot, crash, request, start };
+}
+
+/** One browser keeps the old prompt open. A second confirms it immediately
+ * but its real HTTP request is held until a replacement worker has started. */
+async function openOldConfirmations(t, d, lifecycleId) {
+    const { chromium } = await import('@playwright/test');
+    const browser = await chromium.launch(process.env.SIMPLEX_WINDOWS_BROWSER === 'chrome' ? { channel: 'chrome' } : {});
+    const release = Promise.withResolvers();
+    t.after(async () => { release.resolve(); await browser.close(); });
+    const open = async () => {
+        const page = await browser.newPage();
+        await page.goto(d.base);
+        await page.getByTestId('session-row').filter({ hasText: 'test' }).click();
+        await page.getByRole('button', { name: 'More actions' }).click();
+        await page.getByRole('menuitem', { name: 'Force kill', exact: true }).click();
+        await page.getByText('Terminate the remaining processes?', { exact: true }).waitFor();
+        return page;
+    };
+    const viewing = await open(), sending = await open();
+    const captured = Promise.withResolvers();
+    const endpoint = d.base + d.route + '/force-kill';
+    await sending.route(endpoint, async route => {
+        captured.resolve(route.request().postDataJSON());
+        await release.promise;
+        await route.continue();
+    });
+    await sending.getByTestId('session-confirm').getByRole('button', { name: 'Force kill' }).click();
+    assert.deepEqual(await captured.promise, { lifecycle_id: lifecycleId });
+    return async () => {
+        await viewing.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+        await viewing.getByTestId('session-confirm').waitFor({ state: 'detached' });
+        const response = sending.waitForResponse(endpoint);
+        release.resolve();
+        const rejected = await response;
+        assert.equal(rejected.status(), 409);
+        assert.equal((await rejected.json()).error, 'stale_lifecycle');
+    };
 }
 
 describe('Hub crash recovery', { skip: e2eSkip }, () => {
@@ -227,8 +264,9 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
         }
     });
 
-    for (const cleanup of ['force-kill', 'natural exit']) it('recovers an exited root with a responding descendant: ' + cleanup,
-        { skip: process.platform !== 'win32', timeout: 90000 }, async t => {
+    for (const cleanup of ['force-kill', 'natural exit', 'browser confirmation']) it('recovers an exited root with a responding descendant: ' + cleanup,
+        { skip: process.platform !== 'win32' || (cleanup === 'browser confirmation' && !process.env.SIMPLEX_WINDOWS_BROWSER),
+            timeout: 90000 }, async t => {
             const server = createServer();
             server.listen(0, '127.0.0.1');
             await once(server, 'listening');
@@ -264,6 +302,7 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
             assert.equal((await d.request(d.route, 'DELETE', undefined, 409)).error, 'session_busy');
             assert.equal(d.snapshot().sessions.find(s => s.id === 'test').process.windows_job, root.windows_job);
             await echo();
+            const verifyBrowser = cleanup === 'browser confirmation' ? await openOldConfirmations(t, d, root.lifecycle_id) : null;
             if (cleanup === 'force-kill') {
                 const killed = await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: root.lifecycle_id });
                 assert.deepEqual(killed, { ok: true, forced: true, how: 'windows-process-tree' });
@@ -273,6 +312,7 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
                 { timeout: 15000, label: 'verified job drain published to panel' });
             const next = await d.start();
             assert.notEqual(next.lifecycle_id, root.lifecycle_id);
+            if (verifyBrowser) await verifyBrowser();
             const stale = await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: root.lifecycle_id }, 409);
             assert.equal(stale.error, 'stale_lifecycle');
             assert.equal((await d.request(d.route + '/force-kill', 'POST', {}, 400)).error, 'invalid_lifecycle');

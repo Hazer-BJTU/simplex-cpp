@@ -56,6 +56,12 @@ PID and recovery with old or mixed lifecycle metadata. Its SQLite and JSON
 workers reconnect with the original PID, creation time and worker ID and
 complete a model request. A root that exits first retains its job across
 Hub restart until natural or forced descendant exit permits start and deletion.
+Real SQLite clean-forks exercise parent force kill through nested headless
+Windows jobs. The manual job also installs Playwright's pinned Chromium headless
+shell. Two pages open the same cleanup confirmation. After another client starts
+a replacement, the old prompt closes and a delayed HTTP request receives 409.
+For that test locally, set `SIMPLEX_WINDOWS_BROWSER=chrome` for an installed
+Google Chrome or `chromium` for the Playwright browser.
 Missing worker binaries, plugins or schemas fail the job.
 
 ## Separate manual musl validation
