@@ -70,6 +70,21 @@ For that test locally, set `SIMPLEX_WINDOWS_BROWSER=chrome` for an installed
 Google Chrome or `chromium` for the Playwright browser.
 Missing worker binaries, plugins or schemas fail the job.
 
+The `windows-x64-worker` Actions artifact contains a Release `.tar.gz` and
+`SHA256SUMS`. Its `BUILD-INFO.json` identifies the tested source and build
+environment. To repeat the packaging check after a Release run of `prepare.ps1`,
+use Python 3.12 or later from the project root:
+
+```powershell
+python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release worker-package
+$archive = Get-ChildItem -LiteralPath worker-package -Filter '*.tar.gz'
+python -X utf8 cmake/windows/test/check_worker_package.py $archive.FullName
+```
+
+The check extracts the archive under a Unicode path and exercises the packaged
+executables and plugin DLLs from another directory. A loopback model calls
+the packaged `noop_probe` tool through a real worker with SQLite persistence.
+
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary

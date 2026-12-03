@@ -39,6 +39,23 @@ jobs:
       - name: Configure, build and test both configurations
         run: .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration Debug,Release
 
+      - name: Package Release and exercise the relocated archive
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'windows-worker-package'
+          python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $archive = Get-ChildItem -LiteralPath $output -Filter '*.tar.gz'
+          python -X utf8 cmake/windows/test/check_worker_package.py $archive.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-worker
+          path: ${{ runner.temp }}/windows-worker-package/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
