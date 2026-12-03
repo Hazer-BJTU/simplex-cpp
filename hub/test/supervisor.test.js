@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { parse, stringify } from 'yaml';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { after, describe, it } from 'node:test';
 import { PROCESS_STATE, isSameProcess, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
 import { sessionDir, workerConfigPath } from '../src/launch/config-render.ts';
@@ -435,6 +436,29 @@ describe('worker supervisor', () => {
         assert.match(result.error, /cannot spawn/);
         assert.equal(session.process.state, PROCESS_STATE.failed);
         assert.match(session.process.error, /ENOENT/);
+    });
+
+    it('applies the session PATH and relative Node preload only to the Windows worker', { skip: process.platform !== 'win32' }, async t => {
+        const cwd = fs.mkdtempSync(join(tmpdir(), 'simplex worker env '));
+        t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+        const bin = join(cwd, 'worker bin');
+        mkdirSync(bin);
+        const executable = join(bin, 'session-worker.exe');
+        fs.copyFileSync(process.execPath, executable, fs.constants.COPYFILE_FICLONE);
+        writeFileSync(join(cwd, 'worker-settings.cjs'), `
+            require('node:fs').writeFileSync('observed.json', JSON.stringify({
+                pid: process.pid, value: process.env.WORKER_VALUE, empty: process.env.EMPTY_VALUE
+            }));`);
+        const { ctx, session } = await setup({ launcher: { kind: 'command', cwd,
+            command: ['session-worker', FIXTURE, '--config', '{config}', '--session', '{session}'] } },
+        { env: { Path: bin, NODE_OPTIONS: '--require ./worker-settings.cjs', WORKER_VALUE: '猫=a b', EMPTY_VALUE: '' } });
+        const started = await ctx.hub.supervisor.start(session);
+        assert.equal(started.ok, true, started.error);
+        try {
+            await until(() => session.identity.state === 'live', { timeout: 15000, label: 'worker with relative preload' });
+            assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'observed.json'), 'utf8')),
+                { pid: started.pid, value: '猫=a b', empty: '' });
+        } finally { await ctx.hub.supervisor.stop(session); }
     });
 
     it('runs a template launcher with expanded placeholders', async () => {

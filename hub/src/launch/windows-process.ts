@@ -14,7 +14,7 @@ const execute = promisify(execFile);
 const jobSource = fileURLToPath(new URL('./windows-job.cs', import.meta.url));
 const loadJob = "Add-Type -TypeDefinition ([IO.File]::ReadAllText('" + jobSource.replaceAll("'", "''") + "'))\n";
 const input = "$r = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | ConvertFrom-Json\n";
-const runWorker = input + loadJob + 'exit [SimplexWorkerJob]::Run($r.job,$r.channel,$r.file,$r.arguments,$r.cwd)';
+const runWorker = input + loadJob + 'exit [SimplexWorkerJob]::Run($r.job,$r.channel,$r.file,$r.arguments,$r.cwd,[string[]]$r.environment)';
 // Windows PowerShell exits without running its command under DETACHED_PROCESS.
 // A detached Node parent starts it hidden with working standard handles. Its
 // libuv child job also reaps PowerShell if this parent fails.
@@ -61,6 +61,17 @@ export async function launchWindowsWorker(invocation: LauncherInvocation, job: s
     if ([invocation.command, ...invocation.args].some(value => value.includes('\0'))) {
         throw new TypeError('Windows worker arguments must not contain NUL');
     }
+    // Keep exact values (including empty strings) and let the Windows
+    // environment dictionary apply case-insensitive overrides in this order.
+    const environment: string[] = [];
+    for (const [key, value] of [...Object.entries(process.env), ...Object.entries(invocation.env)]) {
+        if (value === undefined) continue;
+        if (!key || /[=\0]/.test(key) || String(value).includes('\0')) throw new TypeError('invalid worker environment');
+        environment.push(key, String(value));
+    }
+    // A Hub preload may itself be relative to the Hub's startup directory.
+    // It is part of the worker environment, but not of the private Node bridge.
+    const ownerEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'NODE_OPTIONS'));
     const channel = 'simplex-worker-' + randomUUID();
     const server = createServer();
     await new Promise<void>((resolve, reject) => {
@@ -73,7 +84,7 @@ export async function launchWindowsWorker(invocation: LauncherInvocation, job: s
         // A job may outlive the root. Its supervisors must release the worker
         // directory before the manager can retire or replace that allocation.
         owner = spawn(process.execPath, ['-e', startOwner, systemShell, ...args(runWorker)], { cwd: dirname(systemShell),
-            env: { ...process.env, ...invocation.env }, detached: true, windowsHide: true,
+            env: ownerEnv, detached: true, windowsHide: true,
             stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (error) { server.close(); throw error; }
     const child = owner;
@@ -124,7 +135,7 @@ export async function launchWindowsWorker(invocation: LauncherInvocation, job: s
         });
         child.stdin.on('error', () => child.kill('SIGKILL'));
         child.stdin.end(JSON.stringify({ job, channel, file: invocation.command, cwd: absolutePath(invocation.cwd),
-            arguments: invocation.args.map(quoteArgument).join(' ') }), 'utf8');
+            arguments: invocation.args.map(quoteArgument).join(' '), environment }), 'utf8');
     });
 }
 

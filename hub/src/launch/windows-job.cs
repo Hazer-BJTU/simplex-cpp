@@ -35,6 +35,8 @@ public static class SimplexWorkerJob {
     static extern SafeFileHandle OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32", SetLastError = true)]
     static extern uint WaitForSingleObject(SafeFileHandle handle, int milliseconds);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint SearchPath(string path, string file, string extension, int size, StringBuilder result, IntPtr part);
 
     [StructLayout(LayoutKind.Sequential)]
     struct Accounting {
@@ -95,7 +97,7 @@ public static class SimplexWorkerJob {
         try { channel.WriteLine(message); } catch (IOException) { /* Hub exited. */ }
     }
 
-    public static int Run(string id, string channelName, string file, string arguments, string cwd) {
+    public static int Run(string id, string channelName, string file, string arguments, string cwd, string[] environment) {
         using (var pipe = new NamedPipeClientStream(".", channelName, PipeDirection.Out)) {
             pipe.Connect(10000);
             using (var status = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true })
@@ -110,12 +112,24 @@ public static class SimplexWorkerJob {
                     CreateNoWindow = true, RedirectStandardInput = true,
                     RedirectStandardOutput = true, RedirectStandardError = true
                 };
+                start.EnvironmentVariables.Clear();
+                for (int i = 0; i < environment.Length; i += 2)
+                    start.EnvironmentVariables[environment[i]] = environment[i + 1];
                 Process launched;
                 var ownerDirectory = Environment.CurrentDirectory;
                 try {
                     // CreateProcess searches relative commands from its caller's
                     // directory. Hold that directory only across process creation.
                     Environment.CurrentDirectory = cwd;
+                    // CreateProcess searches its caller's PATH. Resolve bare
+                    // commands against the target's cwd and PATH instead.
+                    if (Path.GetFileName(file) == file) {
+                        var resolved = new StringBuilder(32768);
+                        uint length = SearchPath(cwd + ";" + start.EnvironmentVariables["PATH"], file, ".exe",
+                            resolved.Capacity, resolved, IntPtr.Zero);
+                        Check(length > 0 && length < resolved.Capacity);
+                        start.FileName = resolved.ToString();
+                    }
                     launched = Process.Start(start);
                 }
                 catch (DirectoryNotFoundException) { Report(status, "error 3"); throw; }

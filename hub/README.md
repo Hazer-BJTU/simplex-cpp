@@ -460,7 +460,9 @@ stop targets that worker. A tree stop checks job membership, terminates the job
 and waits for its active process count to reach zero, including descendants
 whose parent has exited. The npm package includes the Win32 supervision code
 and runs it through system Windows PowerShell. Use a foreground launcher for
-verified forced cleanup. Workers started by an older Hub support individual
+verified forced cleanup. Session environment overrides apply at worker creation.
+Bare worker commands use the worker's working directory and `PATH`, and relative
+Node preloads resolve from the worker's working directory. Workers started by an older Hub support individual
 termination using their recorded creation time.
 
 After a Hub restart, sessions, tokens and process records are restored from
