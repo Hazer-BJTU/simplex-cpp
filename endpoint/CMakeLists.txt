@@ -4,6 +4,10 @@ add_library(endpoint_lib INTERFACE)
 if(WIN32)
     # GDI's ERROR macro collides with the public SSEHandlerState::ERROR.
     target_compile_definitions(endpoint_lib INTERFACE NOGDI)
+    add_library(endpoint_windows_trust STATIC src/windows_trust.cpp)
+    target_include_directories(endpoint_windows_trust PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(endpoint_windows_trust PRIVATE openssl_iface textformat_iface)
+    target_link_libraries(endpoint_lib INTERFACE endpoint_windows_trust)
 endif()
 
 target_include_directories(endpoint_lib INTERFACE

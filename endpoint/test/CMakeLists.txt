@@ -26,6 +26,13 @@ target_link_libraries(test_https_stream PRIVATE
 )
 
 add_test(NAME test_https_stream COMMAND test_https_stream)
+if(WIN32)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(windows_tls_probe windows_tls_probe.cpp)
+    target_link_libraries(windows_tls_probe PRIVATE endpoint_lib)
+    add_test(NAME windows_tls_trust COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_windows_tls_trust.py" "$<TARGET_FILE:windows_tls_probe>")
+endif()
 
 add_executable(test_http_request_exception test_http_request_exception.cpp)
 target_link_libraries(test_http_request_exception PRIVATE

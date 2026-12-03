@@ -13,6 +13,9 @@
 #include <boost/beast/core.hpp>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#ifdef _WIN32
+#include "endpoint/windows_trust.hpp"
+#endif
 
 namespace endpoint {
 
@@ -63,7 +66,11 @@ inline ssl_context& get_global_ssl_context() {
         // (including TLS 1.3), rather than artificially pinning TLS 1.2.
         global_ssl_context =
             std::make_unique<ssl_context>(boost::asio::ssl::context::tls_client);
+#ifdef _WIN32
+        detail::configure_windows_trust(global_ssl_context->native_handle());
+#else
         global_ssl_context->set_default_verify_paths();
+#endif
         global_ssl_context->set_verify_mode(boost::asio::ssl::verify_peer);
     });
     return *global_ssl_context;

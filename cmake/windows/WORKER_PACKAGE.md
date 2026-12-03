@@ -9,6 +9,13 @@ as the build tools listed in `BUILD-INFO.json`. Use Microsoft's supported
 [x64 runtime download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
 The worker uses system Windows PowerShell for shell commands.
 
+TLS clients use OpenSSL with certificates from Windows ROOT by default.
+Set `SSL_CERT_FILE` to a PEM bundle or `SSL_CERT_DIR` to a hashed CA directory
+to select deployment-specific trust anchors. Explicit settings take precedence
+over ROOT. OpenSSL performs certificate and hostname verification; see its
+[Windows trust store provider](https://docs.openssl.org/3.6/man7/OSSL_STORE-winstore/)
+for the supported certificate properties.
+
 Compare `(Get-FileHash -Algorithm SHA256 .\<archive>.tar.gz).Hash` with the
 entry in the accompanying `SHA256SUMS`. Extract the entire archive using
 `tar.exe -xzf .\<archive>.tar.gz`. From the extracted directory, run:
