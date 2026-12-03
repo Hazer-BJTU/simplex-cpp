@@ -57,8 +57,10 @@ workers reconnect with the original PID, creation time and worker ID and
 complete a model request. A root that exits first retains its job across
 Hub restart until natural or forced descendant exit permits start and deletion.
 Real SQLite clean-forks exercise parent force kill through nested headless
-Windows jobs. The recovery test replays a previous process snapshot and a
-pending allocation journal without a PID binding. It verifies that force kill
+Windows jobs. A pending tool confirmation is cancelled through the panel
+protocol, then the suite reads the denied result from SQLite and sends the
+same worker another input. The recovery test replays a previous process snapshot
+and a pending allocation journal without a PID binding. It verifies that force kill
 clears a child's job while the original parent remains connected. To start
 the family with an older build locally, set `SIMPLEX_E2E_PREVIOUS_HUB_CLI` to
 its built CLI entry point. The manual job also installs Playwright's pinned

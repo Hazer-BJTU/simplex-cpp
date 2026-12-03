@@ -23,6 +23,10 @@ export const WORKER_BIN = process.env.SIMPLEX_WORKER_BIN
 /** The default role prompt, which the worker reads beside its own executable. */
 export const PROMPT_FILE = join(dirname(WORKER_BIN), 'prompts', 'default.yaml');
 
+/** Use the staged worker's declarations even when the host sets custom schema roots. */
+export const installedWorkerEnv = Object.fromEntries(Object.keys(process.env)
+    .filter(name => /^SIMPLEX_.*_SCHEMA_DIR$/i.test(name)).map(name => [name, '']));
+
 const required = process.env.SIMPLEX_E2E_REQUIRED === '1';
 const unavailable = workerUnavailableReason(WORKER_BIN, { required });
 if (required && unavailable) {

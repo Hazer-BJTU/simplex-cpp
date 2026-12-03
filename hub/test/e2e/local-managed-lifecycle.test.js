@@ -10,14 +10,9 @@ import { readManagedSession } from '../../src/launch/managed-sessions.ts';
 import { ManagedLauncher } from '../../src/launch/managed-launcher.ts';
 import { terminateWindowsProcess } from '../../src/launch/windows-process.ts';
 import { normalizeSpec } from '../../src/launch/spec.ts';
-import { api, WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
+import { api, WORKER_BIN, e2eSkip, installedWorkerEnv, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { windowsJobProbe } from '../helpers/windows-job-probe.js';
-
-// Exercise the declarations shipped with the test worker, including when the
-// developer's environment points individual schema roots at a different tree.
-const workerEnv = Object.fromEntries(Object.keys(process.env)
-    .filter(name => /^SIMPLEX_.*_SCHEMA_DIR$/i.test(name)).map(name => [name, '']));
 
 for (const phase of ['with live workers', 'during a graceful stop', 'after Hub restart']) test(
     'parent force kill drains a clean-fork Windows family ' + phase,
@@ -37,7 +32,7 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
     const post = (id, action, body) => api(ctx.base, '/api/sessions/' + id + '/' + action, { method: 'POST', body });
     const parent = ctx.hub.registry.create('family');
     assert.equal((await post(parent.id, 'start', { spec: { provider: 'mock', model: 'mock-auto',
-        modalityAssistProvider: null, env: workerEnv } })).body.ok, true);
+        modalityAssistProvider: null, env: installedWorkerEnv } })).body.ok, true);
     await until(() => parent.workerCapabilities?.names.includes('session-history'), { timeout: 15000 });
     const capture = session => {
         const record = readManagedSession(ctx.config, session.id);
@@ -177,7 +172,7 @@ test('Hub runs, inspects, resumes and removes a local managed worker', { skip: e
         await api('/api/configurations/worker/offline', 'PUT', { text: yaml, revision: null });
         const local = await api('/api/configurations/launch/local');
         const launch = { management: { target: { kind: 'local' }, root: join(scratch, 'worker allocations'),
-            executable, cwd: scratch, env: workerEnv } };
+            executable, cwd: scratch, env: installedWorkerEnv } };
         await api('/api/configurations/launch/local', 'PUT', { text: JSON.stringify(launch), revision: local.revision });
         await api('/api/sessions', 'POST', { session: id, spec: { launchConfig: 'local', workerConfig: 'offline' } });
         const session = ctx.hub.registry.require(id);
@@ -279,7 +274,7 @@ test('local startup failure, unexpected exit and stop timeout release the manage
             persistence: { enabled: true, backend: 'sqlite' }, stopTimeoutMs: 5000,
         } });
         try {
-            const spec = { provider: 'mock', model: 'mock-text', modalityAssistProvider: null, env: workerEnv };
+            const spec = { provider: 'mock', model: 'mock-text', modalityAssistProvider: null, env: installedWorkerEnv };
             const session = hub.registry.create('recovery', spec);
             const saved = () => readManagedSession(config, session.id);
             // The executable starts, then reports invalid arguments before it

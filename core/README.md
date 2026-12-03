@@ -181,6 +181,10 @@ own strand, and joins the exchange and timer before returning a denial.
 Approval and cancellation arbitrate under a short mutex. Approval that wins
 belongs to the admitted batch; cancellation does not revoke it or interrupt
 tool side effects. The registry drains and the loop commits complete results.
+Cancelling an outstanding confirmation records the denied tool result with
+its original call ID. After the cancelled run is checkpointed, the same
+worker can accept the next input. Transport failures include the error
+category and numeric code when available.
 
 Application::run() is single-use and is the lifetime fence. Keep the object
 and executor alive until completion. stop() and the stop token request

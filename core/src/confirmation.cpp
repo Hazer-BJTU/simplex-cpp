@@ -1,9 +1,11 @@
 #include "core/confirmation.hpp"
+#include "confirmation_error.hpp"
 #include "core/protocol.hpp"
 #include "core/wire.hpp"
 #include "protocol/wire.hpp"
 #include "intercom/cancellable_exchange.hpp"
 #include "intercom/message_limits.hpp"
+#include "intercom/ws_exception.hpp"
 
 namespace core {
 nlohmann::json ConfirmationOptions::get_options() const {
@@ -104,16 +106,30 @@ boost::asio::awaitable<tools::InvokeConfirmEvent> confirm(
             nlohmann::json::parse(wire));
         const auto& data = reply.data;
         if (data.worker_id != worker_id || data.session_id != session_id
-            || data.run_id != run_id || data.confirmation_id != id)
-            throw std::invalid_argument("confirmation correlation mismatch");
+            || data.run_id != run_id || data.confirmation_id != id) {
+            event.reason = "confirmation failed: confirmation correlation mismatch";
+            co_return event;
+        }
         const bool approved = data.decision == protocol::ConfirmationDecision::approved;
         event.reason = data.reason.value_or(std::string("operator decision"));
         if (scope->settle_approval(approved))
             event.decision = tools::ConfirmDecision::Approved;
         else if (approved || scope->token().stop_requested())
             event.reason = "run cancelled during confirmation";
-    } catch (const std::exception& error) {
+    } catch (const boost::system::system_error& error) {
+        event.reason = detail::confirmation_transport_reason(error.code(), scope->token(), "transport error");
+    } catch (const intercom::WsProtocolException&) {
+        event.reason = "confirmation failed: expected a text response";
+    } catch (const intercom::WsException& error) {
+        event.reason = detail::confirmation_transport_reason(error.error_code(), scope->token(),
+            intercom::WsException::stage_phrase(error.stage()));
+    } catch (const protocol::ValidationError& error) {
+        // Field paths from a parsed UTF-8 reply identify the invalid protocol field.
         event.reason = std::string("confirmation failed: ") + error.what();
+    } catch (const nlohmann::json::parse_error& error) {
+        event.reason = "confirmation failed: invalid JSON response at byte " + std::to_string(error.byte);
+    } catch (const std::exception&) {
+        event.reason = "confirmation failed: could not complete the exchange";
     }
     co_return event;
 }
