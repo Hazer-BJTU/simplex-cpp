@@ -36,7 +36,7 @@ describe('HubState', () => {
         const state = new HubState({ config, log });
         const session = { id: 'subagent-test', kind: 'headless', token: 'child-token',
             createdAt: 'created', lifecycleId: 'owned-lifecycle', spec: { threads: 2 },
-            process: { pid: 4242, pidStartTime: '123', startedAt: 'started', command: '/bin/true',
+            process: { lifecycleId: 'owned-lifecycle', pid: 4242, pidStartTime: '123', startedAt: 'started', command: '/bin/true',
                 args: [], cwd: '/tmp', state: 'running' } };
         assert.deepEqual(state.document([session]).sessions, []);
         const child = state.sessionDocument(session);
@@ -45,6 +45,12 @@ describe('HubState', () => {
         assert.equal(child.lifecycle_id, session.lifecycleId);
         assert.equal(child.spec.threads, 2);
         assert.equal(child.process.pid_start_time, '123');
+        assert.equal(child.process.lifecycle_id, 'owned-lifecycle');
+        session.lifecycleId = 'next-launch';
+        state.flush([{ ...session, kind: 'ordinary' }, { id: 'created-concurrently', spec: {} }]);
+        const flushed = state.load().sessions.find(row => row.id === session.id);
+        assert.equal(flushed.lifecycle_id, 'next-launch');
+        assert.equal(flushed.process, null);
     });
     it('round-trips sessions, tokens, and process identity', () => {
         const { config, dataDir } = scratch();

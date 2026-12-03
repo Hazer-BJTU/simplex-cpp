@@ -106,6 +106,8 @@ export interface AttachedConnection {
  * this side does not care about.
  */
 export interface AttachedProcess {
+    readonly lifecycleId?: string;
+    windowsJob?: string | null;
     pid: number | null;
     pidStartTime: string | null;
     startedAt: string;

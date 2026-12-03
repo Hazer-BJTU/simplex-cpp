@@ -387,6 +387,8 @@ export interface ProcessDescription {
     cwd: string;
     /** Whether process-group termination was used. */
     process_group_killed: boolean;
+    /** The root has exited and the Hub still holds its Windows job for cleanup. */
+    process_group_cleanup_pending?: boolean;
     /** Hub-local diagnostic log path, or null; not a client filesystem convention. */
     log_path: string | null;
     /** Number of retained process log lines. */

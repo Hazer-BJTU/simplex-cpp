@@ -11,6 +11,8 @@ import { sessionDir } from './config-render.ts';
 import type { HubConfig } from '../config.ts';
 import { resolveLauncherCwd } from '../config.ts';
 import type { WorkerEndpoints } from './invocation.ts';
+import type { StoredProcess } from '../state/persist.ts';
+import { processLifecycle } from '../state/persist.ts';
 
 /** Operator-owned launch policy. The root belongs to the target, not the Hub. */
 export interface ManagementPolicy extends ManagedLauncherOptions {
@@ -47,7 +49,7 @@ export interface ManagedSessionRecord {
     forkSource?: ForkSource;
     timeoutMs: number;
     /** Last captured lifecycle; used as an exclusive manager lease probe on remote stop. */
-    lifecycle?: { id: string; revision: number; dispatch?: 'prepared' | 'pending' | 'completed' };
+    lifecycle?: { id: string; revision: number; dispatch?: 'prepared' | 'pending' | 'completed'; process?: StoredProcess };
     /** Persist before removal; failures keep this record available for retry. */
     removing: boolean;
 }
@@ -147,6 +149,13 @@ export function readManagedSession(config: Pick<HubConfig, 'dataDir'>, id: strin
         || !Number.isSafeInteger(record.lifecycle.revision) || record.lifecycle.revision < 1
         || (record.lifecycle.dispatch !== undefined && !['prepared', 'pending', 'completed'].includes(record.lifecycle.dispatch)))) {
         throw new Error('invalid managed lifecycle reference');
+    }
+    const binding = record.lifecycle?.process;
+    if (binding !== undefined && (!mapping(binding) || record.launcher.target.kind !== 'local'
+        || binding.lifecycle_id !== record.lifecycle!.id || processLifecycle(binding) !== binding.lifecycle_id
+        || !Number.isSafeInteger(binding.pid) || binding.pid <= 0 || binding.pid_file !== null
+        || typeof binding.pid_start_time !== 'string' || !/^\d+$/.test(binding.pid_start_time))) {
+        throw new Error('invalid managed process binding');
     }
     if (record.forkSource !== undefined) {
         const source: unknown = record.forkSource;
@@ -285,6 +294,21 @@ export function markManagedDispatch(config: HubConfig, id: string, record: Manag
     publish(config, id, record);
 }
 
+/** Publish the actual foreground process under the pending allocation lifecycle.
+ * A Hub crash can interrupt the subsequent hub.json or child metadata write. */
+export function bindManagedProcess(config: HubConfig, id: string, record: ManagedSessionRecord, process: StoredProcess): void {
+    if (record.launcher.target.kind !== 'local' || !record.lifecycle || record.lifecycle.dispatch !== 'pending'
+        || process.lifecycle_id !== record.lifecycle.id || !process.pid_start_time) return;
+    const current = readManagedSession(config, id);
+    if (!current || current.removing || current.reference.allocationId !== record.reference.allocationId
+        || current.lifecycle?.id !== record.lifecycle.id || current.lifecycle.dispatch !== 'pending') {
+        throw new Error('managed process belongs to a retired dispatch');
+    }
+    current.lifecycle.process = process;
+    publish(config, id, current);
+    record.lifecycle.process = process;
+}
+
 /**
  * Only call with evidence that the dispatched foreground command has ended.
  * Idle lease probes and transport loss are NOT such evidence. Reject stale
@@ -296,8 +320,23 @@ export function completeManagedDispatch(config: HubConfig, id: string, record: M
         || current.reference.allocationId !== record.reference.allocationId
         || current.lifecycle.id !== record.lifecycle.id) return;
     current.lifecycle.dispatch = 'completed';
+    if (!current.lifecycle.process?.windows_job) delete current.lifecycle.process;
     publish(config, id, current);
-    record.lifecycle.dispatch = 'completed';
+    record.lifecycle = current.lifecycle;
+}
+
+/** A completed root still needs its binding while the job owns descendants.
+ * Retire that binding only after the kernel confirms the job is empty. */
+export function releaseManagedJob(config: HubConfig, id: string, record: ManagedSessionRecord, job: string): void {
+    if (record.lifecycle?.process?.windows_job !== job) return;
+    const current = readManagedSession(config, id);
+    const lifecycle = current?.lifecycle;
+    if (!current || current.removing || current.reference.allocationId !== record.reference.allocationId
+        || lifecycle?.id !== job || lifecycle.process?.windows_job !== job) return;
+    if (lifecycle.dispatch === 'completed') delete lifecycle.process;
+    else delete lifecycle.process.windows_job;
+    publish(config, id, current);
+    record.lifecycle = lifecycle;
 }
 
 /** Only a present-time lease probe. It never rules out a dispatched command acquiring its lease later. */

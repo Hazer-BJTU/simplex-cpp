@@ -25,7 +25,8 @@ import { captureStartup, resolvedStartupLaunch } from '../subagents/fork.ts';
 import { sessionLaunch, launchEndpoints } from '../configurations/session.ts';
 import { createLauncher } from './launcher.ts';
 import { spawn } from 'node:child_process';
-import { launchWindowsWorker, terminateWindowsProcess, windowsProcessStamp, windowsProcessStampSync } from './windows-process.ts';
+import { launchWindowsWorker, terminateWindowsProcess, windowsJobStatus, windowsJobStatusSync,
+    windowsProcessStamp, windowsProcessStampSync } from './windows-process.ts';
 import type { WindowsWorker } from './windows-process.ts';
 import type { ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync }
@@ -35,6 +36,7 @@ import { LineSplitter, RingBuffer } from '../util/ring.ts';
 import type { SplitLine } from '../util/ring.ts';
 import { logPreview } from '../util/log-preview.ts';
 import { BoundedWriter } from '../util/bounded-writer.ts';
+import { processDocument, processLifecycle } from '../state/persist.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from './config-render.ts';
 import { prepareSessionConfig, applyConfigurationSpec, missingPromptDiagnostic } from './config-file.ts';
 import { normalizeSpec } from './spec.ts';
@@ -42,7 +44,8 @@ import { ManagedLauncher } from './managed-launcher.ts';
 import { DockerPreflightError, preflightDockerTarget } from './docker-preflight.ts';
 import { bindManagedSession, readManagedSession, prepareManagedSession, managedIdle,
     removeManagedSession, readManagedState, managedRecordPath,
-    managedStartUnconfirmed, markManagedDispatch, completeManagedDispatch, defaultLocalManagement } from './managed-sessions.ts';
+    managedStartUnconfirmed, markManagedDispatch, bindManagedProcess, completeManagedDispatch,
+    releaseManagedJob, defaultLocalManagement } from './managed-sessions.ts';
 import type { ManagementPolicy, ManagedSessionRecord } from './managed-sessions.ts';
 import type { NormalizedSpec } from './spec.ts';
 import type { Launcher, InvocationContext } from './launcher.ts';
@@ -64,6 +67,9 @@ export const PROCESS_STATE = {
 
 /** One process lifecycle state. */
 export type ProcessState = (typeof PROCESS_STATE)[keyof typeof PROCESS_STATE];
+
+export class SessionBusyError extends Error {}
+const windowsCleanupMessage = 'wait for the previous Windows job to finish or force-kill its process group';
 
 /** Delay between exit checks while waiting for a stop to complete. */
 const EXIT_POLL_MS = 25;
@@ -221,6 +227,7 @@ function rotateLog(path: string, { logBytes, logFiles }: { logBytes: number; log
 /** Everything `new ProcessRecord` needs. */
 export interface ProcessRecordOptions {
     sessionId: string;
+    lifecycleId: string;
     invocation: LauncherInvocation;
     logPath: string | null;
     logStream: LogStream;
@@ -235,6 +242,7 @@ export class ProcessRecord {
     /** Remote CLI PIDs must never be mistaken for worker ownership. */
     managed: ManagedSessionRecord | null = null;
     readonly sessionId: string;
+    readonly lifecycleId: string;
     state: ProcessState;
     pid: number | null;
     pidStartTime: string | null;
@@ -273,8 +281,9 @@ export class ProcessRecord {
     /** Assigned by the `exited` initializer below. */
     resolveExit!: (record: ProcessRecord) => void;
 
-    constructor({ sessionId, invocation, logPath, logStream, logs }: ProcessRecordOptions) {
+    constructor({ sessionId, lifecycleId, invocation, logPath, logStream, logs }: ProcessRecordOptions) {
         this.sessionId = sessionId;
+        this.lifecycleId = lifecycleId;
         this.state = PROCESS_STATE.starting;
         this.pid = null;
         this.pidStartTime = null;
@@ -315,6 +324,8 @@ export class ProcessRecord {
             args: this.args,
             cwd: this.cwd,
             process_group_killed: this.processGroupKilled,
+            ...(this.windowsJob && (this.state === PROCESS_STATE.exited || this.state === PROCESS_STATE.failed)
+                ? { process_group_cleanup_pending: true } : {}),
             log_path: this.logPath,
             log_lines: this.logs.size,
             log_dropped: this.logs.dropped,
@@ -418,8 +429,12 @@ export class WorkerSupervisor {
 
     /** Called only while this session's local lifecycle admission is reserved. */
     private async startPrepared(session: Session, rawSpec?: unknown): Promise<StartResult> {
+        if (session.process?.windowsJob && await this.retainsWindowsJob(session)) {
+            return { ok: false, error: windowsCleanupMessage };
+        }
         this.beforeStart?.(session);
         session.closing = false;
+        session.process = null;
         session.lifecycleId = randomUUID();
         const specSource: unknown = rawSpec ?? session.spec ?? {};
         const directory = sessionDir(this.config, session.id);
@@ -617,7 +632,7 @@ export class WorkerSupervisor {
             onError: (error) => this.log.warn(
                 `session ${session.id}: worker log disabled: ${error.message}`),
         });
-        const record = new ProcessRecord({ sessionId: session.id, invocation, logPath, logStream, logs });
+        const record = new ProcessRecord({ sessionId: session.id, lifecycleId: session.lifecycleId, invocation, logPath, logStream, logs });
         record.stopPolicy = { ...launchConfig.worker };
         record.managed = managed;
         session.process = record;
@@ -710,6 +725,13 @@ export class WorkerSupervisor {
         };
 
         if (record.pid) record.state = PROCESS_STATE.running;
+        if (managed && managed.launcher.target.kind === 'local' && record.pidStartTime) {
+            const identity = processDocument(record);
+            if (identity) {
+                try { bindManagedProcess(this.config, session.id, managed, identity); }
+                catch { this.log.warn('cannot persist managed process identity; retaining pending dispatch'); }
+            }
+        }
         if (windows) void windows.exited.then(code => workerExited(code, null));
         else child.once('exit', workerExited);
         if (process.platform === 'win32' && !windows) {
@@ -745,13 +767,66 @@ export class WorkerSupervisor {
             || (this.isRunning(session) && !existsSync(managedRecordPath(this.config, session.id)));
     }
 
+    /** The root can be terminal while its named job still owns descendants.
+     * A failed probe keeps the only cleanup identity available for retry. */
+    async retainsWindowsJob(session: Session): Promise<boolean> {
+        const record = session.process as ProcessRecord | null;
+        if (!record?.windowsJob) return false;
+        if (record.state !== PROCESS_STATE.exited && record.state !== PROCESS_STATE.failed) return true;
+        if (!record.pid || !record.pidStartTime) return true;
+        const status = await windowsJobStatus(record.pid, record.pidStartTime, record.windowsJob);
+        if (status !== 'empty' && status !== 'absent') return true;
+        this.releaseWindowsJob(session, record);
+        return false;
+    }
+
+    private releaseWindowsJob(session: Session, record: ProcessRecord): void {
+        if (!record.windowsJob) return;
+        if (record.managed) {
+            try { releaseManagedJob(this.config, session.id, record.managed, record.windowsJob); }
+            catch { this.log.warn('cannot persist Windows job retirement; it will be checked again during recovery'); }
+        }
+        record.windowsJob = null;
+        if (record.monitor && (record.state === PROCESS_STATE.exited || record.state === PROCESS_STATE.failed)) {
+            clearInterval(record.monitor);
+            record.monitor = null;
+        }
+        if (!this.shuttingDown && session.process === record) this.notify(session, record);
+    }
+
+    /** A live owner waits for its last descendant. After a Hub restart there
+     * is no ChildProcess handle, so watch the retained job directly. */
+    private watchRetainedJob(session: Session, record: ProcessRecord): void {
+        const watch = () => {
+            if (this.shuttingDown || !record.windowsJob || record.monitor || session.process !== record) return;
+            let probing = false;
+            const probe = async () => {
+                if (this.shuttingDown || session.process !== record) {
+                    if (record.monitor) clearInterval(record.monitor);
+                    record.monitor = null;
+                    return;
+                }
+                if (probing) return;
+                probing = true;
+                try { await this.retainsWindowsJob(session); }
+                finally { probing = false; }
+            };
+            record.monitor = setInterval(probe, 2000);
+            record.monitor.unref();
+            void probe();
+        };
+        if (record.child && record.child.exitCode === null && record.child.signalCode === null) record.child.once('close', watch);
+        else watch();
+    }
+
     /** Keep local admission reserved until target removal AND local deletion finish. */
     async removeStorage(session: Session, removeLocal: () => void): Promise<void> {
-        if (this.deletionBusy(session)) throw new Error('session is busy');
+        if (this.deletionBusy(session)) throw new SessionBusyError('session is busy; stop and disconnect the worker and finish descendant cleanup');
         this.pending.add(session.id);
         const wasClosing = session.closing;
         session.closing = true;
         const task = (async () => {
+            if (session.process?.windowsJob && await this.retainsWindowsJob(session)) throw new SessionBusyError(windowsCleanupMessage);
             const record = readManagedSession(this.config, session.id);
             if (record) {
                 await removeManagedSession(this.config, session.id, record);
@@ -814,7 +889,10 @@ export class WorkerSupervisor {
             `session ${record.sessionId}: worker process ${record.state}`
             + ` (${signal ? `signal ${signal}` : `code ${exitCode}`})`);
         const session = this.registry.get(record.sessionId);
-        if (session) this.notify(session, record);
+        if (session && session.process === record) {
+            if (record.windowsJob) this.watchRetainedJob(session, record);
+            this.notify(session, record);
+        }
     }
 
     /** Wait for a record to reach a terminal state. */
@@ -837,6 +915,7 @@ export class WorkerSupervisor {
                 await delay(Math.min(250, Math.max(1, until - Date.now())));
             } while (true);
         }
+        if (record.state === PROCESS_STATE.exited || record.state === PROCESS_STATE.failed) return true;
         if (record.adopted) {
             const until = Date.now() + timeoutMs;
             do {
@@ -848,7 +927,6 @@ export class WorkerSupervisor {
                 await delay(Math.min(EXIT_POLL_MS, Math.max(1, until - Date.now())));
             } while (true);
         }
-        if (record.state === PROCESS_STATE.exited || record.state === PROCESS_STATE.failed) return true;
         const outcome = await Promise.race([
             record.exited.then(() => true),
             delay(timeoutMs).then(() => false),
@@ -1050,11 +1128,15 @@ export class WorkerSupervisor {
             ? (this.signalProcess(record, 'SIGKILL') ? 'sent' : 'unknown')
             : await terminateWindowsProcess(record.pid, record.pidStartTime, tree ? record.windowsJob! : undefined);
         const exited = await this.waitForExit(record, record.stopPolicy?.sigkillGraceMs ?? this.config.worker.sigkillGraceMs);
+        if (tree && exited && (result === 'sent' || result === 'absent')) {
+            if (result === 'sent') record.processGroupKilled = true;
+            const session = this.registry.get(record.sessionId);
+            if (session) this.releaseWindowsJob(session, record);
+        }
         if (result !== 'sent') {
             if (exited && (!tree || result === 'absent')) return { ok: true, how: 'already-exited', forced: false };
             return { ok: false, how: 'termination-unconfirmed', forced: false };
         }
-        if (tree && exited) record.processGroupKilled = true;
         return { ok: exited, how: tree ? 'windows-process-tree' : 'windows-terminate', forced: true };
     }
 
@@ -1079,32 +1161,40 @@ export class WorkerSupervisor {
      * this is the one place the hub reconstructs supervision from disk, so the
      * value is validated rather than trusted.
      */
-    adopt(session: Session, stored: unknown): boolean {
+    adopt(session: Session, stored: unknown, managed?: ManagedSessionRecord | null): boolean {
         if (typeof stored !== 'object' || stored === null) return false;
         const entry = stored as Record<string, unknown>;
-        let managed: ManagedSessionRecord | null;
-        try { managed = readManagedSession(this.config, session.id); }
-        catch { return false; }
-        if ((entry.state === PROCESS_STATE.exited || entry.state === PROCESS_STATE.failed)
-            && (!managed || !managedStartUnconfirmed(managed))) return false;
-        const identity = processIdentity(entry.pid, entry.pid_start_time);
-        if (managed && managed.launcher.target.kind === 'local' && managedStartUnconfirmed(managed)) {
-            // hub.json and allocation.json are published independently. An older
-            // process snapshot must never settle (or supervise) a newer dispatch.
-            if (session.lifecycleId !== managed.lifecycle!.id) return false;
-            if (identity === 'gone') {
-                // Unlike a remote transport PID, this identifies the actual
-                // worker. Its confirmed absence settles an exit while Hub was
-                // offline; unknown/missing identity remains pending for inspection.
-                try { completeManagedDispatch(this.config, session.id, managed); }
-                catch { this.log.warn(`session ${session.id}: cannot persist recovered dispatch completion`); }
-                return false;
-            }
+        if (managed === undefined) {
+            try { managed = readManagedSession(this.config, session.id); }
+            catch { return false; }
         }
-        const remoteManaged = managed && managed.launcher.target.kind !== 'local' && managedStartUnconfirmed(managed);
-        if (identity !== 'same' && !remoteManaged) return false;
+        const boundLifecycle = processLifecycle(entry);
+        if ((entry.lifecycle_id !== undefined || entry.windows_job !== undefined) && boundLifecycle !== session.lifecycleId) return false;
+        const pending = managed && managedStartUnconfirmed(managed) ? managed : null;
+        const localPending = pending?.launcher.target.kind === 'local' ? pending : null;
+        if (localPending && (boundLifecycle !== localPending.lifecycle!.id || session.lifecycleId !== boundLifecycle)) return false;
+        const job = process.platform === 'win32' && (!managed || managed.launcher.target.kind === 'local')
+            && typeof entry.windows_job === 'string' && typeof entry.pid === 'number' && entry.pid > 0
+            && typeof entry.pid_start_time === 'string' && /^\d+$/.test(entry.pid_start_time) ? entry.windows_job : null;
+        const terminal = entry.state === PROCESS_STATE.exited || entry.state === PROCESS_STATE.failed;
+        if (terminal && !job && !pending) return false;
+        const status = job ? windowsJobStatusSync(entry.pid as number, entry.pid_start_time as string, job) : null;
+        const identity = status === 'running' ? 'same' : status === 'retained' ? 'gone' : processIdentity(entry.pid, entry.pid_start_time);
+        const cleanup = status === 'retained' || (status === 'unknown' && (identity === 'gone' || (terminal && identity === 'unknown')));
+        const unconfirmed = status === 'unknown' && !terminal && identity === 'unknown';
+        if (localPending && identity === 'gone') {
+            try { completeManagedDispatch(this.config, session.id, localPending); }
+            catch { this.log.warn(`session ${session.id}: cannot persist recovered dispatch completion`); }
+        }
+        if (job && managed && identity === 'gone' && (status === 'absent' || status === 'empty')) {
+            try { releaseManagedJob(this.config, session.id, managed, job); }
+            catch { this.log.warn('cannot persist recovered Windows job retirement'); }
+        }
+        const remoteManaged = pending !== null && pending.launcher.target.kind !== 'local';
+        if (identity !== 'same' && !remoteManaged && !cleanup && !unconfirmed) return false;
         const record = new ProcessRecord({
             sessionId: session.id,
+            lifecycleId: boundLifecycle ?? '',
             invocation: {
                 command: typeof entry.command === 'string' ? entry.command : '',
                 args: Array.isArray(entry.args) ? entry.args as string[] : [],
@@ -1125,18 +1215,23 @@ export class WorkerSupervisor {
         record.managed = managed;
         record.pid = typeof entry.pid === 'number' ? entry.pid : null;
         record.pidStartTime = typeof entry.pid_start_time === 'string' ? entry.pid_start_time : null;
-        if (typeof entry.windows_job === 'string' && entry.windows_job === session.lifecycleId) record.windowsJob = entry.windows_job;
+        record.windowsJob = job;
         record.startedAt = typeof entry.started_at === 'string' ? entry.started_at : record.startedAt;
-        record.state = remoteManaged ? PROCESS_STATE.stopping : PROCESS_STATE.running;
+        record.state = remoteManaged || unconfirmed ? PROCESS_STATE.stopping : PROCESS_STATE.running;
+        if (cleanup) {
+            record.state = entry.state === PROCESS_STATE.failed ? PROCESS_STATE.failed : PROCESS_STATE.exited;
+            record.resolveExit(record);
+        }
         if (remoteManaged) record.error = 'managed start outcome is unconfirmed';
+        if (unconfirmed) record.error = 'Windows job ownership is unconfirmed';
         record.adopted = true;
         try { record.stopPolicy = sessionLaunch(this.config, session.id)?.config.worker ?? this.config.worker; }
         catch { this.log.warn(`session ${session.id}: cannot read saved stop policy; using Hub defaults`); }
-        record.stopRequested = false;
+        record.stopRequested = !cleanup && entry.state === PROCESS_STATE.stopping;
         // The exit of a process this hub did not spawn can only be observed by
         // polling; it is rare and cheap enough to justify keeping the panel
         // honest about a worker that dies while the hub is running.
-        if (!remoteManaged && typeof record.pidStartTime === 'string' && record.pidStartTime.length > 0) {
+        if (!remoteManaged && !cleanup && typeof record.pidStartTime === 'string' && record.pidStartTime.length > 0) {
             let probing = false;
             record.monitor = setInterval(async () => {
                 if (probing) return;
@@ -1150,15 +1245,27 @@ export class WorkerSupervisor {
             record.monitor.unref?.();
         }
         session.process = record;
-        this.log.info(remoteManaged
+        if (cleanup) this.watchRetainedJob(session, record);
+        this.log.info(cleanup ? `session ${session.id}: retained the Windows job for descendant cleanup` : remoteManaged
             ? `session ${session.id}: restored unconfirmed managed lifecycle`
             : `session ${session.id}: adopted worker pid ${record.pid} from a previous hub run`);
         return true;
     }
 
-    /** Restore dispatch intent independently of the separately published process/PID entry. */
-    recoverManaged(session: Session): void {
-        const managed = readManagedSession(this.config, session.id);
+    /** Prefer the allocation's bound process if a crash interrupted publication
+     * of its session snapshot. A matching snapshot also carries later stop intent. */
+    restoreProcess(session: Session, stored: unknown, managed = readManagedSession(this.config, session.id)): void {
+        const lifecycle = managed?.lifecycle;
+        if (lifecycle?.process) {
+            const bound = lifecycle.process;
+            const entry = stored as Record<string, unknown> | null;
+            if (!entry || processLifecycle(entry) !== bound.lifecycle_id || session.lifecycleId !== bound.lifecycle_id
+                || entry.pid !== bound.pid || entry.pid_start_time !== bound.pid_start_time || entry.windows_job !== bound.windows_job) {
+                stored = bound;
+            }
+            session.lifecycleId = lifecycle.id;
+        }
+        if (stored) this.adopt(session, stored, managed);
         if (!managed || !managedStartUnconfirmed(managed)) return;
         session.lifecycleId = managed.lifecycle!.id;
         // A matching local process was already adopted above. It remains
@@ -1168,7 +1275,7 @@ export class WorkerSupervisor {
         if (!session.process && managed.launcher.target.kind !== 'local') {
             const invocation = new ManagedLauncher(managed.launcher).buildWorkerInvocation(
                 managed.reference, managedConfigPath(managed.launcher.target, managed.reference.directory), ['--session', session.id]);
-            this.adopt(session, { ...invocation, pid: null, pid_start_time: null });
+            this.adopt(session, { ...invocation, pid: null, pid_start_time: null }, managed);
         }
     }
 

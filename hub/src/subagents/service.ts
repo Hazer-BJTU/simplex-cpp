@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { HubConfig } from '../config.ts';
 import type { Logger } from '../log.ts';
 import type { Session, SessionRegistry } from '../state/registry.ts';
-import { HubState } from '../state/persist.ts';
+import { HubState, processLifecycle } from '../state/persist.ts';
 import { readManagedSession, managedStartUnconfirmed, removeManagedSession } from '../launch/managed-sessions.ts';
 import { processIdentity } from '../launch/supervisor.ts';
 import type { WorkerSupervisor, ProcessRecord, StopResult } from '../launch/supervisor.ts';
@@ -783,7 +783,7 @@ export class SubagentService {
             if (child?.startup) await child.startup.catch(() => {});
             let result: StopResult;
             try {
-                if (child?.terminationConfirmed) {
+                if (child?.terminationConfirmed && !session.process?.windowsJob) {
                     if (session.process) this.options.supervisor.finish(session.process as ProcessRecord, { exitCode: null });
                     result = { ok: true, how: 'termination-confirmed', forced: false };
                 } else result = await stopSelf();
@@ -811,6 +811,9 @@ export class SubagentService {
                     // Require descendants to be gone before forgetting the only
                     // durable parent reference used for recovery.
                     if (!ok) throw new Error('descendant cleanup is incomplete');
+                    if (session.process?.windowsJob && await this.options.supervisor.retainsWindowsJob(session)) {
+                        throw new Error('Windows job cleanup is incomplete');
+                    }
                     for (const prompt of [...session.prompts.values()]) prompt.retire('shutdown', 'subagent stopped');
                     (session.connection as WorkerConnection | null)?.terminate('subagent stopped');
                     const managed = readManagedSession(this.options.config, session.id);
@@ -990,20 +993,28 @@ export class SubagentService {
                         // Transport PID disappearance is never remote worker
                         // death. Reuse ordinary-session journal reconciliation,
                         // including lifecycle-correlated local exit evidence.
-                        if (raw.process && !record.terminationConfirmed) this.options.supervisor.adopt(session, raw.process);
-                        this.options.supervisor.recoverManaged(session);
+                        const snapshot = object(raw.process);
+                        const processLaunch = snapshot && processLifecycle(snapshot);
+                        if (managed.lifecycle && (raw.lifecycle_id !== managed.lifecycle.id
+                            || (processLaunch && processLaunch !== managed.lifecycle.id))) {
+                            record.terminationConfirmed = false;
+                        }
+                        this.options.supervisor.restoreProcess(session, raw.process, managed);
                         const current = readManagedSession(this.options.config, id)!;
                         record.uncertainStart = !record.terminationConfirmed && managedStartUnconfirmed(current)
                             && (current.launcher.target.kind !== 'local' || !this.options.supervisor.isRunning(session));
                         if (!managedStartUnconfirmed(current)) record.terminationConfirmed = true;
-                    } else if (record.terminationConfirmed) record.uncertainStart = false;
+                    } else if (record.terminationConfirmed) {
+                        if (object(raw.process)?.windows_job) this.options.supervisor.adopt(session, raw.process, null);
+                        record.uncertainStart = false;
+                    }
                     else if (raw.process) {
                         const stored = object(raw.process);
                         const adopted = this.options.supervisor.adopt(session, raw.process);
                         if (!adopted) {
                             // A recorded Linux incarnation that disappeared/reused
                             // is evidence; unreadable or malformed identity is not.
-                            record.terminationConfirmed = !!stored && stored.pid_file == null
+                            record.terminationConfirmed = !!stored && stored.pid_file == null && processLifecycle(stored) === session.lifecycleId
                                 && processIdentity(stored.pid, stored.pid_start_time) === 'gone';
                             record.uncertainStart = !record.terminationConfirmed;
                         }

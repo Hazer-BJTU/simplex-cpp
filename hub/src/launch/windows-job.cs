@@ -157,19 +157,30 @@ public static class SimplexWorkerJob {
         }
     }
 
-    public static string Stop(string id, int pid, string expected) {
-        const uint queryAndTerminate = 0x0004 | 0x0008;
-        using (var job = OpenJobObject(queryAndTerminate, false, Name(id))) {
+    // "retained" is a signaled root with a still-populated job. An open
+    // process handle alone cannot distinguish it from a completed group.
+    public static string InspectOrStop(string id, int pid, string expected, bool terminate) {
+        const uint query = 0x0004, stop = 0x0008;
+        using (var job = OpenJobObject(terminate ? query | stop : query, false, Name(id))) {
             if (job.IsInvalid) return Marshal.GetLastWin32Error() == 2 ? "absent" : "unknown";
+            var clock = Stopwatch.StartNew();
+            // The owner exits just after the final worker-side member. Join
+            // that handoff so an ordinary immediate restart can proceed.
+            while (!terminate && Active(job) == 1 && clock.ElapsedMilliseconds < 1200) Thread.Sleep(10);
+            if (Active(job) == 0) return "empty";
             // The owner pins the original PID even after root exit while
             // descendants remain. Process enumeration omits such a root.
             using (var root = OpenProcess(0x1000 | 0x100000, false, pid)) {
-                if (root.IsInvalid) return "unknown";
+                if (root.IsInvalid) return Active(job) == 0 ? "empty" : "unknown";
                 bool member;
                 var handle = root.DangerousGetHandle();
                 if (Stamp(handle) != expected || !IsProcessInJob(handle, job, out member) || !member) return "unknown";
+                if (!terminate) {
+                    uint state = WaitForSingleObject(root, 0);
+                    return state == 0 ? "retained" : state == 258 ? "running" : "unknown";
+                }
                 Check(TerminateJobObject(job, 1));
-                var clock = Stopwatch.StartNew();
+                clock.Restart();
                 while (Active(job) != 0) {
                     if (clock.ElapsedMilliseconds >= 5000) return "unknown";
                     Thread.Sleep(10);

@@ -462,16 +462,25 @@ whose parent has exited. The npm package includes the Win32 supervision code
 and runs it through system Windows PowerShell. Use a foreground launcher for
 verified forced cleanup. Session environment overrides apply at worker creation.
 Bare worker commands use the worker's working directory and `PATH`, and relative
-Node preloads resolve from the worker's working directory. Workers started by an older Hub support individual
-termination using their recorded creation time.
+Node preloads resolve from that directory. Workers started before job tracking
+support individual termination using their recorded creation time.
+
+One local Windows session owns one job at a time. If the root exits while
+descendants survive, the panel keeps **Force kill** available across Hub
+restarts. Wait for the remaining processes to exit or use **Force kill**.
+The Hub checks that the group has drained before admitting a new start or
+deleting the session.
 
 After a Hub restart, sessions, tokens and process records are restored from
 `hub.json`. A surviving foreground worker can reconnect at the same address.
 The Hub adopts it when its PID and creation stamp still match (Linux `/proc`
-start time or Windows creation FILETIME). If a managed local worker exited
-while the Hub was offline, a matching lifecycle record and confirmed absence of
-that incarnation settle the interrupted start. The session can then start a
-fresh worker against the same allocation. An unconfirmed start stays pending.
+start time or Windows creation FILETIME). A managed local launch records its
+PID and creation stamp together with the launch ID in the allocation journal.
+This binding survives a crash before the Hub saves its session snapshot. Only
+evidence from the same launch can settle a pending dispatch. An older journal
+without a binding needs a matching tagged process snapshot (the job UUID also
+identifies a launch in older Windows snapshots). Missing or conflicting
+evidence leaves the dispatch pending.
 
 The panel composer always sends messages; it has no command mode or Alt+Enter
 switch. During an active run, **Send** becomes **Cancel run** and preserves the

@@ -159,15 +159,41 @@ export async function windowsProcessStamp(pid: number): Promise<string | null> {
     catch { return null; }
 }
 
+type JobStatus = 'running' | 'retained' | 'absent' | 'empty' | 'unknown';
+
+function jobCall(pid: number, expected: string, job: string, terminate: boolean) {
+    const script = loadJob + '[SimplexWorkerJob]::InspectOrStop($env:SIMPLEX_JOB,$env:SIMPLEX_INSPECT_PID,$env:SIMPLEX_EXPECTED_START,'
+        + (terminate ? '$true)' : '$false)');
+    const call = options(pid, expected);
+    return { args: args(script), options: { ...call, timeout: 12000, env: { ...call.env, SIMPLEX_JOB: job } } };
+}
+
+function jobStatus(output: string): JobStatus {
+    const result = output.trim();
+    return result === 'running' || result === 'retained' || result === 'absent' || result === 'empty' ? result : 'unknown';
+}
+
+/** Startup recovery is synchronous; online admission never blocks the event loop on a Job probe. */
+export function windowsJobStatusSync(pid: number, stamp: string, job: string): JobStatus {
+    const call = jobCall(pid, stamp, job, false);
+    const result = spawnSync(powershell(), call.args, call.options);
+    return result.status === 0 ? jobStatus(result.stdout) : 'unknown';
+}
+
+export async function windowsJobStatus(pid: number, stamp: string, job: string): Promise<JobStatus> {
+    const call = jobCall(pid, stamp, job, false);
+    try { return jobStatus((await execute(powershell(), call.args, call.options)).stdout); }
+    catch { return 'unknown'; }
+}
+
 export async function terminateWindowsProcess(pid: number, expected: string | null, job?: string): Promise<'sent' | 'absent' | 'unknown'> {
     if (!expected || !/^\d+$/.test(expected)) return 'unknown';
     try {
         if (job === undefined) return (await execute(powershell(), args(inspect), options(pid, expected))).stdout.trim() === 'sent' ? 'sent' : 'unknown';
-        const stop = loadJob + '[SimplexWorkerJob]::Stop($env:SIMPLEX_JOB,$env:SIMPLEX_INSPECT_PID,$env:SIMPLEX_EXPECTED_START)';
-        const call = options(pid, expected);
-        const result = await execute(powershell(), args(stop), { ...call, timeout: 12000,
-            env: { ...call.env, SIMPLEX_JOB: job } });
+        const call = jobCall(pid, expected, job, true);
+        const result = await execute(powershell(), call.args, call.options);
         const resultCode = result.stdout.trim();
+        if (resultCode === 'empty') return 'absent';
         return resultCode === 'sent' || resultCode === 'absent' ? resultCode : 'unknown';
     } catch { return 'unknown'; }
 }

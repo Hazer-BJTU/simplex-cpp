@@ -52,6 +52,7 @@ import type { Session, SessionRegistry } from '../state/registry.ts';
 import type { HubState, PersistableSession } from '../state/persist.ts';
 import type { TranscriptStore } from '../state/transcript.ts';
 import type { WorkerSupervisor } from '../launch/supervisor.ts';
+import { SessionBusyError } from '../launch/supervisor.ts';
 import type { WorkerConnection, ForwardedEnvelope } from '../worker/connection.ts';
 import type { PendingConfirmation } from '../worker/confirmation.ts';
 import { checkEnvelope } from '../../shared/guards.ts';
@@ -379,10 +380,10 @@ export function createPanelApi({
 
     /** Delete restorable history before forgetting an inactive session ID. */
     async function removeSession(session: Session): Promise<void> {
-        questions.cancel(session.id, 'session_removed');
         // For managed sessions, target cleanup must succeed before forgetting
         // the Hub-local reference. Failures retain retryable cleanup intent.
         await supervisor.removeStorage(session, () => {
+            questions.cancel(session.id, 'session_removed');
             transcripts.remove(session.id);
             rmSync(sessionDir(config, session.id), { recursive: true, force: true });
             for (const client of clients) {
@@ -831,16 +832,11 @@ export function createPanelApi({
         'DELETE /api/sessions/:id': async ({ res, params }) => {
             const session = requireSession(res, params.id as string);
             if (!session) return;
-            if (supervisor.deletionBusy(session)) {
-                sendError(res, 409, 'session_busy',
-                    'stop the worker, disconnect it, and finish descendant cleanup before deleting the session');
-                return;
-            }
             try {
                 await removeSession(session);
             } catch (error) {
-                sendError(res, 500, 'session_delete_failed',
-                    error instanceof Error ? error.message : String(error));
+                if (error instanceof SessionBusyError) sendError(res, 409, 'session_busy', error.message);
+                else sendError(res, 500, 'session_delete_failed', error instanceof Error ? error.message : String(error));
                 return;
             }
             sendJson(res, 200, { removed: session.id } satisfies RemovedResponse);
@@ -1061,19 +1057,11 @@ export function createPanelApi({
                 return;
             }
             case 'delete_session': {
-                if (supervisor.deletionBusy(target)) {
-                    send(client, {
-                        type: 'error', error: 'session_busy',
-                        message: 'stop the worker, disconnect it, and finish descendant cleanup before deleting the session',
-                        request: message,
-                    });
-                    return;
-                }
                 try {
                     await removeSession(target);
                 } catch (error) {
                     send(client, {
-                        type: 'error', error: 'session_delete_failed',
+                        type: 'error', error: error instanceof SessionBusyError ? 'session_busy' : 'session_delete_failed',
                         message: error instanceof Error ? error.message : String(error),
                         request: message,
                     });
