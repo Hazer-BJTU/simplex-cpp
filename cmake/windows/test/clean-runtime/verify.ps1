@@ -5,13 +5,16 @@ $ErrorActionPreference = 'Stop'
 $inputs = $PSScriptRoot
 . (Join-Path $inputs 'native.ps1')
 $node = Join-Path $inputs 'node.exe'
-$scratch = Join-Path ([IO.Path]::GetTempPath()) ('simplex installed test ' + [Guid]::NewGuid())
+$scratchParent = if ($IsolatedContainer) { [Environment]::GetFolderPath('UserProfile') } else { [IO.Path]::GetTempPath() }
+$scratch = Join-Path $scratchParent ('sx-' + [Guid]::NewGuid().ToString('N').Substring(0,16))
 $consumer = Join-Path $scratch 'consumer'
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Copy-Item -LiteralPath (Join-Path $inputs 'consumer') -Destination $consumer -Recurse
 Copy-Item -LiteralPath (Join-Path $inputs 'hub.tgz') -Destination $scratch
 $cache = Join-Path $scratch 'npm-cache'
-Copy-Item -LiteralPath (Join-Path $inputs 'npm-cache') -Destination $cache -Recurse
+# npm's content hashes can push paths beyond Windows PowerShell 5.1's copy limit.
+Invoke-Native $node @('-e',"require('node:fs').cpSync(process.argv[1],process.argv[2],{recursive:true})",
+    (Join-Path $inputs 'npm-cache'),$cache)
 $installed = Join-Path $consumer 'node_modules\@hazer-bjtu\simplex-hub'
 $cli = Join-Path $installed 'dist\bin\simplex-hub.js'
 $target = Join-Path $scratch ('worker ' + [char]0x732b + ' ' + [char]::ConvertFromUtf32(0x1f408))
@@ -74,6 +77,7 @@ try {
         node = (& $node --version)
         vcRuntime = (Get-Item (Join-Path $env:SystemRoot 'System32\vcruntime140.dll')).VersionInfo.FileVersion
         hub = (Get-Content -Raw (Join-Path $installed 'package.json') | ConvertFrom-Json).version
+        hubSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $inputs 'hub.tgz')).Hash.ToLowerInvariant()
         cleanContainer = $IsolatedContainer.IsPresent
         userPathVerified = $IsolatedContainer.IsPresent
         trust = if ($IsolatedContainer) { 'Windows ROOT' } else { 'SSL_CERT_FILE' }
@@ -83,6 +87,6 @@ try {
 } finally {
     if ($IsolatedContainer) { $user.Close() }
 }
-if ((Split-Path (Resolve-Path -LiteralPath $scratch).Path) -ieq ([IO.Path]::GetTempPath()).TrimEnd('\','/')) {
+if ((Split-Path (Resolve-Path -LiteralPath $scratch).Path) -ieq $scratchParent.TrimEnd('\','/')) {
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }
