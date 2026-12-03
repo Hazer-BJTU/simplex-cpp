@@ -92,3 +92,53 @@ jobs:
           $env:SIMPLEX_WINDOWS_TEST_ARCHIVE = $archive[0].FullName
           $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
           node --test --test-concurrency=1 test/windows-worker-installer.test.js
+
+      - name: Pack the tested npm Hub for runtime acceptance
+        working-directory: hub
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'windows-hub-package'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          npm.cmd pack --pack-destination $out --silent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-hub-npm
+          path: ${{ runner.temp }}/windows-hub-package/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  installed-runtime:
+    name: Installed Hub and worker on clean Windows Server Core
+    needs: baseline
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-worker
+          path: ${{ runner.temp }}/accept-worker
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-hub-npm
+          path: ${{ runner.temp }}/accept-hub
+      - name: Install both packages and exercise TLS, pipes, ConPTY and SQLite recovery
+        run: |
+          $archive = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-worker') -Filter '*.tar.gz').FullName
+          $hub = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-hub') -Filter '*.tgz').FullName
+          .\cmake\windows\test\check_clean_runtime.ps1 -WorkerArchive $archive -HubTarball $hub -ScratchRoot $env:RUNNER_TEMP -ReportFile (Join-Path $env:RUNNER_TEMP 'windows-runtime.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installed-runtime-evidence
+          path: ${{ runner.temp }}/windows-runtime.json
+          if-no-files-found: error
+          retention-days: 14

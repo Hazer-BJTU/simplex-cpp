@@ -85,6 +85,24 @@ The check extracts the archive under a Unicode path and exercises the packaged
 executables and plugin DLLs from another directory. A loopback model calls
 the packaged `noop_probe` tool through a real worker with SQLite persistence.
 
+The final job consumes that archive and the tested Hub npm tarball on a
+separate runner. It builds a temporary Windows Server Core 2025 container
+with the x64 VC++ runtime, a Node runtime and an offline npm cache. The
+unprivileged container account installs the Hub and drives its real
+`install-worker` CLI. A test transport serves the two worker assets and
+release metadata for their expected GitHub URLs. No release tag is required.
+The job checks the user PATH and serves a loopback HTTPS model trusted through
+Windows ROOT. The installed worker loads the dynamic tool and hook, runs a
+pipe child, exchanges input and merged output over ConPTY, and resumes its
+SQLite conversation. The `windows-installed-runtime-evidence` artifact
+contains the worker digest, runtime versions and session results.
+
+To rehearse the installed workflow on a development machine, pass
+`-WorkerArchive`, `-HubTarball`, and `-Local` to
+`cmake/windows/test/check_clean_runtime.ps1`. Local mode uses a process-scoped
+CA file and `--no-update-path`. The clean job performs its ROOT and user PATH
+checks inside the disposable image.
+
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary
