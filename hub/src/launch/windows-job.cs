@@ -125,8 +125,11 @@ public static class SimplexWorkerJob {
                     // commands against the target's cwd and PATH instead.
                     if (Path.GetFileName(file) == file) {
                         var resolved = new StringBuilder(32768);
-                        uint length = SearchPath(cwd + ";" + start.EnvironmentVariables["PATH"], file, ".exe",
-                            resolved.Capacity, resolved, IntPtr.Zero);
+                        string path = start.EnvironmentVariables["PATH"];
+                        // "." names the entire cwd, including literal semicolons.
+                        uint length = SearchPath(".", file, ".exe", resolved.Capacity, resolved, IntPtr.Zero);
+                        if (length == 0 && !String.IsNullOrEmpty(path))
+                            length = SearchPath(path, file, ".exe", resolved.Capacity, resolved, IntPtr.Zero);
                         Check(length > 0 && length < resolved.Capacity);
                         start.FileName = resolved.ToString();
                     }

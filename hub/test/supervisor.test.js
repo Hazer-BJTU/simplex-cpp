@@ -461,6 +461,21 @@ describe('worker supervisor', () => {
         } finally { await ctx.hub.supervisor.stop(session); }
     });
 
+    it('starts a bare executable found only in a Windows cwd containing a semicolon', { skip: process.platform !== 'win32' }, async t => {
+        const cwd = fs.mkdtempSync(join(tmpdir(), 'simplex work;archive '));
+        t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+        fs.copyFileSync(join(process.env.SystemRoot, 'System32', 'cmd.exe'), join(cwd, 'cwd-only.exe'));
+        const { ctx, session } = await setup({ launcher: { kind: 'command', cwd,
+            command: ['cwd-only', '/d', '/c', 'echo cwd-selected'] } }, { env: { PATH: join(cwd, 'unused') } });
+        const response = await fetch(ctx.base + '/api/sessions/' + session.id + '/start', { method: 'POST' });
+        const result = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.ok(result.ok);
+        await session.process.exited;
+        assert.equal(session.process.exitCode, 0);
+        await waitForWorkerLog(session.process.logPath, ['cwd-selected']);
+    });
+
     it('runs a template launcher with expanded placeholders', async () => {
         const ctx = await startTestHub({
             worker: { stopTimeoutMs: 100, sigtermGraceMs: 200, sigkillGraceMs: 1000 },
