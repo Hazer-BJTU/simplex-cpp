@@ -3,6 +3,13 @@
 function Invoke-Native([string]$Program, [string[]]$Arguments) {
     $exe = (Get-Command $Program -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $ErrorActionPreference = 'Continue'
-    & $exe @Arguments 2>&1 | ForEach-Object { $_.ToString() }
-    if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
+    $previousEncoding = [Console]::OutputEncoding
+    try {
+        # The verifier, Node and Docker emit UTF-8 even on an OEM-code-page host.
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        & $exe @Arguments 2>&1 | ForEach-Object { $_.ToString() }
+        if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
+    } finally {
+        [Console]::OutputEncoding = $previousEncoding
+    }
 }

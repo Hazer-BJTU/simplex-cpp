@@ -54,6 +54,8 @@ try {
     $worker = Join-Path $bin 'simplex_worker.exe'
     if ($IsolatedContainer) {
         Invoke-Native $node $installArgs
+        # The installer records the long path even when TEMP uses a DOS short name.
+        $bin = Invoke-Native $node @('-p',"require('node:fs').realpathSync.native(process.argv[1])",$bin)
         $rawPath = $user.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         if ($rawPath -cne "$bin;$original" -or $user.GetValueKind('Path') -ne 'ExpandString') { throw 'Unexpected user PATH' }
         if ([Environment]::GetEnvironmentVariable('Path','Machine') -cne $machinePath) { throw 'Machine PATH changed' }
