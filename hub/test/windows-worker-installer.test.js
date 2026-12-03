@@ -93,6 +93,15 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         try {
             assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'old');
             assert.deepEqual(await readdir(recovery.work), ['lock']);
+            const candidate = join(home, 'new-candidate');
+            await mkdir(candidate);
+            await writeFile(join(candidate, 'version'), 'replacement');
+            await assert.rejects(recovery.replace(candidate, undefined, async directory => {
+                assert.equal(directory, destination);
+                assert.equal(await readFile(join(directory, 'version'), 'utf8'), 'replacement');
+                throw new Error('startup probe refused the new tree');
+            }), /startup probe refused/);
+            assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'old');
         } finally { await recovery.close(); }
     });
 
@@ -110,7 +119,9 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:SIMPLEX_TEST_HELPER))
 test('installed CLI verifies a Windows archive before replacing the working installation',
     { skip: !windows || !archive, timeout: 120000 }, async t => {
         const home = await scratch(t);
-        const target = join(home, "worker's 安装");
+        // The installation fits the Windows loader; the temporary extraction
+        // tree plus a dependent DLL name would exceed MAX_PATH.
+        const target = join(home, 'p'.repeat(Math.max(12, 120 - home.length)), "worker's 安装");
         const args = ['--require', fixture, cli, 'install-worker', '--platform', 'windows-amd64',
             '--directory', target, '--no-update-path'];
         const install = (file, more = []) => execute(process.execPath, [...args, ...more],

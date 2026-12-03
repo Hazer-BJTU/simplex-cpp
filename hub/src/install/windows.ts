@@ -9,9 +9,11 @@ const source = fileURLToPath(new URL('./windows-installer.cs', import.meta.url))
 type Operation = 'Prepare' | 'Lock' | 'SyncDirectory' | 'Probe' | 'UpdatePath';
 
 function invocation(operation: Operation, path: string) {
-    const script = "$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n"
-        + 'Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:SIMPLEX_INSTALL_HELPER))\n'
-        + `[SimplexWorkerInstaller]::${operation}($env:SIMPLEX_INSTALL_PATH)`;
+    const script = "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n"
+        + '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n'
+        + 'try { Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:SIMPLEX_INSTALL_HELPER))\n'
+        + `[SimplexWorkerInstaller]::${operation}($env:SIMPLEX_INSTALL_PATH) }\n`
+        + 'catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }';
     const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text',
         '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
     return { args, env: { ...process.env, SIMPLEX_INSTALL_HELPER: source, SIMPLEX_INSTALL_PATH: path } };

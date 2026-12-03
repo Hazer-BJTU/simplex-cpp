@@ -148,8 +148,9 @@ export class InstallationTransaction {
         await syncDirectory(this.work);
     }
 
-    /** Publish a verified tree; the callback is a narrow fault-injection seam for tests. */
-    async replace(tree: string, beforePublish?: () => Promise<void>): Promise<void> {
+    /** The journal protects the old tree until optional final-location verification succeeds. */
+    async replace(tree: string, beforePublish?: () => Promise<void>,
+        verifyPublished?: (directory: string) => Promise<void>): Promise<void> {
         await mkdir(this.preparation, { mode: 0o700, recursive: true });
         await rename(tree, this.prepared);
         const hadDestination = await exists(this.destination);
@@ -163,6 +164,7 @@ export class InstallationTransaction {
             await rename(this.prepared, this.destination);
             await syncDirectory(dirname(this.destination));
             await syncDirectory(this.preparation);
+            await verifyPublished?.(this.destination);
             // Removing the journal commits publication. Orphan backup cleanup is
             // intentionally left to close()/the next lock holder after this point.
             await rm(this.journal);

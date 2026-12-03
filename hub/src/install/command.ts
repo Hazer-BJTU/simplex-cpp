@@ -178,12 +178,16 @@ export async function installWorker(argv: string[], dependencies: InstallDepende
             print('Preparing the complete release; stop workers using this installation before replacement.');
             await mkdir(transaction.preparation, { mode: 0o700 });
             const tree = await prepareArchive(release, transaction.preparation, dependencies.fetcher, dependencies.signal);
-            await (dependencies.checkStartup ?? smokeCheck)(tree, platform);
+            const verifyStartup = (directory: string) => (dependencies.checkStartup ?? smokeCheck)(directory, platform);
+            if (!windows) await verifyStartup(tree);
             await atomicWrite(join(tree, METADATA), `${JSON.stringify({ source: 'github', platform, version: release.version,
                 installedAt: new Date().toISOString() }, null, 2)}\n`);
             dependencies.signal?.throwIfAborted();
             // Once publication begins, finish it or roll it back before honoring cancellation.
-            await transaction.replace(tree);
+            // The Windows loader resolves implicit DLL imports next to the
+            // executable. Probe the real path while rollback is still possible;
+            // the much deeper extraction path can exceed the loader's limit.
+            await transaction.replace(tree, undefined, windows ? verifyStartup : undefined);
             print(`Installed worker ${release.version} successfully.`);
         }
     } finally {
