@@ -58,7 +58,7 @@ try {
         if ($rawPath -cne "$bin;$original" -or $user.GetValueKind('Path') -ne 'ExpandString') { throw 'Unexpected user PATH' }
         if ([Environment]::GetEnvironmentVariable('Path','Machine') -cne $machinePath) { throw 'Machine PATH changed' }
         $env:Path = "$machinePath;" + [Environment]::GetEnvironmentVariable('Path','User')
-        $worker = (Get-Command simplex_worker.exe -CommandType Application).Source
+        $worker = (Get-Command simplex_worker.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
         if ($worker -ine (Join-Path $bin 'simplex_worker.exe')) { throw 'The installed worker did not resolve on PATH' }
     }
     Invoke-Native $node @((Join-Path $consumer 'test\installed\windows-session.mjs'),$installed,$worker,$scratch,$modelCert,$modelKey)

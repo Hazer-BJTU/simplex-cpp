@@ -29,7 +29,7 @@ Copy-Item -LiteralPath $tarball -Destination "$seed\hub.tgz"
 Copy-Item -LiteralPath "$repo/hub/test/fixtures/windows-release.cjs" -Destination $inputs
 Copy-Item -LiteralPath "$repo/hub/test/installed/windows-session.mjs" -Destination "$fixture\test\installed"
 Copy-Item -LiteralPath "$repo/hub/test/helpers/worker.js" -Destination "$fixture\test\helpers"
-$nodeHome = Split-Path (Get-Command node.exe -CommandType Application).Source
+$nodeHome = Split-Path (Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
 Copy-Item -LiteralPath (Join-Path $nodeHome 'node.exe') -Destination $inputs
 Copy-Item -LiteralPath (Join-Path $nodeHome 'node_modules/npm') -Recurse -Destination "$inputs\npm"
 $package = '{"name":"simplex-clean-host-check","private":true,"type":"module","dependencies":{"@hazer-bjtu/simplex-hub":"file:../hub.tgz"}}'
@@ -41,9 +41,9 @@ Copy-Item -LiteralPath "$seed\npm-cache\_cacache" -Recurse -Destination "$inputs
 
 # Make a fresh key for this loopback HTTPS server. The clean image trusts
 # only its public certificate. Developer-host verification uses SSL_CERT_FILE.
-$openssl = (Get-Command openssl.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+$openssl = (Get-Command openssl.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
 if (!$openssl) {
-    $gitHome = Split-Path (Split-Path (Get-Command git.exe -CommandType Application).Source)
+    $gitHome = Split-Path (Split-Path (Get-Command git.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source)
     $openssl = Join-Path $gitHome 'usr/bin/openssl.exe'
 }
 Invoke-Native $openssl @('req','-new','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=Simplex isolated runtime',
