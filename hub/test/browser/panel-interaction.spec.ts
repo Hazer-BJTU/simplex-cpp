@@ -45,7 +45,7 @@ test('an exited Windows worker keeps its job cleanup action', async ({ page }) =
     await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled();
     await page.getByRole('button', { name: 'More actions' }).click();
     await expect(page.getByRole('menuitem', { name: /Delete session/ })).toBeDisabled();
-    await page.getByRole('menuitem', { name: /Force kill/ }).click();
+    await page.getByRole('menuitem', { name: 'Force kill', exact: true }).click();
     await expect(page.getByTestId('session-confirm')).toContainText('remaining processes in its Windows job');
 });
 
