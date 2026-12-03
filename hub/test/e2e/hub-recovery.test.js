@@ -1,6 +1,7 @@
 /** Recovery of real foreground processes across independent Hub CLI invocations. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -11,10 +12,12 @@ import { parseArguments } from '../../bin/simplex-hub.ts';
 import { hubRoot, loadConfig } from '../../src/config.ts';
 import { sessionDir } from '../../src/launch/config-render.ts';
 import { managedRecordPath } from '../../src/launch/managed-sessions.ts';
-import { isSameProcess } from '../../src/launch/supervisor.ts';
+import { ManagedLauncher } from '../../src/launch/managed-launcher.ts';
+import { isSameProcess, readProcessStartTime } from '../../src/launch/supervisor.ts';
 import { terminateWindowsProcess } from '../../src/launch/windows-process.ts';
 import { api, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
+import { windowsJobProbe } from '../helpers/windows-job-probe.js';
 
 /** An unused loopback port. */
 function freePort() {
@@ -29,13 +32,13 @@ function freePort() {
 }
 
 /** Start a hub as a child process and wait until it answers. */
-async function startHubProcess({ port, dataDir, backend, mockPort, toolsPort, launcher, nodeArgs = [] }) {
+async function startHubProcess({ port, dataDir, backend, mockPort, toolsPort, launcher, nodeArgs = [], toolCommand, cli }) {
     mkdirSync(dataDir, { recursive: true });
     const configPath = join(dataDir, 'hub-test.json');
     writeFileSync(configPath, JSON.stringify({ launcher, worker: { persistence: { backend } },
-        mock: { enabled: true, listen: '127.0.0.1:' + mockPort }, toolRequests: { port: toolsPort } }));
+        mock: { enabled: true, listen: '127.0.0.1:' + mockPort, toolCommand }, toolRequests: { port: toolsPort } }));
     const args = [
-        process.env.SIMPLEX_E2E_HUB_CLI || join(hubRoot, 'bin', 'simplex-hub.ts'),
+        cli || process.env.SIMPLEX_E2E_HUB_CLI || join(hubRoot, 'bin', 'simplex-hub.ts'),
         '--config', configPath,
         '--listen', `127.0.0.1:${port}`,
         '--data-dir', dataDir,
@@ -76,17 +79,17 @@ function waitForExit(child, timeoutMs = 10000) {
 
 /** One private deployment. Crash only its Hub; remember independently
  * verified fixture processes for cleanup even if an assertion fails. */
-async function recoveryDeployment(t, backend, launcher, nodeArgs) {
+async function recoveryDeployment(t, backend, { launcher, nodeArgs, model = 'mock-text', toolCommand, initialCli } = {}) {
     const scratch = mkdtempSync(join(tmpdir(), 'simplex recovered job '));
     const dataDir = join(scratch, 'hub');
-    const settings = { dataDir, backend, launcher, nodeArgs, port: await freePort(), mockPort: await freePort(), toolsPort: await freePort() };
+    const settings = { dataDir, backend, launcher, nodeArgs, toolCommand, port: await freePort(), mockPort: await freePort(), toolsPort: await freePort() };
     const registry = join(dataDir, 'hub.json');
     const allocation = managedRecordPath({ dataDir }, 'test');
     const route = '/api/sessions/test';
-    const spec = { provider: 'mock', model: 'mock-text', modalityAssistProvider: null };
+    const spec = { provider: 'mock', model, modalityAssistProvider: null };
     const identities = [];
     let hub;
-    const boot = async () => { hub = await startHubProcess(settings); };
+    const boot = async cli => { hub = await startHubProcess({ ...settings, cli }); };
     const crash = async () => {
         if (!hub || hub.child.exitCode !== null || hub.child.signalCode !== null) return;
         const exited = waitForExit(hub.child);
@@ -126,7 +129,7 @@ async function recoveryDeployment(t, backend, launcher, nodeArgs) {
         }
         rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
-    await boot();
+    await boot(initialCli);
     await request('/api/sessions', 'POST', { session: 'test', spec }, 201);
     return { registry, allocation, route, base: 'http://127.0.0.1:' + settings.port, panelUrl: 'ws://127.0.0.1:' + settings.port + '/panel/ws',
         snapshot, boot, crash, request, start };
@@ -197,7 +200,7 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
     });
     it('adopts a live SQLite worker when the Hub dies before saving its new PID', { timeout: 60000 }, async t => {
         const preload = join(import.meta.dirname, '..', 'fixtures', 'interrupt-process-save.cjs');
-        const d = await recoveryDeployment(t, 'sqlite', undefined, ['--require', preload]);
+        const d = await recoveryDeployment(t, 'sqlite', { nodeArgs: ['--require', preload] });
         const previous = await d.start();
         assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
         const marker = join(dirname(d.registry), 'interrupt-after-lifecycle');
@@ -264,6 +267,101 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
         }
     });
 
+    it('clears the child job without reporting the reconnected SQLite parent as stopped',
+        { skip: process.platform !== 'win32', timeout: 120000 }, async t => {
+            const probe = await windowsJobProbe(t);
+            const d = await recoveryDeployment(t, 'sqlite', { model: 'mock-auto', toolCommand: probe.command,
+                initialCli: process.env.SIMPLEX_E2E_PREVIOUS_HUB_CLI });
+            const old = await d.start();
+            const previousSnapshot = d.snapshot();
+            assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+            const current = await d.start();
+            const journal = JSON.parse(readFileSync(d.allocation, 'utf8'));
+            assert.notEqual(old.windows_job, journal.lifecycle.id);
+            const inspect = async record => (await new ManagedLauncher(record.launcher)
+                .manage(record.reference, randomUUID(), { operation: 'inspect' })).result;
+            const { effective_configuration: config } = await inspect(journal);
+            assert.equal(config.persistence.backend, 'sqlite');
+            const content = [{ type: 'text', modality: 'text', raw: 'family recovery' }];
+            const panel = await connectWorker(d.panelUrl);
+            t.after(() => panel.close());
+            panel.send({ v: 1, type: 'subscribe', session: 'test' });
+            await panel.waitFor(m => m.type === 'subscribed');
+            const requestId = randomUUID();
+            panel.send({ v: 1, type: 'input', session: 'test', request_id: requestId, content });
+            const { envelope: parent } = await panel.waitFor(m => m.type === 'event' && m.envelope.event === 'run_started'
+                && m.envelope.request_id === requestId, { timeout: 15000 });
+            const call = async (route, args) => {
+                const url = new URL(config.hub_remote_call.endpoint);
+                url.pathname += '/subagent/' + route;
+                const peer = await connectWorker(url.href);
+                try {
+                    peer.send({ type: 'tool_request', data: { session_id: 'test', worker_id: parent.worker_id,
+                        run_id: parent.run_id, request_id: randomUUID(), arguments: args } });
+                    const reply = (await peer.waitFor(m => m.type === 'tool_response', { timeout: 20000 })).data;
+                    assert.equal(reply.status, 'succeeded', JSON.stringify(reply));
+                    return reply.result;
+                } finally { await peer.close(); }
+            };
+            const { subagent_id } = await call('clean-fork', {});
+            const childRoute = '/api/sessions/' + subagent_id;
+            const child = await until(async () => {
+                const { session } = await d.request(childRoute);
+                return session.subagent.lifecycle === 'ready' && session;
+            }, { timeout: 15000 });
+            const childPid = child.process.pid, childStamp = readProcessStartTime(childPid);
+            assert.match(childStamp, /^\d+$/);
+            t.after(() => terminateWindowsProcess(childPid, childStamp, child.lifecycle_id));
+            const childAllocation = JSON.parse(readFileSync(managedRecordPath({ dataDir: dirname(d.registry) }, subagent_id), 'utf8'));
+            await d.request(childRoute + '/subagent-policy', 'POST', { policy: 'approve' });
+            await call('send', { subagent_id, operation: 'message', content });
+            await probe.expectAlive();
+            const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open
+                && m.confirmation.run_id === parent.run_id, { timeout: 15000 });
+            panel.send({ v: 1, type: 'confirmation', session: 'test', confirmation_id: confirmation.confirmation_id,
+                decision: 'denied', reason: 'Only the child needs a probe' });
+            await panel.waitFor(m => m.type === 'event' && m.envelope.event === 'run_finished'
+                && m.envelope.run_id === parent.run_id, { timeout: 15000 });
+            await panel.close();
+
+            // An interrupted hub.json replacement leaves the prior PID on disk.
+            // Older allocation journals have no process binding for the new launch.
+            await d.crash();
+            writeFileSync(d.registry, JSON.stringify(previousSnapshot));
+            delete journal.lifecycle.process;
+            writeFileSync(d.allocation, JSON.stringify(journal));
+            await d.boot();
+            assert.ok(isSameProcess(current.pid, current.pid_start_time), 'parent survives Hub replacement');
+            const live = await until(async () => {
+                const { session } = await d.request(d.route);
+                return session.connected && session.identity.state === 'live' && session;
+            }, { timeout: 30000, label: 'unadopted parent reconnects' });
+            assert.equal(live.lifecycle_id, journal.lifecycle.id);
+            assert.equal(live.identity.worker_id, parent.worker_id);
+            assert.equal(live.process, null);
+            assert.equal(live.child_job_cleanup_pending, true);
+            await probe.expectAlive();
+            const outcome = await d.request(d.route + '/force-kill', 'POST', { lifecycle_id: live.lifecycle_id });
+            await probe.expectClosed();
+            assert.equal((await inspect(childAllocation)).status, 'removed');
+            assert.equal(isSameProcess(childPid, childStamp), false);
+            assert.ok(isSameProcess(current.pid, current.pid_start_time));
+            const survivor = (await d.request(d.route)).session;
+            assert.equal(survivor.connected, true);
+            assert.equal(survivor.identity.state, 'live');
+            assert.equal(survivor.identity.worker_id, parent.worker_id);
+            assert.equal(survivor.lifecycle_id, live.lifecycle_id);
+            assert.equal(survivor.process, null);
+            assert.ok(!survivor.child_job_cleanup_pending);
+            assert.equal(journal.lifecycle.dispatch, 'pending');
+            assert.deepEqual(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle, journal.lifecycle);
+            assert.match((await d.request(d.route + '/start', 'POST', {}, 409)).error, /start is unconfirmed/);
+            assert.equal(outcome.ok, false, JSON.stringify(outcome));
+            assert.equal(outcome.forced, true);
+            assert.equal(outcome.how, 'termination-unconfirmed');
+            assert.match(outcome.error, /child jobs were cleared.*parent worker termination is unconfirmed/i);
+        });
+
     for (const cleanup of ['force-kill', 'natural exit', 'browser confirmation']) it('recovers an exited root with a responding descendant: ' + cleanup,
         { skip: process.platform !== 'win32' || (cleanup === 'browser confirmation' && !process.env.SIMPLEX_WINDOWS_BROWSER),
             timeout: 90000 }, async t => {
@@ -274,8 +372,8 @@ describe('Hub crash recovery', { skip: e2eSkip }, () => {
             let leaf;
             t.after(() => { leaf?.destroy(); server.close(); });
             const fixture = join(import.meta.dirname, '..', 'fixtures', 'fake-worker.js');
-            const d = await recoveryDeployment(t, 'json', { kind: 'command',
-                command: [process.execPath, fixture, '--config', '{config}', '--session', '{session}'] });
+            const d = await recoveryDeployment(t, 'json', { launcher: { kind: 'command',
+                command: [process.execPath, fixture, '--config', '{config}', '--session', '{session}'] } });
             const root = await d.start(['--through-intermediary', '--child-port', String(server.address().port)]);
             [leaf] = await connected;
             leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));

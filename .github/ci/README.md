@@ -57,8 +57,12 @@ workers reconnect with the original PID, creation time and worker ID and
 complete a model request. A root that exits first retains its job across
 Hub restart until natural or forced descendant exit permits start and deletion.
 Real SQLite clean-forks exercise parent force kill through nested headless
-Windows jobs. The manual job also installs Playwright's pinned Chromium headless
-shell. Two pages open the same cleanup confirmation. After another client starts
+Windows jobs. The recovery test replays a previous process snapshot and a
+pending allocation journal without a PID binding. It verifies that force kill
+clears a child's job while the original parent remains connected. To start
+the family with an older build locally, set `SIMPLEX_E2E_PREVIOUS_HUB_CLI` to
+its built CLI entry point. The manual job also installs Playwright's pinned
+Chromium headless shell. Two pages open the same cleanup confirmation. After another client starts
 a replacement, the old prompt closes and a delayed HTTP request receives 409.
 For that test locally, set `SIMPLEX_WINDOWS_BROWSER=chrome` for an installed
 Google Chrome or `chromium` for the Playwright browser.

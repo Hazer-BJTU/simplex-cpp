@@ -1,8 +1,6 @@
 /** The local Hub owns configuration, process supervision and target-side storage. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,6 +12,7 @@ import { terminateWindowsProcess } from '../../src/launch/windows-process.ts';
 import { normalizeSpec } from '../../src/launch/spec.ts';
 import { api, WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
+import { windowsJobProbe } from '../helpers/windows-job-probe.js';
 
 // Exercise the declarations shipped with the test worker, including when the
 // developer's environment points individual schema roots at a different tree.
@@ -24,33 +23,16 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
     'parent force kill drains a clean-fork Windows family ' + phase,
 { skip: process.platform !== 'win32' || e2eSkip, timeout: 120000 }, async t => {
     const scratch = mkdtempSync(join(tmpdir(), 'simplex family '));
-    const server = createServer();
-    let ctx, leaf;
+    const probe = await windowsJobProbe(t);
+    let ctx;
     const jobs = [];
     t.after(async () => {
-        leaf?.destroy();
-        server.close();
         for (const p of jobs) await terminateWindowsProcess(p.pid, p.pid_start_time, p.windows_job);
         await ctx?.hub.stop();
         rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const connected = once(server, 'connection');
-    const script = join(scratch, 'echo.cjs');
-    writeFileSync(script, `
-        if (process.argv[2] === 'leaf') {
-            const socket = require('node:net').connect(${server.address().port}, '127.0.0.1');
-            socket.on('data', bytes => socket.write(bytes));
-            const timer = setTimeout(() => socket.destroy(), 90000);
-            socket.on('close', () => clearTimeout(timer));
-        } else {
-            require('node:child_process').spawn(process.execPath, [__filename, 'leaf'],
-                { stdio: 'ignore', detached: true, windowsHide: true }).unref();
-        }`);
-    const quote = value => "'" + value.replaceAll("'", "''") + "'";
     const settings = { dataDir: join(scratch, 'hub'), worker: { persistence: { enabled: true, backend: 'sqlite' } },
-        mock: { toolCommand: '& ' + quote(process.execPath) + ' ' + quote(script) } };
+        mock: { toolCommand: probe.command } };
     ctx = await startE2eHub(settings);
     const post = (id, action, body) => api(ctx.base, '/api/sessions/' + id + '/' + action, { method: 'POST', body });
     const parent = ctx.hub.registry.create('family');
@@ -91,14 +73,7 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
     const grandAllocation = capture(grandchild);
     assert.equal((await post(grandchild.id, 'subagent-policy', { policy: 'approve' })).status, 200);
     await rpc(child, 'subagent/send', { subagent_id: grandchild.id, operation: 'message', content: message });
-    [leaf] = await connected;
-    leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
-    const echo = async () => {
-        const reply = once(leaf, 'data');
-        leaf.write('still alive');
-        assert.equal((await reply)[0].toString(), 'still alive');
-    };
-    await echo();
+    await probe.expectAlive();
     const lifecycle = parent.lifecycleId;
     if (phase === 'after Hub restart') {
         assert.equal((await post(parent.id, 'stop')).body.ok, false);
@@ -108,9 +83,12 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
         const restored = (await api(ctx.base, '/api/sessions/family')).body.session;
         assert.equal(restored.lifecycle_id, lifecycle);
         assert.equal(restored.process, null);
+        const journal = readManagedSession(ctx.config, parent.id);
+        assert.equal(journal.lifecycle.id, lifecycle);
+        assert.equal(journal.lifecycle.dispatch, 'completed');
         assert.equal(restored.child_job_cleanup_pending, true);
         assert.equal((await api(ctx.base, '/api/sessions/family', { method: 'DELETE' })).status, 409);
-        await echo();
+        await probe.expectAlive();
     }
     assert.equal((await post(grandchild.id, 'force-kill', { lifecycle_id: grandchild.lifecycleId })).status, 403);
     const panel = await connectWorker(ctx.wsBase + '/panel/ws');
@@ -119,7 +97,7 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
         assert.equal((await panel.waitFor(m => m.type === 'error')).error, 'headless_restricted');
     } finally { await panel.close(); }
     assert.equal((await post(parent.id, 'force-kill', { lifecycle_id: 'older-launch' })).status, 409);
-    await echo();
+    await probe.expectAlive();
     let killing;
     if (phase === 'during a graceful stop') {
         // Hold only the parent shutdown after the descendants have received
@@ -134,7 +112,7 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
         const graceful = post(parent.id, 'stop');
         try {
             await until(() => waiting, { timeout: 30000, label: 'ordinary parent stop' });
-            await echo();
+            await probe.expectAlive();
             killing = post(parent.id, 'force-kill', { lifecycle_id: lifecycle });
             await until(() => ctx.hub.subagents.stops.get(parent.id)?.forceChildJobs, { label: 'reserved explicit cleanup' });
         } finally { resume.resolve(); ctx.hub.supervisor.stopProcess = original; }
@@ -144,7 +122,8 @@ for (const phase of ['with live workers', 'during a graceful stop', 'after Hub r
     assert.equal(killed.status, 200);
     assert.equal(killed.body.ok, true, JSON.stringify(killed.body));
     assert.equal(killed.body.forced, true);
-    await until(() => leaf.destroyed);
+    if (phase === 'after Hub restart') assert.equal(killed.body.how, 'windows-child-jobs');
+    await probe.expectClosed();
     for (const record of [childAllocation, grandAllocation]) {
         const { result } = await new ManagedLauncher(record.launcher).manage(record.reference, randomUUID(), { operation: 'inspect' });
         assert.equal(result.status, 'removed');
