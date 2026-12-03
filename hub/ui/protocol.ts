@@ -616,7 +616,7 @@ export interface SupervisorResult {
     config?: unknown;
     /** `stop`/`force-kill`: how the process ended. */
     how?: string | undefined;
-    /** Whether forced termination was used. */
+    /** Whether forced termination was used on the worker or its descendants. */
     forced?: boolean | undefined;
 }
 

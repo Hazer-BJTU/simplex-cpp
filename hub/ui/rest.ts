@@ -93,8 +93,10 @@ export interface StopResponse {
     ok: boolean;
     /** Supervisor termination outcome description; check ok as well. */
     how: string;
-    /** Whether forced termination was used. */
+    /** Whether forced termination was used on the worker or its descendants. */
     forced: boolean;
+    /** Details when termination or cleanup could only be partially confirmed. */
+    error?: string;
 }
 /** Cleanup outcome plus the resulting session description, also returned on operation-level conflict. */
 export interface RecoveryResponse extends StopResponse, SessionResponse {}

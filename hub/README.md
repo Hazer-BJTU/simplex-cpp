@@ -476,6 +476,10 @@ starts a replacement, the panel closes the old confirmation and the Hub
 rejects its launch ID. A parent's explicit force kill also drains verified
 Windows jobs belonging to its headless children, including nested children.
 Use the parent action if its root exited while a child job is still running.
+If a worker reconnects after a crash and the Hub cannot verify its process
+identity, **Force kill** can still clear its verified child jobs. The response
+reports `ok: false` and explains that the parent's termination is unconfirmed.
+Its managed dispatch stays pending.
 
 After a Hub restart, sessions, tokens and process records are restored from
 `hub.json`. A surviving foreground worker can reconnect at the same address.

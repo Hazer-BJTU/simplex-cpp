@@ -80,6 +80,7 @@ export interface StopResult {
     ok: boolean;
     how: string;
     forced: boolean;
+    error?: string;
 }
 
 /**
@@ -1116,7 +1117,23 @@ export class WorkerSupervisor {
         { processGroup = true }: { processGroup?: boolean } = {},
     ): Promise<StopResult> {
         const record = session.process as ProcessRecord | null;
-        if (!record) return { ok: true, how: 'not-started', forced: false };
+        if (!record) {
+            // A reconnected worker can outlive both the Hub and its last saved PID.
+            // Only evidence for this launch can settle the root during family cleanup.
+            if (!session.connected) {
+                try {
+                    const managed = readManagedSession(this.config, session.id);
+                    const launch = managed?.lifecycle;
+                    if (managed?.launcher.target.kind === 'local' && launch?.id === session.lifecycleId
+                        && !(processGroup && launch.process?.windows_job)) {
+                        if (launch.dispatch === 'completed') return { ok: true, how: 'already-exited', forced: false };
+                        if (launch.dispatch === 'prepared') return { ok: true, how: 'managed-not-dispatched', forced: false };
+                    }
+                } catch { this.log.warn(`session ${session.id}: cannot verify managed dispatch for force-kill`); }
+            }
+            return { ok: false, how: 'termination-unconfirmed', forced: false,
+                error: 'Worker termination is unconfirmed. No verified process record is available for this launch.' };
+        }
         if ((record.state === PROCESS_STATE.exited || record.state === PROCESS_STATE.failed)
             && (!record.managed || record.managed.launcher.target.kind === 'local') && !(processGroup && record.windowsJob)) {
             return { ok: true, how: 'already-exited', forced: false };

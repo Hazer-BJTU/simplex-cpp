@@ -30,8 +30,12 @@ A superseded launch returns 409 (`stale_lifecycle`). Dismiss the old
 confirmation and ask again for the current launch.
 An exited parent with `child_job_cleanup_pending: true` can force-kill its
 verified headless Windows jobs using the same launch ID, even when its own
-`process` is null. A `process` WebSocket update also carries the launch ID
-for the process it displays.
+`process` is null. If those jobs are cleared but the Hub cannot confirm the
+parent's termination, REST returns HTTP 200 with `ok: false`,
+`how: "termination-unconfirmed"` and an explanatory `error`. The WebSocket
+action returns `worker_action_failed` with the same result. In either reply,
+`forced: true` can refer to a descendant. A `process` WebSocket update also
+carries the launch ID for the process it displays.
 
 ## Panel WebSocket
 

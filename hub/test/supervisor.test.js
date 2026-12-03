@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { after, describe, it } from 'node:test';
 import { PROCESS_STATE, isSameProcess, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
 import { sessionDir, workerConfigPath } from '../src/launch/config-render.ts';
+import { bindManagedSession, defaultLocalManagement, managedRecordPath } from '../src/launch/managed-sessions.ts';
 import { until } from './helpers/worker.js';
 import { startTestHub } from './helpers/hub.js';
 
@@ -319,6 +320,31 @@ describe('worker supervisor', () => {
         // process-group option off the signal still goes to the process alone.
         assert.equal(stopped.how, process.platform === 'win32' ? 'windows-terminate' : 'sigkill');
         assert.equal(session.process.state, PROCESS_STATE.exited);
+    });
+
+    it('requires evidence for the current launch when force-kill has no process record', async t => {
+        const { ctx, session } = await setup();
+        session.lifecycleId = 'current';
+        const stop = () => ctx.hub.supervisor.forceKillProcess(session);
+        const journal = bindManagedSession(ctx.config, session.id, defaultLocalManagement(ctx.config, {}), '{}');
+        const path = managedRecordPath(ctx.config, session.id);
+        t.after(() => { session.connection = null; fs.rmSync(path, { force: true }); });
+        const publish = (id, dispatch) => writeFileSync(path, JSON.stringify({
+            ...journal, lifecycle: { id, revision: 1, dispatch },
+        }));
+        for (const [id, dispatch] of [['current', 'pending'], ['current', undefined], ['previous', 'completed']]) {
+            publish(id, dispatch);
+            const result = await stop();
+            assert.equal(result.ok, false);
+            assert.equal(result.how, 'termination-unconfirmed');
+            assert.equal(result.forced, false);
+        }
+        publish('current', 'prepared');
+        assert.deepEqual(await stop(), { ok: true, how: 'managed-not-dispatched', forced: false });
+        publish('current', 'completed');
+        assert.deepEqual(await stop(), { ok: true, how: 'already-exited', forced: false });
+        session.connection = { isOpen: true };
+        assert.equal((await stop()).ok, false);
     });
 
     it('force-kills a stuck worker and its descendant', async t => {

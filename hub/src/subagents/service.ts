@@ -808,7 +808,7 @@ export class SubagentService {
             this.freezeSession(child);
         }
         const task = Promise.resolve().then(async () => {
-            let ok = descendants.length === children.length;
+            let childrenCleared = descendants.length === children.length;
             let forcedChild = false;
             // Resource bounds cap concurrency, and siblings never short-circuit.
             for (let index = 0; index < descendants.length; index += 4) {
@@ -826,7 +826,7 @@ export class SubagentService {
                         return automatic ? this.cascade(target, () => this.options.supervisor.stopProcess(target), automatic)
                             : this.options.supervisor.stop(target);
                     }));
-                if (outcomes.some(outcome => outcome.status === 'rejected' || !outcome.value.ok)) ok = false;
+                if (outcomes.some(outcome => outcome.status === 'rejected' || !outcome.value.ok)) childrenCleared = false;
                 if (outcomes.some(outcome => outcome.status === 'fulfilled' && outcome.value.forced)) forcedChild = true;
             }
             if (child?.startup) await child.startup.catch(() => {});
@@ -838,7 +838,7 @@ export class SubagentService {
                 } else result = await stopSelf();
             }
             catch { result = { ok: false, how: 'stop-failed', forced: false }; }
-            ok = result.ok && ok;
+            let ok = result.ok && childrenCleared;
             if (child) {
                 try {
                     // A verified process/container stop resolves a stale uncertain
@@ -928,7 +928,13 @@ export class SubagentService {
                 }
                 this.publish(child);
             }
-            if (forceChildJobs && forcedChild && result.ok && !result.forced) return { ok, how: 'windows-child-jobs', forced: true };
+            if (forceChildJobs && children.length > 0 && childrenCleared && result.how === 'termination-unconfirmed') {
+                return { ...result, forced: result.forced || forcedChild,
+                    error: 'Windows child jobs were cleared. Parent worker termination is unconfirmed.' };
+            }
+            if (forceChildJobs && forcedChild) {
+                return { ...result, ok, how: ok && !result.forced ? 'windows-child-jobs' : result.how, forced: true };
+            }
             return { ...result, ok };
         });
         void task.then(resolveStop, rejectStop);
