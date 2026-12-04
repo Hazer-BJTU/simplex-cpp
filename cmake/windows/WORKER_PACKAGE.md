@@ -10,6 +10,7 @@ as the build tools listed in `BUILD-INFO.json`. Use Microsoft's supported
 The worker uses system Windows PowerShell for shell commands.
 
 TLS clients use OpenSSL with certificates from Windows ROOT by default.
+The worker reads the trust settings when opening an HTTPS or WSS connection.
 Set `SSL_CERT_FILE` to a PEM bundle or `SSL_CERT_DIR` to a hashed CA directory
 to select deployment-specific trust anchors. Explicit settings take precedence
 over ROOT. OpenSSL performs certificate and hostname verification; see its

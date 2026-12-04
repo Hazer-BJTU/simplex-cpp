@@ -736,7 +736,7 @@ inline boost::asio::awaitable<connection_stream>
 create_connection_stream(
     boost::asio::any_io_executor executor,
     ResolvedEndpoint resolved,
-    ssl_context& context = get_global_ssl_context())
+    TlsContextRef context = {})
 {
     if (resolved.tls) {
         co_return connection_stream{
@@ -757,7 +757,7 @@ create_connection_stream(
 inline boost::asio::awaitable<connection_stream>
 create_connection_stream(
     ResolvedEndpoint resolved,
-    ssl_context& context = get_global_ssl_context())
+    TlsContextRef context = {})
 {
     auto executor = co_await boost::asio::this_coro::executor;
     co_return co_await create_connection_stream(executor, resolved, context);
@@ -796,7 +796,7 @@ inline boost::asio::awaitable<connection_stream>
 connect(
     boost::asio::any_io_executor executor,
     ResolvedEndpoint resolved,
-    ssl_context& context = get_global_ssl_context())
+    TlsContextRef context = {})
 {
     try {
         co_return co_await create_connection_stream(executor, resolved, context);

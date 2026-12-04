@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
         worker_services(observe_request=requests.append) as (peers, config):
     cwd = Path(directory)
     env = worker_test_environment()
+    # Both the model and Hub use plaintext loopback in this fixture.
+    env["SSL_CERT_FILE"] = str(cwd / "absent-ca.pem")
     allocation = cwd / "worker 🐈"
     session = "managed-lifecycle"
     config["persistence"] = {"backend": "sqlite", "restore": "if_present"}

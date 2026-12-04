@@ -129,7 +129,7 @@ Outcome run_once(
     endpoint::ResolvedEndpoint endpoint,
     std::string message,
     std::size_t idle_timeout_sec = intercom::DEFAULT_WS_IDLE_TIMEOUT_SEC,
-    endpoint::ssl_context& context = endpoint::get_global_ssl_context()) {
+    endpoint::TlsContextRef context = {}) {
     asio::io_context io;
     Outcome outcome;
     asio::co_spawn(

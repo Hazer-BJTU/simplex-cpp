@@ -100,7 +100,7 @@ boost::asio::awaitable<tools::InvokeConfirmEvent> confirm(
     try {
         const auto wire = co_await intercom::cancellable_exchange(
             executor, *endpoint, encoded_request, timeout,
-            scope->token(), endpoint::get_global_ssl_context(),
+            scope->token(), {},
             intercom::confirmation_reply_max_bytes);
         const auto reply = protocol::from_json<protocol::ConfirmationResponseEnvelope>(
             nlohmann::json::parse(wire));

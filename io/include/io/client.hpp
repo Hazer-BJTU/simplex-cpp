@@ -138,8 +138,10 @@ public:
            eventbus::EventBus& events,
            ClientOptions options = {},
            intercom::StableWebSocketOptions transport_options = {},
-           endpoint::ssl_context& tls_context =
-               endpoint::get_global_ssl_context());
+           endpoint::TlsContextRef tls_context = {});
+    Client(boost::asio::any_io_executor executor, endpoint::ResolvedEndpoint endpoint,
+           eventbus::EventBus& events, ClientOptions options,
+           intercom::StableWebSocketOptions transport_options, endpoint::ssl_context& tls_context);
 
     ~Client() override;
     Client(const Client&) = delete;

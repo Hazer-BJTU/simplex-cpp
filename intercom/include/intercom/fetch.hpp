@@ -109,7 +109,7 @@ inline boost::asio::awaitable<std::string> fetch_once(
     endpoint::ResolvedEndpoint endpoint,
     std::string request,
     std::size_t idle_timeout_sec = DEFAULT_WS_IDLE_TIMEOUT_SEC,
-    endpoint::ssl_context& context = endpoint::get_global_ssl_context())
+    endpoint::TlsContextRef context = {})
 {
     namespace websocket = boost::beast::websocket;
 
@@ -311,7 +311,7 @@ public:
         endpoint::ResolvedEndpoint endpoint,
         std::string request,
         std::size_t idle_timeout_sec = DEFAULT_WS_IDLE_TIMEOUT_SEC,
-        endpoint::ssl_context& context = endpoint::get_global_ssl_context())
+        endpoint::TlsContextRef context = {})
     {
         // Per-call reset: the shared retry state must not leak a previous
         // call's exhausted backoff into this one.

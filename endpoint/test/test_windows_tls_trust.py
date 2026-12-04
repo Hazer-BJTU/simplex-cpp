@@ -44,3 +44,6 @@ with tempfile.TemporaryDirectory(prefix="Simplex TLS ") as scratch:
     assert verify(other, **list_setting).returncode == 1, "A file with the wrong subject hash became trusted"
     invalid = verify(other, SSL_CERT_FILE=str(directory / "absent.pem"))
     assert invalid.returncode == 2 and "SSL_CERT_FILE" in invalid.stderr, invalid
+    encrypted = subprocess.run([probe, "connect"], text=True, capture_output=True, timeout=10,
+                               env=env | {"SSL_CERT_FILE": str(directory / "absent.pem")})
+    assert encrypted.returncode == 2 and "SSL_CERT_FILE" in encrypted.stderr, encrypted

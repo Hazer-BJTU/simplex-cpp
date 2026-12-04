@@ -367,7 +367,7 @@ private:
 inline boost::asio::awaitable<websocket_stream> connect_websocket(
     boost::asio::any_io_executor executor,
     const endpoint::ResolvedEndpoint& resolved,
-    endpoint::ssl_context& context = endpoint::get_global_ssl_context())
+    endpoint::TlsContextRef context = {})
 {
     namespace websocket = boost::beast::websocket;
 
