@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile, copyFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile, copyFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -68,20 +68,20 @@ test('Windows rejects an inherited installer workspace and ambiguous destination
     await longest.close();
 });
 
-async function holdAfterBackup(t, destination, next) {
+async function pauseReplacement(t, destination, next, phase = 'beforePublish') {
     const transaction = pathToFileURL(resolve(import.meta.dirname, '../src/install/transaction.ts')).href;
     const script = `import { destinationPath, InstallationTransaction } from ${JSON.stringify(transaction)};
         const tx = new InstallationTransaction(await destinationPath(process.argv[1]));
         await tx.open();
-        await tx.replace(process.argv[2], async () => {
-            process.stdout.write("previous saved\\n"); await new Promise(() => {});
-        });`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script, destination, next],
+        const pause = async () => { process.stdout.write("paused\\n"); await new Promise(() => {}); };
+        if (process.argv[3] === 'beforePublish') await tx.replace(process.argv[2], pause);
+        else await tx.replace(process.argv[2], undefined, pause);`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, destination, next, phase],
         { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const closed = once(child, 'close');
     t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
     const output = once(child.stdout, 'data').then(([data]) => String(data).trim());
-    assert.equal(await Promise.race([output, closed.then(() => 'owner exited')]), 'previous saved');
+    assert.equal(await Promise.race([output, closed.then(() => 'owner exited')]), 'paused');
     return async () => { child.kill('SIGKILL'); await closed; };
 }
 
@@ -94,7 +94,7 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         await mkdir(next);
         await writeFile(join(destination, 'version'), 'old');
         await writeFile(join(next, 'version'), 'new');
-        const interrupt = await holdAfterBackup(t, destination, next);
+        const interrupt = await pauseReplacement(t, destination, next);
         const competing = new InstallationTransaction(await destinationPath(join(home, 'worker home'), home));
         try {
             await assert.rejects(competing.open(), /lock|EBUSY/i);
@@ -132,7 +132,7 @@ test('distinct Windows directory entries keep independent locks and recovery jou
         const b = new InstallationTransaction(await destinationPath(second, home));
         const oldKey = createHash('sha256').update(a.destination.toUpperCase()).digest('hex').slice(0, 16);
         const legacy = join(dirname(a.destination), '.simplex-install-' + oldKey);
-        const interrupt = await holdAfterBackup(t, first, next);
+        const interrupt = await pauseReplacement(t, first, next);
         await b.open();
         let unexpectedLock;
         try {
@@ -163,6 +163,70 @@ test('distinct Windows directory entries keep independent locks and recovery jou
         await writeFile(join(legacy, 'transaction.json'), '{"hadDestination":true}');
         await assert.rejects(a.open(), /no verified destination/);
         assert.equal(await readFile(join(legacy, 'transaction.json'), 'utf8'), '{"hadDestination":true}');
+    });
+
+test('interrupted fresh publication only discards its own tree', { skip: !windows }, async t => {
+    const home = await scratch(t);
+    const destination = join(home, 'worker'), next = join(home, 'next'), ours = join(home, 'original candidate');
+    await mkdir(next);
+    const interrupt = await pauseReplacement(t, destination, next, 'afterPublish');
+    await interrupt();
+    const tx = new InstallationTransaction(destination);
+    await rename(destination, ours);
+    await mkdir(destination);
+    await writeFile(join(destination, 'version'), 'installed later');
+    await assert.rejects(tx.open(), /Installation recovery conflict/);
+    assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'installed later');
+    await rename(destination, join(home, 'retain later install'));
+    await rename(ours, destination);
+    await tx.open();
+    try { await assert.rejects(stat(destination), { code: 'ENOENT' }); }
+    finally { await tx.close(); }
+});
+
+test('the Windows CLI preserves a later installation and the interrupted backup on conflict',
+    { skip: !windows || !archive, timeout: 120000 }, async t => {
+        const home = await scratch(t);
+        const target = join(home, 'worker'), later = join(home, 'later'), candidate = join(home, 'candidate');
+        const install = (directory, ...flags) => execute(process.execPath, ['--require', fixture, cli, 'install-worker',
+            '--platform', 'windows-amd64', '--directory', directory, '--no-update-path', ...flags],
+            { cwd: home, env: { ...process.env, SIMPLEX_TEST_ARCHIVE: archive }, windowsHide: true, timeout: 90000 });
+        await install(target);
+        await writeFile(join(target, 'BUILD-INFO.json'), '{"sourceRevision":"previous"}\n');
+        await mkdir(candidate);
+        const interrupt = await pauseReplacement(t, target, candidate);
+        await interrupt();
+        const tx = new InstallationTransaction(target);
+        const journal = join(tx.work, 'transaction.json');
+        const record = JSON.parse(await readFile(journal, 'utf8'));
+        const attempt = join(tx.work, record.attempt);
+        // An older publisher can install a complete same-version tree into the vacant name.
+        await install(later);
+        const info = await readFile(join(later, 'BUILD-INFO.json'), 'utf8');
+        const id = (await stat(later, { bigint: true })).ino;
+        await rename(later, target);
+        for (const legacy of [false, true]) {
+            if (legacy) {
+                delete record.trees; // Previous target-bound journal format.
+                await writeFile(journal, JSON.stringify(record));
+            }
+            const before = await readFile(journal, 'utf8');
+            await assert.rejects(install(target, ...(legacy ? ['--reinstall'] : [])), error => {
+                assert.match(error.stderr, /Installation recovery conflict/);
+                assert.doesNotMatch(error.stdout, /already current/);
+                return true;
+            });
+            assert.equal((await stat(target, { bigint: true })).ino, id);
+            assert.equal(await readFile(join(target, 'BUILD-INFO.json'), 'utf8'), info);
+            assert.equal(await readFile(join(attempt, 'previous', 'BUILD-INFO.json'), 'utf8'), '{"sourceRevision":"previous"}\n');
+            assert.equal(await readFile(journal, 'utf8'), before);
+            assert.deepEqual((await readdir(attempt)).sort(), ['prepared', 'previous']);
+        }
+        // An older target-bound journal can still restore its backup into an empty slot.
+        await rename(target, later);
+        await tx.open();
+        try { assert.equal(JSON.parse(await readFile(join(target, 'BUILD-INFO.json'), 'utf8')).sourceRevision, 'previous'); }
+        finally { await tx.close(); }
     });
 
 test('Windows user PATH retains registry expressions and unrelated entries', { skip: !windows }, async () => {

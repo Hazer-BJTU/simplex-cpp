@@ -10,6 +10,25 @@ const windowsIndex = '.simplex-install-v2';
 const windowsLongIndex = '.simplex-install-v2-long';
 const entrySuffix = '.simplex';
 
+// A directory keeps its Windows volume and file ID through a rename.
+async function directoryId(path: string): Promise<string | null> {
+    try {
+        const entry = await lstat(path, { bigint: true });
+        if (!entry.isDirectory() || entry.ino === 0n) throw new Error(`Cannot identify installation directory: ${path}`);
+        return `${entry.dev}:${entry.ino}`;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+interface InstallationJournal {
+    hadDestination: boolean;
+    attempt?: string;
+    target?: { parent: string; name: string };
+    trees?: { prepared: string; previous: string | null };
+}
+
 function windowsWorkspace(destination: string): string {
     const name = basename(destination);
     // Both forms are long names, so the index's independent DOS short aliases
@@ -138,6 +157,32 @@ export class InstallationTransaction {
         return { parent: directory.dev + ':' + directory.ino, name };
     }
 
+    private async recoveryEntries(record: InstallationJournal, backup: string, prepared: string) {
+        const paths = [this.destination, backup, prepared];
+        if (process.platform !== 'win32') {
+            const [live, saved, pending] = await Promise.all(paths.map(exists));
+            return { live, saved, pending };
+        }
+        const [live, saved, pending] = await Promise.all(paths.map(directoryId));
+        const entries = { live: live !== null, saved: saved !== null, pending: pending !== null };
+        const trees = record.trees;
+        if (trees !== undefined) {
+            const valid = (id: unknown) => typeof id === 'string' && /^\d+:[1-9]\d*$/.test(id);
+            if (!trees || !valid(trees.prepared) || (record.hadDestination ? !valid(trees.previous) : trees.previous !== null)
+                || trees.previous === trees.prepared) throw new Error('Invalid installation tree identities in journal');
+            // Before the backup rename (or after undoing it), the original must
+            // still occupy the destination. Once published, our candidate left prepared/.
+            const expectedLive = record.hadDestination && saved === null ? trees.previous
+                : pending === null ? trees.prepared : null;
+            if ((saved === null || saved === trees.previous) && (pending === null || pending === trees.prepared)
+                && (live === null || live === expectedLive)) return entries;
+        } else if (live === null && (saved === null || record.hadDestination)) {
+            // Older target-bound journals can restore a private backup into a vacant name.
+            return entries;
+        }
+        throw new Error(`Installation recovery conflict at ${this.destination}. Inspect the installation and retained recovery files in ${this.work}`);
+    }
+
     /**
      * A durable journal means publication was not committed. Restore the old
      * tree if present. Without a journal, an orphan backup is only old garbage
@@ -148,9 +193,7 @@ export class InstallationTransaction {
         const stat = await lstat(this.journal);
         const sizeLimit = process.platform === 'win32' ? 4096 : 1024;
         if (!stat.isFile() || stat.size > sizeLimit) throw new Error('Invalid installation recovery journal');
-        const record = JSON.parse(await readFile(this.journal, 'utf8')) as {
-            hadDestination: boolean; attempt?: string; target?: { parent: string; name: string };
-        };
+        const record = JSON.parse(await readFile(this.journal, 'utf8')) as InstallationJournal;
         if (!record || typeof record.hadDestination !== 'boolean'
             || (record.attempt !== undefined && (typeof record.attempt !== 'string'
                 || !/^attempt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.attempt)))) {
@@ -167,19 +210,20 @@ export class InstallationTransaction {
         if (!(await lstat(recovery)).isDirectory()) throw new Error('Invalid installation recovery directory');
         const backup = join(recovery, 'previous');
         const prepared = join(recovery, 'prepared');
-        if (await exists(backup)) {
+        const entries = await this.recoveryEntries(record, backup, prepared);
+        if (entries.saved) {
             if (!(await lstat(backup)).isDirectory()) throw new Error('Invalid installation backup');
             // A running Windows image may prevent a directory rename. Keep
             // the whole tree intact for retry instead of deleting it piecemeal.
-            if (await exists(this.destination)) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
+            if (entries.live) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
             await rename(backup, this.destination);
             await syncDirectory(dirname(this.destination));
             await syncDirectory(recovery);
-        } else if (!record.hadDestination && !(await exists(prepared))) {
+        } else if (!record.hadDestination && !entries.pending) {
             // Fresh installation was published but never committed.
-            if (await exists(this.destination)) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
+            if (entries.live) await rename(this.destination, join(recovery, `discard-${randomUUID()}`));
             await syncDirectory(dirname(this.destination));
-        } else if (record.hadDestination && !(await exists(this.destination))) {
+        } else if (record.hadDestination && !entries.live) {
             throw new Error(`Cannot recover installation automatically; inspect ${this.work}`);
         }
         await rm(this.journal);
@@ -191,12 +235,19 @@ export class InstallationTransaction {
         verifyPublished?: (directory: string) => Promise<void>): Promise<void> {
         await mkdir(this.preparation, { mode: 0o700, recursive: true });
         await rename(tree, this.prepared);
-        const hadDestination = await exists(this.destination);
-        const target = process.platform === 'win32' ? await this.windowsTarget() : undefined;
-        await atomicWrite(this.journal, `${JSON.stringify({ hadDestination, target,
-            attempt: basename(this.preparation) })}\n`);
+        const record: InstallationJournal = { hadDestination: await exists(this.destination), attempt: basename(this.preparation) };
+        if (process.platform === 'win32') {
+            const prepared = await directoryId(this.prepared);
+            const previous = await directoryId(this.destination);
+            if (prepared === null || record.hadDestination !== (previous !== null)) {
+                throw new Error('Installation directories changed while preparing the transaction');
+            }
+            record.target = await this.windowsTarget();
+            record.trees = { prepared, previous };
+        }
+        await atomicWrite(this.journal, `${JSON.stringify(record)}\n`);
         try {
-            if (hadDestination) await rename(this.destination, this.backup);
+            if (record.hadDestination) await rename(this.destination, this.backup);
             await syncDirectory(dirname(this.destination));
             await syncDirectory(this.preparation);
             await beforePublish?.();
