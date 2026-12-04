@@ -79,6 +79,9 @@ public:
             _options.idle_timeout.count() < 0) {
             throw std::invalid_argument("invalid stable WebSocket client configuration");
         }
+        // Validate the selected local WSS configuration before any worker tasks
+        // can report secondary channel shutdowns or start retrying peer errors.
+        if (_endpoint.tls) _tls_context = _tls_context.get();
     }
 
     virtual ~StableWebSocketClient() = default;
@@ -353,9 +356,6 @@ private:
 
         auto delay = _options.initial_backoff;
         try {
-            // An unusable local trust configuration is terminal. Only an
-            // established WSS configuration should enter the peer reconnect loop.
-            if (_endpoint.tls) _tls_context = _tls_context.get();
             while (!_control->stopping) {
                 try {
                     websocket_stream stream = co_await asio::co_spawn(
