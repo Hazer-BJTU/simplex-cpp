@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+# The release build records checkout cleanliness after running CTest.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_worker as package
 
@@ -145,7 +147,7 @@ def interrupt(source, target):
 Path.replace = interrupt
 publish_pair(*map(Path, sys.argv[2:]))
 """
-        with subprocess.Popen([sys.executable, "-c", script, str(Path(package.__file__).parent),
+        with subprocess.Popen([sys.executable, "-B", "-c", script, str(Path(package.__file__).parent),
                                self.output, self.archive, self.sums], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as child:
             try:
