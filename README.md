@@ -29,8 +29,10 @@ requests, and resume a saved conversation. Each session runs in its own worker.
 
 ## Run your first session
 
-For a local install, use Linux x86_64 with Bash, util-linux `flock`, and Node.js
-22.18 or newer. On a host with glibc 2.34+, OpenSSL 3, and `ldd`, run:
+Install Node.js 22.18 or newer and npm on the local host.
+
+**Linux x86_64.** With Bash, util-linux `flock`, glibc 2.34+, OpenSSL 3,
+and `ldd`, you can install the standard worker with these commands.
 
 ```bash
 npm install -g @hazer-bjtu/simplex-hub
@@ -46,6 +48,21 @@ read -rsp 'Model API key: ' MODEL_API_KEY && echo
 export MODEL_API_KEY
 simplex-hub
 ```
+
+**Windows x64.** Choose a [release](https://github.com/Hazer-BJTU/simplex-cpp/releases/latest)
+that includes the `-windows-x86_64-msvc.tar.gz` worker. Install x64 Node.js
+and the [Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+When the latest stable release includes this archive, install from PowerShell.
+
+```powershell
+npm.cmd install -g @hazer-bjtu/simplex-hub
+simplex-hub.cmd install-worker --platform windows-amd64 --update-path
+```
+
+Open a new PowerShell window to pick up the user PATH. Run `simplex.exe --version`,
+set `MODEL_API_KEY` for that process, and start `simplex-hub.cmd`.
+See the [installation guide](https://hazer-bjtu.github.io/simplex-cpp/getting-started/installation.html)
+for a specific release, runtime requirements and manual installation.
 
 1. Open the panel at `http://127.0.0.1:8800` (the default address).
 2. In **Configurations**, create a worker configuration from the template. Set

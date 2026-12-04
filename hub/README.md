@@ -58,11 +58,13 @@ simplex-hub --help
 The package includes the web panel but not the C++ worker. The standalone
 installer fetches the latest stable official GitHub release into
 `~/.simplex/worker`, verifies the checksum and complete tree, and checks startup
-without Hub configuration or credentials. The required `--platform` selects
+without Hub configuration or credentials. The Linux `--platform` choices are
 `linux-amd64-standard` (host glibc >= 2.34 and OpenSSL 3) or
 `linux-amd64-bundled` (bundled musl loader, OpenSSL and runtime dependencies).
 Both need Linux x86_64, Bash and util-linux `flock`; standard needs `ldd`, while
-bundled needs `dirname` and `readlink`. See [Hub npm package](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/hub/npm-release.md) for the
+bundled needs `dirname` and `readlink`. For a release containing the Windows
+archive, choose [Windows x64](#windows-local-development) (`windows-amd64`).
+See [Hub npm package](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/hub/npm-release.md) for the
 package contents and the public UI SDK.
 
 Use `--directory DIR` and `--version vX.Y.Z` to select the installation and
@@ -85,7 +87,7 @@ archives and redirects. Use HTTP(S) proxy URLs; no Node-specific flag is needed.
 Without proxy settings it connects directly; proxy failures do not fall back
 to a direct connection.
 
-`--update-path` replaces only the marked PATH block in `~/.bashrc`.
+On Linux, `--update-path` replaces the marked PATH block in `~/.bashrc`.
 `--no-update-path` skips it; unspecified behavior prompts only in a terminal.
 Non-interactive use prints a manual command. Malformed markers and symlinked
 `.bashrc` files require manual editing. A failed PATH update leaves the worker

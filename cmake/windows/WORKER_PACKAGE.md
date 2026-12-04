@@ -1,4 +1,4 @@
-# Simplex Windows x64 worker test package
+# Simplex Windows x64 worker
 
 This package targets native x64 Windows. The validation host is Windows Server
 2025. Interactive process tools require Windows 11 24H2 or Windows Server 2025

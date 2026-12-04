@@ -89,10 +89,21 @@ loading a configuration or starting a session. [Worker protocol](../core/worker-
 
 ## Hub and worker installer
 
+Select a platform available in the release. This Linux example uses the glibc package.
+
 ```sh
 simplex-hub --version
 simplex-hub install-worker --platform linux-amd64-standard --update-path
 simplex-hub --data-dir ./hub-data --listen 127.0.0.1:8900
+```
+
+For a release containing the Windows x64 archive, use PowerShell.
+
+```powershell
+simplex-hub.cmd install-worker --platform windows-amd64 --update-path
+# In a new PowerShell window
+simplex.exe --version
+simplex-hub.cmd --data-dir .\hub-data --listen 127.0.0.1:8900
 ```
 
 Use `--config FILE` for an explicit Hub startup file, `--panel-token TOKEN`
