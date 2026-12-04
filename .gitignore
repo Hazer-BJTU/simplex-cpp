@@ -111,6 +111,8 @@ hub/performance-results/
 /install-local/
 /stage-portable/
 /worker-release/
+# Same-volume lock, staging and recovery files for a Windows package output.
+.simplex-pack-[0-9a-f]*-[0-9a-f]*/
 /core/test/__pycache__/
 
 # Independent Python PTC interpreter.

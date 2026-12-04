@@ -1,5 +1,6 @@
 """Package one fresh CMake installation of the Windows x64 Release worker."""
 import argparse
+from contextlib import contextmanager
 from email.parser import Parser
 import gzip
 import hashlib
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from uuid import uuid4
@@ -20,16 +22,13 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=REPO)
 
 
-def package_source(build, staging=None):
+def package_source(build):
     source = json.loads((build / "windows-build-source.json").read_bytes())
     if source["sourceRevision"] != git("rev-parse", "HEAD").decode("ascii").strip():
         raise ValueError("Build this source revision before packaging its resources and notices")
     # CMake installs editable schemas and prompts from the checkout. Directory
     # install rules also pick up ignored files placed inside a schema directory.
-    paths = ["."]
-    if staging is not None and staging.is_relative_to(REPO):
-        paths.append(":(top,exclude,literal)" + staging.relative_to(REPO).as_posix())
-    changes = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *paths)
+    changes = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
     ignored_schemas = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
                           ":(glob)tools/**/schemas/**", ":(glob)loop/**/schemas/**")
     source["modifiedCheckout"] = source["modifiedCheckout"] or bool(changes or ignored_schemas)
@@ -96,10 +95,38 @@ def archive_tree(root, archive):
                     tar.addfile(member, source)
 
 
+def retire_directory(directory, scratch):
+    try:
+        directory.rename(scratch / ("retired-" + uuid4().hex))
+    except OSError as error:
+        print(f"Warning: obsolete package files retained for later cleanup at {directory}: {error}", file=sys.stderr)
+
+
+def current_journal(workspace):
+    active = workspace / "active"
+    if active.is_dir():  # Previous packagers stored the journal at this name.
+        return active
+    if not active.exists():
+        return None
+    name = active.read_text(encoding="ascii")
+    if not re.fullmatch(r"journal-[0-9a-f]{32}", name):
+        raise ValueError(f"Invalid package publication pointer: {active}")
+    return workspace / name
+
+
+def release_journal(journal, scratch):
+    active = scratch.parent / "active"
+    if journal != active:
+        try:
+            active.unlink()
+        except OSError as error:
+            print(f"Warning: package journal retained for later cleanup at {active}: {error}", file=sys.stderr)
+            return
+    retire_directory(journal, scratch)
+
+
 def finish_publication(output, active, scratch):
     """Roll back before the new checksum manifest commits, then retire the journal."""
-    if not active.exists():
-        return
     record = json.loads((active / "state.json").read_bytes())
     name = record["archive"]
     if (record.get("output") != str(output.resolve())
@@ -113,11 +140,13 @@ def finish_publication(output, active, scratch):
                 (active / saved).replace(output / target)
             elif present is False:
                 (output / target).unlink(missing_ok=True)
-    active.rename(scratch / ("retired-" + uuid4().hex))
+    release_journal(active, scratch)
 
 
-def publish_pair(output, archive, manifest):
-    """Serialize updates to the two public filenames. Keep recovery data outside the artifact."""
+@contextmanager
+def locked_output(output):
+    """Recover the public file pair even when the next build cannot be packaged."""
+    output.mkdir(parents=True, exist_ok=True)
     identity = output.stat()
     workspace = output.parent / f".simplex-pack-{identity.st_dev:x}-{identity.st_ino:x}"
     workspace.mkdir(exist_ok=True)
@@ -129,33 +158,52 @@ def publish_pair(output, archive, manifest):
         else:
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        active = workspace / "active"
         with tempfile.TemporaryDirectory(dir=workspace, prefix="attempt-", ignore_cleanup_errors=True) as temp:
             scratch = Path(temp)
-            finish_publication(output, active, scratch)
-            pending = scratch / "pending"
-            pending.mkdir()
-            old_archive, old_sums = output / archive.name, output / manifest.name
-            for previous in (old_archive, old_sums):
-                if previous.is_symlink() or (previous.exists() and not previous.is_file()):
-                    raise ValueError(f"Expected a regular package output: {previous}")
-            record = {"output": str(output.resolve()), "archive": archive.name,
-                      "hadArchive": old_archive.exists(), "hadSums": old_sums.exists()}
-            (pending / "state.json").write_text(json.dumps(record), encoding="ascii")
-            manifest.replace(pending / "next-sums")
-            archive.replace(pending / "next-archive")
-            pending.rename(active)
-            try:
-                # Withdraw the old manifest before changing the archive. A reader
-                # denying delete access leaves the old pair intact at this step.
-                if record["hadSums"]:
-                    old_sums.replace(active / "old-sums")
-                if record["hadArchive"]:
-                    old_archive.replace(active / "old-archive")
-                (active / "next-archive").replace(old_archive)
-                (active / "next-sums").replace(old_sums)
-            finally:
-                finish_publication(output, active, scratch)
+            journal = current_journal(workspace)
+            if journal is not None:
+                finish_publication(output, journal, scratch)
+            # A process exit can leave a staging directory, or a journal whose
+            # pointer was already cleared. Retry their retirement under the lock.
+            for entry in workspace.iterdir():
+                if entry != scratch and entry != journal and (entry.name.startswith("attempt-")
+                        or re.fullmatch(r"journal-[0-9a-f]{32}", entry.name)):
+                    retire_directory(entry, scratch)
+            yield scratch
+
+
+def publish_pair(output, archive, manifest, scratch):
+    pointer = scratch.parent / "active"
+    if pointer.exists():
+        raise OSError(f"Previous publication journal is still in use: {pointer}")
+    active = scratch.parent / ("journal-" + uuid4().hex)
+    old_archive, old_sums = output / archive.name, output / manifest.name
+    for previous in (old_archive, old_sums):
+        if previous.is_symlink() or (previous.exists() and not previous.is_file()):
+            raise ValueError(f"Expected a regular package output: {previous}")
+    record = {"output": str(output.resolve()), "archive": archive.name,
+              "hadArchive": old_archive.exists(), "hadSums": old_sums.exists()}
+    active.mkdir()
+    (active / "state.json").write_text(json.dumps(record), encoding="ascii")
+    manifest.replace(active / "next-sums")
+    archive.replace(active / "next-archive")
+    marker = scratch / "pointer"
+    marker.write_text(active.name, encoding="ascii")
+    marker.rename(pointer)
+    try:
+        # Withdraw the old manifest before changing the archive. A reader
+        # denying delete access leaves the old pair intact at this step.
+        if record["hadSums"]:
+            old_sums.replace(active / "old-sums")
+        if record["hadArchive"]:
+            old_archive.replace(active / "old-archive")
+        (active / "next-archive").replace(old_archive)
+        (active / "next-sums").replace(old_sums)
+    except BaseException:
+        finish_publication(output, active, scratch)
+        raise
+    # The new manifest committed the pair. Only obsolete files remain.
+    release_journal(active, scratch)
 
 
 def main():
@@ -164,11 +212,10 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     build, output = args.build.resolve(), args.output.resolve()
-    info, triplet = build_info(build)
-    name = f'simplex-worker-v{info["version"]}-windows-x86_64-msvc'
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix="stage-windows-") as scratch:
-        root = Path(scratch) / name
+    with locked_output(output) as scratch:
+        info, triplet = build_info(build)
+        name = f'simplex-worker-v{info["version"]}-windows-x86_64-msvc'
+        root = scratch / name
         subprocess.run(["cmake", "--install", str(build), "--config", "Release", "--prefix", str(root)], check=True)
         images = (build / "windows-images-Release.txt").read_text(encoding="utf-8").splitlines()
         for image in images:
@@ -185,19 +232,19 @@ def main():
         shutil.copyfile(triplet / "share/openssl/copyright", notices / "openssl/LICENSE")
         info["binaries"] = sorted(p.relative_to(root).as_posix() for p in (root / "bin").rglob("*")
                                   if p.suffix.lower() in {".dll", ".exe"})
-        after_install = package_source(build, Path(scratch))
+        after_install = package_source(build)
         if after_install["sourceRevision"] != info["sourceRevision"]:
             raise ValueError("Build revision changed while staging the worker")
         info["modifiedCheckout"] |= after_install["modifiedCheckout"]
         (root / "BUILD-INFO.json").write_text(json.dumps(info, ensure_ascii=True, indent=2) + "\n",
                                              encoding="utf-8", newline="\n")
-        archive = Path(scratch) / (name + ".tar.gz")
+        archive = scratch / (name + ".tar.gz")
         archive_tree(root, archive)
         with archive.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        manifest = Path(scratch) / "SHA256SUMS"
+        manifest = scratch / "SHA256SUMS"
         manifest.write_text(f"{digest}  {archive.name}\n", encoding="ascii", newline="\n")
-        publish_pair(output, archive, manifest)
+        publish_pair(output, archive, manifest, scratch)
         print(f"{digest}  {archive.name}")
 
 
