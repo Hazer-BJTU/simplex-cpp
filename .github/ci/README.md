@@ -18,7 +18,7 @@ start the run. GitHub displays the dispatch button once the workflow file is on
 the default branch. This standalone workflow has one trigger, `workflow_dispatch`.
 Ordinary PR/main CI and release workflows run independently of it.
 
-One standard Windows Server 2025 x64 runner builds the default CMake target
+One Windows Server 2025 x64 runner builds the default CMake target
 set with tests enabled and runs the registered Windows tests in both Debug and
 Release. The `use_cache` input defaults to true and caches compiled vcpkg
 packages for the runner image and dependency recipes. Clear it to exercise a
@@ -112,6 +112,7 @@ It compares both revisions' parsed
 workflow settings and producer jobs, including the CMake, worker archive and
 npm packing steps. Changes to these definitions require a full run. The evidence records the producer
 run, both package digests and the verifier revision.
+Changes to the shared Windows action definitions also require fresh packages.
 
 To rehearse the installed workflow on a development machine, pass
 `-WorkerArchive`, `-HubTarball`, and `-Local` to
@@ -119,11 +120,36 @@ To rehearse the installed workflow on a development machine, pass
 CA file and `--no-update-path`. The clean job performs its ROOT and user PATH
 checks inside the disposable image.
 
+## Windows in a tagged release
+
+PRs and pushes to `main` run ordinary CI. Use the manual baseline above for
+Windows development checks. A version tag on a commit reachable from `main`
+starts `release-worker.yml`. Its `windows-worker` job uses the same build
+and packaging action with the Release configuration. It runs all registered
+CTest cases and checks the relocated archive. The worker and its native
+plugins are built together. The archive records the toolchain in `BUILD-INFO.json`.
+
+The `windows-installed-runtime` release job downloads the Windows worker and
+the npm tarball from the tag workflow's Linux `build-hub` job. It installs
+these exact files on clean Server Core and records their SHA-256 digests.
+Asset assembly waits for this check and the Linux and PTC tests. The shared
+`SHA256SUMS` lists the glibc worker, musl worker, Windows worker and PTC source.
+Draft preparation verifies both Windows acceptance digests. The npm publish
+job checks its tarball against the accepted digest before contacting the registry.
+
+To finish an interrupted publication, the owner can dispatch **Release worker**
+with `release_tag` and the original tag workflow's `source_run_id`. Recovery
+checks the tag commit and passing producer, Windows acceptance and assembly
+jobs, downloads the original artifacts and report, and verifies their bytes
+before resuming the draft and npm publication. For tags predating the Windows
+package, select the original tag as the workflow ref to use its release asset
+format.
+
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary
-CI. Tag releases reuse it and require its success before publishing both worker
-variants. It builds Release, tests the portable archive
+CI. Tag releases reuse it and require its success before assembling release
+assets. It builds Release, tests the portable archive
 on Ubuntu/AlmaLinux and runs offline Hub E2E. See
 [the musl guide](../../docker/MUSL_EXPERIMENT.md#manual-ci-validation).
 Changes confined to this workflow use the same exact-path exception as other

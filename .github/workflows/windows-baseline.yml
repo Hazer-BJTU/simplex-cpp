@@ -30,37 +30,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Identify the Windows runner image
-        if: inputs.use_cache
-        id: image
-        run: Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$env:ImageVersion" -Encoding utf8
-
-      - name: Restore and save vcpkg binary packages
-        if: inputs.use_cache
-        uses: actions/cache@v5
+      - uses: ./.github/actions/windows-worker-package
         with:
-          path: ${{ runner.temp }}/simplex/binary-cache
-          key: windows-2025-x64-vcpkg-${{ steps.image.outputs.version }}-${{ hashFiles('cmake/windows/vcpkg*.json', 'cmake/windows/triplets/**', 'cmake/windows/ports/**') }}
-
-      - name: Configure, build and test both configurations
-        run: .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration Debug,Release
-
-      - name: Package Release and exercise the relocated archive
-        run: |
-          $output = Join-Path $env:RUNNER_TEMP 'windows-worker-package'
-          python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release $output
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $archive = Get-ChildItem -LiteralPath $output -Filter '*.tar.gz'
-          python -X utf8 cmake/windows/test/check_worker_package.py $archive.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-worker
-          path: ${{ runner.temp }}/windows-worker-package/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+          configurations: Debug,Release
+          use-cache: ${{ inputs.use_cache }}
 
       - uses: actions/setup-node@v4
         with:
@@ -161,29 +134,8 @@ jobs:
           node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "revision=$($source.head_sha)" -Encoding utf8
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/windows-installed-runtime
         with:
-          name: windows-x64-worker
-          path: ${{ runner.temp }}/accept-worker
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.runtime_from || github.run_id }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-hub-npm
-          path: ${{ runner.temp }}/accept-hub
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.runtime_from || github.run_id }}
-      - name: Install both packages and exercise TLS, pipes, ConPTY and SQLite recovery
-        env:
-          SIMPLEX_RUNTIME_SOURCE_RUN: ${{ inputs.runtime_from || github.run_id }}
-          SIMPLEX_RUNTIME_SOURCE_REVISION: ${{ steps.producer.outputs.revision || github.sha }}
-        run: |
-          $archive = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-worker') -Filter '*.tar.gz').FullName
-          $hub = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-hub') -Filter '*.tgz').FullName
-          .\cmake\windows\test\check_clean_runtime.ps1 -WorkerArchive $archive -HubTarball $hub -ScratchRoot $env:RUNNER_TEMP -ExpectedRevision $env:SIMPLEX_RUNTIME_SOURCE_REVISION -ReportFile (Join-Path $env:RUNNER_TEMP 'windows-runtime.json')
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-installed-runtime-evidence
-          path: ${{ runner.temp }}/windows-runtime.json
-          if-no-files-found: error
-          retention-days: 14
+          hub-artifact: windows-hub-npm
+          source-run: ${{ inputs.runtime_from || github.run_id }}
+          source-revision: ${{ steps.producer.outputs.revision || github.sha }}

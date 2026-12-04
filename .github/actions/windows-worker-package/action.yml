@@ -1,0 +1,45 @@
+name: Build and package the Windows x64 worker
+description: Run MSVC CTest and upload the verified Release archive and SHA256SUMS
+inputs:
+  configurations:
+    description: Comma-separated CMake configurations, including Release
+    required: true
+  use-cache:
+    description: Reuse and save vcpkg binaries for this runner image
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Identify the Windows runner image
+      if: inputs.use-cache == 'true'
+      id: image
+      shell: powershell
+      run: Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$env:ImageVersion" -Encoding utf8
+    - uses: actions/cache@v5
+      if: inputs.use-cache == 'true'
+      with:
+        path: ${{ runner.temp }}/simplex/binary-cache
+        key: windows-2025-x64-vcpkg-${{ steps.image.outputs.version }}-${{ hashFiles('cmake/windows/vcpkg*.json', 'cmake/windows/triplets/**', 'cmake/windows/ports/**') }}
+    - name: Configure, build and run CTest
+      shell: powershell
+      env:
+        SIMPLEX_CONFIGURATIONS: ${{ inputs.configurations }}
+      run: |
+        $configs = $env:SIMPLEX_CONFIGURATIONS -split ','
+        .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration $configs
+    - name: Package Release and exercise the relocated archive
+      shell: powershell
+      run: |
+        $output = Join-Path $env:RUNNER_TEMP 'windows-worker-package'
+        python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release $output
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $archives = @(Get-ChildItem -LiteralPath $output -File -Filter '*.tar.gz')
+        if ($archives.Count -ne 1) { throw 'Expected one Windows worker archive' }
+        python -X utf8 cmake/windows/test/check_worker_package.py $archives[0].FullName
+    - uses: actions/upload-artifact@v4
+      with:
+        name: windows-x64-worker
+        path: ${{ runner.temp }}/windows-worker-package/
+        if-no-files-found: error
+        compression-level: 0
+        retention-days: 14

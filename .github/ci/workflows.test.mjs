@@ -78,7 +78,7 @@ test('the version bypass is confined to ordinary CI, not release or documentatio
     }
 });
 
-test('Windows dependency validation runs only on manual dispatch', () => {
+test('the Windows development baseline runs only on manual dispatch', () => {
     const windows = workflows.find(({ name }) => name === 'windows-baseline.yml').text;
     const triggers = windows.split(/^on:\s*$/m)[1].split(/^\S/m)[0];
     const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
@@ -89,9 +89,12 @@ test('Windows dependency validation runs only on manual dispatch', () => {
     const paths = windows.indexOf(checker + ' --paths-only\n');
     const dependencies = windows.indexOf('npm.cmd ci --prefix hub');
     const definition = windows.indexOf(checker + '\n');
-    assert.ok(paths > 0 && paths < dependencies && dependencies < definition && definition < windows.indexOf('uses: actions/download-artifact@'));
-    assert.equal([...windows.matchAll(/run-id: \$\{\{ inputs\.runtime_from \|\| github\.run_id \}\}/g)].length, 2);
-    assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
+    assert.ok(paths > 0 && paths < dependencies && dependencies < definition &&
+        definition < windows.indexOf('uses: ./.github/actions/windows-installed-runtime'));
+    assert.match(windows, /source-run: \$\{\{ inputs\.runtime_from \|\| github\.run_id \}\}/);
+    assert.match(windows, /source-revision: \$\{\{ steps\.producer\.outputs\.revision \|\| github\.sha \}\}/);
+    assert.match(windows, /hub-artifact: windows-hub-npm/);
+    assert.match(windows, /configurations: Debug,Release/);
     assert.match(windows, /node --test .*test\/e2e\/hub-recovery\.test\.js/);
 });
 

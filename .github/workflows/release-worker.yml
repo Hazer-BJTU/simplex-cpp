@@ -133,10 +133,40 @@ jobs:
     needs: validate-tag
     uses: ./.github/workflows/musl-portable.yml
 
+  windows-worker:
+    needs: validate-tag
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/windows-worker-package
+        with:
+          configurations: Release
+
+  windows-installed-runtime:
+    needs: [windows-worker, build-hub]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/windows-installed-runtime
+        with:
+          hub-artifact: hub-release-package
+          source-run: ${{ github.run_id }}
+          source-revision: ${{ github.sha }}
+
   assemble-worker-assets:
-    # A successful assembly is also the recovery gate for the entire musl
-    # reusable workflow and the independently tested PTC source package.
-    needs: [target-test, musl, build-ptc]
+    needs: [target-test, musl, build-ptc, windows-installed-runtime]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,10 +185,14 @@ jobs:
           path: musl-assets
       - uses: actions/download-artifact@v4
         with:
+          name: windows-x64-worker
+          path: windows-assets
+      - uses: actions/download-artifact@v4
+        with:
           name: ptc-source-release-assets
           path: ptc-assets
       - name: Verify and assemble worker binaries and PTC source
-        run: node docker/worker-release-assets.mjs glibc-assets musl-assets ptc-assets worker-release
+        run: node docker/worker-release-assets.mjs glibc-assets musl-assets windows-assets ptc-assets worker-release
       - uses: actions/upload-artifact@v4
         with:
           name: worker-release-assets
@@ -233,6 +267,8 @@ jobs:
   prepare-release:
     needs: [assemble-worker-assets, build-hub]
     runs-on: ubuntu-latest
+    outputs:
+      hub-sha256: ${{ steps.prepare.outputs.hub_sha256 }}
     permissions:
       contents: write
     steps:
@@ -243,10 +279,19 @@ jobs:
         with:
           name: worker-release-assets
           path: worker-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: hub-release-package
+          path: hub/hub-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installed-runtime-evidence
+          path: windows-acceptance
       - name: Create or verify draft release assets
+        id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node docker/release-worker.mjs prepare worker-release
+        run: node docker/release-worker.mjs prepare worker-release hub/hub-release windows-acceptance/windows-runtime.json
 
   publish-hub:
     needs: prepare-release
@@ -273,10 +318,13 @@ jobs:
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Publish or verify tested Hub package through npm OIDC
         working-directory: hub
+        env:
+          TESTED_HUB_SHA256: ${{ needs.prepare-release.outputs.hub-sha256 }}
         run: |
           shopt -s nullglob
           archive=(hub-release/*.tgz)
           test "${#archive[@]}" -eq 1
+          printf '%s  %s\n' "$TESTED_HUB_SHA256" "${archive[0]}" | sha256sum -c -
           node scripts/check-release-package.mjs "${archive[0]}"
           node scripts/publish-release.mjs "${archive[0]}"
 
@@ -332,8 +380,14 @@ jobs:
           path: hub/hub-release
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installed-runtime-evidence
+          path: windows-acceptance
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
       - name: Prepare or verify draft worker assets
-        run: node docker/release-worker.mjs prepare worker-release
+        run: node docker/release-worker.mjs prepare worker-release hub/hub-release windows-acceptance/windows-runtime.json
       - name: Prepare locked runtime dependency cache
         working-directory: hub
         # Recovery also runs without the original build runner's npm cache.

@@ -42,9 +42,8 @@ test('runtime_from compares both committed producer definitions', t => {
         if (expected) assert.match(result.stderr, /Package-producing workflow definition changed/);
     }
     check(w => { w.jobs['installed-runtime'].steps.push({ run: 'Write-Host verifier' }); }, 0);
-    for (const command of ['prepare.ps1', 'package_worker.py', 'npm.cmd pack']) {
-        check(w => { w.jobs.baseline.steps.find(step => step.run?.includes(command)).run += '\nWrite-Host changed'; }, 1);
-    }
+    check(w => { w.jobs.baseline.steps.find(step => step.uses?.endsWith('/windows-worker-package')).with.configurations = 'Release'; }, 1);
+    check(w => { w.jobs.baseline.steps.find(step => step.run?.includes('npm.cmd pack')).run += '\nWrite-Host changed'; }, 1);
     check(w => { w.env = { CXXFLAGS: '/Od' }; }, 1);
     check(w => { w.jobs.baseline['runs-on'] = 'another-runner'; }, 1);
 });
@@ -70,4 +69,16 @@ test('runtime_from checks the source and destination of Git renames before packa
         const result = repo.check(movedInput, movedVerifier, ...options);
         assert.equal(result.status, 0, result.stderr);
     }
+});
+
+test('changing the shared Windows package action requires fresh packages', t => {
+    const repo = fixture(t);
+    const file = '.github/actions/windows-worker-package/action.yml';
+    mkdirSync(join(repo.cwd, dirname(file)), { recursive: true });
+    writeFileSync(join(repo.cwd, file), 'description: original package build\n');
+    const producer = repo.commit();
+    writeFileSync(join(repo.cwd, file), 'description: changed package build\n');
+    const result = repo.check(producer, repo.commit(), '--paths-only');
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(file), result.stderr);
 });
