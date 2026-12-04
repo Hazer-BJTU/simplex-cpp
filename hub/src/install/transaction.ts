@@ -29,6 +29,13 @@ interface InstallationJournal {
     trees?: { prepared: string; previous: string | null };
 }
 
+function validJournalAttempt({ attempt, trees }: InstallationJournal): boolean {
+    if (attempt === undefined) return true; // The earliest journals used the workspace directly.
+    if (typeof attempt !== 'string') return false;
+    const match = /^attempt-(v2-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.exec(attempt);
+    return match !== null && (!match[1] || (process.platform === 'win32' && trees !== undefined));
+}
+
 function windowsWorkspace(destination: string): string {
     const name = basename(destination);
     // Both forms are long names, so the index's independent DOS short aliases
@@ -111,7 +118,9 @@ export class InstallationTransaction {
         this.removeObsolete = removeObsolete;
         this.work = process.platform === 'win32' ? windowsWorkspace(destination)
             : join(dirname(destination), '.simplex-install-' + createHash('sha256').update(destination).digest('hex').slice(0, 16));
-        this.preparation = join(this.work, `attempt-${randomUUID()}`);
+        // Older Windows readers validate the attempt name before rollback and ignore extra JSON fields.
+        const prefix = process.platform === 'win32' ? 'attempt-v2-' : 'attempt-';
+        this.preparation = join(this.work, prefix + randomUUID());
         this.prepared = join(this.preparation, 'prepared');
         this.backup = join(this.preparation, 'previous');
         this.journal = join(this.work, 'transaction.json');
@@ -194,9 +203,7 @@ export class InstallationTransaction {
         const sizeLimit = process.platform === 'win32' ? 4096 : 1024;
         if (!stat.isFile() || stat.size > sizeLimit) throw new Error('Invalid installation recovery journal');
         const record = JSON.parse(await readFile(this.journal, 'utf8')) as InstallationJournal;
-        if (!record || typeof record.hadDestination !== 'boolean'
-            || (record.attempt !== undefined && (typeof record.attempt !== 'string'
-                || !/^attempt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.attempt)))) {
+        if (!record || typeof record.hadDestination !== 'boolean' || !validJournalAttempt(record)) {
             throw new Error('Invalid installation recovery journal');
         }
         if (process.platform === 'win32') {

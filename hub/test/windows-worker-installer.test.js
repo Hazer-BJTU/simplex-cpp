@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile, copyFile, symlink } from 'node:fs/promises';
@@ -85,6 +85,13 @@ async function pauseReplacement(t, destination, next, phase = 'beforePublish') {
     return async () => { child.kill('SIGKILL'); await closed; };
 }
 
+async function writeUnversionedAttempt(tx, record) {
+    const name = `attempt-${randomUUID()}`;
+    await rename(join(tx.work, record.attempt), join(tx.work, name));
+    record.attempt = name;
+    await writeFile(join(tx.work, 'transaction.json'), JSON.stringify(record));
+}
+
 test('an independent Windows installer is excluded and recovers an interrupted replacement',
     { skip: !windows, timeout: 90000 }, async t => {
         const home = await scratch(t);
@@ -104,6 +111,20 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         }
         await interrupt();
         const recovery = new InstallationTransaction(await destinationPath(destination, home));
+        const journal = join(recovery.work, 'transaction.json');
+        const original = await readFile(journal, 'utf8');
+        const record = JSON.parse(original);
+        // This is the attempt grammar accepted by 3dcbfdd before it touches the live tree.
+        assert.doesNotMatch(record.attempt, /^attempt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+        delete record.trees;
+        const incomplete = JSON.stringify(record);
+        await writeFile(journal, incomplete);
+        await assert.rejects(recovery.open(), /Invalid installation recovery journal/);
+        await assert.rejects(stat(destination), { code: 'ENOENT' });
+        assert.equal(await readFile(join(recovery.work, record.attempt, 'previous', 'version'), 'utf8'), 'old');
+        assert.equal(await readFile(join(recovery.work, record.attempt, 'prepared', 'version'), 'utf8'), 'new');
+        assert.equal(await readFile(journal, 'utf8'), incomplete);
+        await writeFile(journal, original);
         await recovery.open();
         try {
             assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'old');
@@ -179,6 +200,8 @@ test('interrupted fresh publication only discards its own tree', { skip: !window
     assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'installed later');
     await rename(destination, join(home, 'retain later install'));
     await rename(ours, destination);
+    // 4b7492d wrote directory IDs with an unversioned attempt name.
+    await writeUnversionedAttempt(tx, JSON.parse(await readFile(join(tx.work, 'transaction.json'), 'utf8')));
     await tx.open();
     try { await assert.rejects(stat(destination), { code: 'ENOENT' }); }
     finally { await tx.close(); }
@@ -199,7 +222,6 @@ test('the Windows CLI preserves a later installation and the interrupted backup 
         const tx = new InstallationTransaction(target);
         const journal = join(tx.work, 'transaction.json');
         const record = JSON.parse(await readFile(journal, 'utf8'));
-        const attempt = join(tx.work, record.attempt);
         // An older publisher can install a complete same-version tree into the vacant name.
         await install(later);
         const info = await readFile(join(later, 'BUILD-INFO.json'), 'utf8');
@@ -207,9 +229,10 @@ test('the Windows CLI preserves a later installation and the interrupted backup 
         await rename(later, target);
         for (const legacy of [false, true]) {
             if (legacy) {
-                delete record.trees; // Previous target-bound journal format.
-                await writeFile(journal, JSON.stringify(record));
+                delete record.trees; // 3dcbfdd bound only the target.
+                await writeUnversionedAttempt(tx, record);
             }
+            const attempt = join(tx.work, record.attempt);
             const before = await readFile(journal, 'utf8');
             await assert.rejects(install(target, ...(legacy ? ['--reinstall'] : [])), error => {
                 assert.match(error.stderr, /Installation recovery conflict/);

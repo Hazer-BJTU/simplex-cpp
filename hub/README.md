@@ -140,9 +140,12 @@ repeat the same command and directory to recover the previous tree. Use
 Windows recovery journals record the target name, its parent directory and the
 file IDs of the original and prepared directories. If another installation
 occupies the target, recovery reports a conflict and retains the live tree,
-backup and journal. Older journals can also require manual recovery when
-ownership cannot be established. Inspect the directory printed in the error
-and the live installation before choosing which tree to keep.
+backup and journal. New journals use a versioned attempt name. If a downgraded
+Hub CLI reports `Invalid installation recovery journal`, keep the backup and
+journal in place and retry with the CLI that wrote the journal or a newer one.
+Use the current CLI for unversioned journals left by earlier test builds.
+When ownership cannot be established, inspect the directory printed in the
+error and the live installation before choosing which tree to keep.
 
 Build the x64 worker using the [Windows build instructions](../docs/building/local.md#windows-x64-dependency-build).
 Before starting the Hub, provision its data directory with a private,
