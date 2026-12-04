@@ -37,3 +37,6 @@ and MSVC tools, Windows SDK, shared CRT, C++ standard, CMake generator and
 the pinned vcpkg triplet, baseline and dependency versions. Use that revision's
 Windows workflow and identical build settings for native plugins. License
 notices accompany this package in `LICENSE` and `third_party_licenses/`.
+The packager takes this guide and the repository's license notices from the
+recorded Git revision. It rechecks checkout changes when staging the CMake
+resources and preserves a dirty build's `modifiedCheckout` flag.

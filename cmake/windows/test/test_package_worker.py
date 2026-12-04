@@ -1,5 +1,6 @@
-"""Regression tests for Windows publication of the archive and checksum pair."""
+"""Regression tests for Windows package provenance and publishing the public file pair."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,68 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_worker as package
+
+
+class SourceProvenance(unittest.TestCase):
+    def test_post_build_edits_cannot_yield_clean_worktree_resources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            repo, build, staged = (base / part for part in ("repo", "build", "staged"))
+            for path in (repo, build, staged):
+                path.mkdir()
+            readme = repo / "cmake/windows/WORKER_PACKAGE.md"
+            readme.parent.mkdir(parents=True)
+            readme.write_text("committed guide\n", encoding="utf-8")
+            notice = repo / "third_party/license/example/LICENSE"
+            notice.parent.mkdir(parents=True)
+            notice.write_text("committed notice\n", encoding="utf-8")
+            (repo / "LICENSE").write_text("project license\n", encoding="utf-8")
+            (repo / "VERSION").write_text("1.0.0\n", encoding="ascii")
+            (repo / ".gitignore").write_text("*.ignored\n", encoding="ascii")
+            triplet = "x64-windows-simplex"
+            (build / "windows-toolchain-Release.json").write_text(json.dumps({
+                "version": "1.0.0", "configuration": "Release", "compiler": "MSVC", "architecture": "x64",
+                "runtimeLibrary": "MultiThreadedDLL", "triplet": triplet, "msvcTools": "14.52", "windowsSdk": "10.0",
+            }), encoding="ascii")
+            installed = base / "installed"
+            (installed / "vcpkg").mkdir(parents=True)
+            ports = ["boost-headers", "openssl", "simplex-sqlite-source", "yaml-cpp", "json-schema-validator", "nlohmann-json"]
+            (installed / "vcpkg/status").write_text("\n\n".join(
+                f"Package: {port}\nArchitecture: {triplet}\nStatus: install ok installed\nVersion: 1"
+                for port in ports), encoding="ascii")
+            (build / "CMakeCache.txt").write_text(
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={repo.as_posix()}\nSIMPLEX_INSTALL_EXAMPLES:BOOL=OFF\n"
+                f"VCPKG_INSTALLED_DIR:PATH={installed.as_posix()}\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgSign=false", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "resources"], cwd=repo, check=True)
+            with patch.object(package, "REPO", repo):
+                revision = package.git("rev-parse", "HEAD").decode("ascii").strip()
+                stamp = build / "windows-build-source.json"
+                clean = {"sourceRevision": revision, "modifiedCheckout": False, "vcpkgBaseline": "recorded"}
+                stamp.write_text(json.dumps(clean))
+                self.assertFalse(package.build_info(build)[0]["modifiedCheckout"])
+                readme.write_text("later guide\n", encoding="utf-8")
+                notice.write_text("later notice\n", encoding="utf-8")
+                self.assertTrue(package.build_info(build)[0]["modifiedCheckout"])
+                package.install_repository_notices(staged, revision)
+                for source, dest in ((readme, staged / "README.md"),
+                                     (notice, staged / "third_party_licenses/example/LICENSE")):
+                    expected = package.git("cat-file", "blob", revision + ":" + source.relative_to(repo).as_posix())
+                    self.assertEqual(dest.read_bytes(), expected)
+                package.git("restore", ".")
+                extra = repo / "tools/example/schemas/extra.ignored"
+                extra.parent.mkdir(parents=True)
+                extra.write_text("installed by CMake", encoding="ascii")
+                self.assertTrue(package.package_source(build)["modifiedCheckout"])
+                extra.unlink()
+                local_stage = repo / "stage-windows-test"
+                local_stage.mkdir()
+                (local_stage / "temporary-output").touch()
+                self.assertFalse(package.package_source(build, local_stage)["modifiedCheckout"])
+                stamp.write_text(json.dumps(clean | {"modifiedCheckout": True}))
+                self.assertTrue(package.package_source(build)["modifiedCheckout"])
 
 
 class Publication(unittest.TestCase):

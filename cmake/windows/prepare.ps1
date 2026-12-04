@@ -79,7 +79,7 @@ try {
         Invoke-Checked ctest @('--test-dir', $buildDir, '--output-on-failure', '--no-tests=error', '--timeout', '120')
         if (!$revision) { continue } # A source distribution can still build and run its tests.
         if ($revision -ne (git rev-parse --verify HEAD)) { throw 'Source revision changed during the build.' }
-        $source = @{ sourceRevision = $revision; modifiedCheckout = $dirty -or [bool](git status --porcelain) }
+        $source = @{ sourceRevision = $revision; modifiedCheckout = $dirty -or [bool](git status --porcelain); vcpkgBaseline = $baseline }
         if ($env:GITHUB_RUN_ID) {
             $source.workflowRun = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
             $source.runnerImage = $env:ImageVersion

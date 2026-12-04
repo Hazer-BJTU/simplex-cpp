@@ -16,6 +16,37 @@ from uuid import uuid4
 REPO = Path(__file__).resolve().parents[2]
 
 
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=REPO)
+
+
+def package_source(build, staging=None):
+    source = json.loads((build / "windows-build-source.json").read_bytes())
+    if source["sourceRevision"] != git("rev-parse", "HEAD").decode("ascii").strip():
+        raise ValueError("Build this source revision before packaging its resources and notices")
+    # CMake installs editable schemas and prompts from the checkout. Directory
+    # install rules also pick up ignored files placed inside a schema directory.
+    paths = ["."]
+    if staging is not None and staging.is_relative_to(REPO):
+        paths.append(":(top,exclude,literal)" + staging.relative_to(REPO).as_posix())
+    changes = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *paths)
+    ignored_schemas = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
+                          ":(glob)tools/**/schemas/**", ":(glob)loop/**/schemas/**")
+    source["modifiedCheckout"] = source["modifiedCheckout"] or bool(changes or ignored_schemas)
+    return source
+
+
+def install_repository_notices(root, revision):
+    files = {"LICENSE": root / "LICENSE", "cmake/windows/WORKER_PACKAGE.md": root / "README.md"}
+    for entry in git("ls-tree", "-rz", "--name-only", revision, "--", "third_party/license").split(b"\0"):
+        if entry:
+            path = entry.decode("utf-8")
+            files[path] = root / "third_party_licenses" / Path(path).relative_to("third_party/license")
+    for source, destination in files.items():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(git("cat-file", "blob", f"{revision}:{source}"))
+
+
 def build_info(build):
     info = json.loads((build / "windows-toolchain-Release.json").read_bytes())
     version = (REPO / "VERSION").read_text().strip()
@@ -29,11 +60,11 @@ def build_info(build):
     if not REPO.samefile(cache["CMAKE_HOME_DIRECTORY"]) or cache["SIMPLEX_INSTALL_EXAMPLES"] != "OFF":
         raise ValueError("Use a Release build of this checkout with SIMPLEX_INSTALL_EXAMPLES=OFF")
     installed = Path(cache["VCPKG_INSTALLED_DIR"])
-    source = json.loads((build / "windows-build-source.json").read_bytes())
-    if source["sourceRevision"] != subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip():
-        raise ValueError("Build this source revision before packaging its resources and notices")
+    source = package_source(build)
     info.update(source)
-    info["vcpkgBaseline"] = json.loads((REPO / "cmake/windows/vcpkg.json").read_bytes())["builtin-baseline"]
+    if "vcpkgBaseline" not in info:
+        info["vcpkgBaseline"] = json.loads(git("cat-file", "blob", source["sourceRevision"] +
+                                               ":cmake/windows/vcpkg.json"))["builtin-baseline"]
     packages = {}
     for paragraph in (installed / "vcpkg/status").read_text(encoding="utf-8").strip().split("\n\n"):
         record = Parser().parsestr(paragraph)
@@ -146,16 +177,18 @@ def main():
         plugins = {p.relative_to(root / "bin").as_posix() for p in (root / "bin/plugins").rglob("*") if p.is_file()}
         if plugins != {image for image in images if image.startswith("plugins/")}:
             raise ValueError("Plugin directories must contain exactly the installed CMake modules")
-        shutil.copyfile(REPO / "LICENSE", root / "LICENSE")
-        shutil.copyfile(Path(__file__).with_name("WORKER_PACKAGE.md"), root / "README.md")
+        install_repository_notices(root, info["sourceRevision"])
         notices = root / "third_party_licenses"
-        shutil.copytree(REPO / "third_party/license", notices)
         # Boost and the overlay libraries already have project-maintained
         # notices. Include the notice for the exact OpenSSL port we deliver.
         (notices / "openssl").mkdir()
         shutil.copyfile(triplet / "share/openssl/copyright", notices / "openssl/LICENSE")
         info["binaries"] = sorted(p.relative_to(root).as_posix() for p in (root / "bin").rglob("*")
                                   if p.suffix.lower() in {".dll", ".exe"})
+        after_install = package_source(build, Path(scratch))
+        if after_install["sourceRevision"] != info["sourceRevision"]:
+            raise ValueError("Build revision changed while staging the worker")
+        info["modifiedCheckout"] |= after_install["modifiedCheckout"]
         (root / "BUILD-INFO.json").write_text(json.dumps(info, ensure_ascii=True, indent=2) + "\n",
                                              encoding="utf-8", newline="\n")
         archive = Path(scratch) / (name + ".tar.gz")
