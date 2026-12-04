@@ -4,12 +4,14 @@ from email.parser import Parser
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+from uuid import uuid4
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -63,6 +65,68 @@ def archive_tree(root, archive):
                     tar.addfile(member, source)
 
 
+def finish_publication(output, active, scratch):
+    """Roll back before the new checksum manifest commits, then retire the journal."""
+    if not active.exists():
+        return
+    record = json.loads((active / "state.json").read_bytes())
+    name = record["archive"]
+    if (record.get("output") != str(output.resolve())
+            or not re.fullmatch(r"simplex-worker-v\d+\.\d+\.\d+-windows-x86_64-msvc\.tar\.gz", name)
+            or not all(isinstance(record[key], bool) for key in ("hadArchive", "hadSums"))):
+        raise ValueError(f"Invalid package publication journal: {active}")
+    if (active / "next-sums").exists():
+        for saved, target, present in (("old-archive", name, record["hadArchive"]),
+                                       ("old-sums", "SHA256SUMS", record["hadSums"])):
+            if (active / saved).exists():
+                (active / saved).replace(output / target)
+            elif present is False:
+                (output / target).unlink(missing_ok=True)
+    active.rename(scratch / ("retired-" + uuid4().hex))
+
+
+def publish_pair(output, archive, manifest):
+    """Serialize updates to the two public filenames. Keep recovery data outside the artifact."""
+    identity = output.stat()
+    workspace = output.parent / f".simplex-pack-{identity.st_dev:x}-{identity.st_ino:x}"
+    workspace.mkdir(exist_ok=True)
+    with (workspace / "lock").open("a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        active = workspace / "active"
+        with tempfile.TemporaryDirectory(dir=workspace, prefix="attempt-", ignore_cleanup_errors=True) as temp:
+            scratch = Path(temp)
+            finish_publication(output, active, scratch)
+            pending = scratch / "pending"
+            pending.mkdir()
+            old_archive, old_sums = output / archive.name, output / manifest.name
+            for previous in (old_archive, old_sums):
+                if previous.is_symlink() or (previous.exists() and not previous.is_file()):
+                    raise ValueError(f"Expected a regular package output: {previous}")
+            record = {"output": str(output.resolve()), "archive": archive.name,
+                      "hadArchive": old_archive.exists(), "hadSums": old_sums.exists()}
+            (pending / "state.json").write_text(json.dumps(record), encoding="ascii")
+            manifest.replace(pending / "next-sums")
+            archive.replace(pending / "next-archive")
+            pending.rename(active)
+            try:
+                # Withdraw the old manifest before changing the archive. A reader
+                # denying delete access leaves the old pair intact at this step.
+                if record["hadSums"]:
+                    old_sums.replace(active / "old-sums")
+                if record["hadArchive"]:
+                    old_archive.replace(active / "old-archive")
+                (active / "next-archive").replace(old_archive)
+                (active / "next-sums").replace(old_sums)
+            finally:
+                finish_publication(output, active, scratch)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
@@ -100,8 +164,7 @@ def main():
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         manifest = Path(scratch) / "SHA256SUMS"
         manifest.write_text(f"{digest}  {archive.name}\n", encoding="ascii", newline="\n")
-        archive.replace(output / archive.name)
-        manifest.replace(output / manifest.name)
+        publish_pair(output, archive, manifest)
         print(f"{digest}  {archive.name}")
 
 

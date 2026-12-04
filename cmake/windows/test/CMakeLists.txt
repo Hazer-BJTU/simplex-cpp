@@ -5,6 +5,9 @@ target_link_libraries(test_windows_dependencies PRIVATE
     openssl_iface boost_process_iface Boost::program_options Boost::unit_test_framework
     nlohmann_json_schema_validator::validator)
 add_test(NAME test_windows_dependencies COMMAND test_windows_dependencies)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME windows_worker_packager COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_package_worker.py")
 
 add_test(NAME windows_plugin_unicode_paths COMMAND "${CMAKE_COMMAND}"
     "-DYAML_TEST=$<TARGET_FILE:test_yaml_json>"
