@@ -76,10 +76,16 @@ environment. To repeat the packaging check after a Release run of `prepare.ps1`,
 use Python 3.12 or later from the project root:
 
 ```powershell
-python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release worker-package
-$archive = Get-ChildItem -LiteralPath worker-package -Filter '*.tar.gz'
+python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release worker-release
+$archive = Get-ChildItem -LiteralPath worker-release -Filter '*.tar.gz'
 python -X utf8 cmake/windows/test/check_worker_package.py $archive.FullName
 ```
+
+The packager locks its output directory and recovers interrupted publications
+before validating the next build. Publishing `SHA256SUMS` commits the archive
+and checksum together. A cleanup warning identifies retained files that the
+next run will retry. The default example output and the packager's sibling
+workspace are Git-ignored.
 
 The check extracts the archive under a Unicode path and exercises the packaged
 executables and plugin DLLs from another directory. A loopback model calls
@@ -101,7 +107,8 @@ Leave `runtime_from` empty for a full baseline. To recheck the exact same
 worker and npm packages after changing the clean-host test, enter the earlier
 baseline run ID. Its package-producing job must have succeeded on the same
 branch. The verifier checks the producer revision and accepts changes limited
-to the runtime test or its CI configuration. It compares both revisions' parsed
+to the runtime test or its CI configuration. Both paths of a rename must qualify.
+It compares both revisions' parsed
 workflow settings and producer jobs, including the CMake, worker archive and
 npm packing steps. Changes to these definitions require a full run. The evidence records the producer
 run, both package digests and the verifier revision.

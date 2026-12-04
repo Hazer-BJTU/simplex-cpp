@@ -154,11 +154,8 @@ jobs:
           }
           git merge-base --is-ancestor $source.head_sha $env:GITHUB_SHA
           if ($LASTEXITCODE) { throw 'The producer must be an ancestor of the verifier' }
-          $changes = @(git diff --name-only $source.head_sha $env:GITHUB_SHA --)
-          $files = '.github/workflows/windows-baseline.yml','.github/ci/README.md','.github/ci/workflows.test.mjs','cmake/windows/test/check_clean_runtime.ps1','hub/test/installed/windows-session.mjs'
-          if ($LASTEXITCODE -or ($changes | Where-Object { $_ -cnotin $files -and !$_.StartsWith('cmake/windows/test/clean-runtime/') })) {
-            throw 'Package or build sources changed. Dispatch the full baseline.'
-          }
+          node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA --paths-only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm.cmd ci --prefix hub --omit=dev --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA

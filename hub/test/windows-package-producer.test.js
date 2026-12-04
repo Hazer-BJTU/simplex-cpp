@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -11,26 +11,33 @@ const path = '.github/workflows/windows-baseline.yml';
 const original = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 const checker = fileURLToPath(new URL('../scripts/check-windows-package-producer.mjs', import.meta.url));
 
-test('runtime_from compares both committed producer definitions', t => {
+function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), 'simplex workflow '));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
     const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
     git('init', '-q');
     git('config', 'core.autocrlf', 'false');
     mkdirSync(join(cwd, dirname(path)), { recursive: true });
-    function commit(text) {
-        writeFileSync(join(cwd, path), text);
-        git('add', path);
+    function commit() {
+        git('add', '-A');
         git('-c', 'commit.gpgSign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
             'commit', '-qm', 'workflow');
         return git('rev-parse', 'HEAD');
     }
-    const base = commit(original);
+    const check = (before, after, ...options) => spawnSync(process.execPath, [checker, before, after, ...options],
+        { cwd, encoding: 'utf8', windowsHide: true });
+    writeFileSync(join(cwd, path), original);
+    return { cwd, check, commit, git };
+}
+
+test('runtime_from compares both committed producer definitions', t => {
+    const repo = fixture(t);
+    const base = repo.commit();
     function check(edit, expected) {
         const workflow = parse(original);
         edit(workflow);
-        const head = commit(stringify(workflow));
-        const result = spawnSync(process.execPath, [checker, base, head], { cwd, encoding: 'utf8', windowsHide: true });
+        writeFileSync(join(repo.cwd, path), stringify(workflow));
+        const result = repo.check(base, repo.commit());
         assert.equal(result.status, expected, result.stderr);
         if (expected) assert.match(result.stderr, /Package-producing workflow definition changed/);
     }
@@ -40,4 +47,27 @@ test('runtime_from compares both committed producer definitions', t => {
     }
     check(w => { w.env = { CXXFLAGS: '/Od' }; }, 1);
     check(w => { w.jobs.baseline['runs-on'] = 'another-runner'; }, 1);
+});
+
+test('runtime_from checks the source and destination of Git renames before package reuse', t => {
+    const repo = fixture(t);
+    const input = 'cmake/windows/WORKER_PACKAGE.md';
+    const verifier = 'cmake/windows/test/clean-runtime';
+    mkdirSync(join(repo.cwd, verifier), { recursive: true });
+    writeFileSync(join(repo.cwd, input), 'packaged resource\n');
+    const producer = repo.commit();
+    renameSync(join(repo.cwd, input), join(repo.cwd, verifier, 'guide.md'));
+    const movedInput = repo.commit();
+    assert.match(repo.git('diff', '-M', '--name-status', producer, movedInput), /^R100\s/);
+    for (const options of [[], ['--paths-only']]) {
+        const result = repo.check(producer, movedInput, ...options);
+        assert.equal(result.status, 1, result.stderr);
+        assert.ok(result.stderr.includes(input), result.stderr);
+    }
+    renameSync(join(repo.cwd, verifier, 'guide.md'), join(repo.cwd, verifier, 'acceptance.md'));
+    const movedVerifier = repo.commit();
+    for (const options of [[], ['--paths-only']]) {
+        const result = repo.check(movedInput, movedVerifier, ...options);
+        assert.equal(result.status, 0, result.stderr);
+    }
 });
