@@ -101,7 +101,9 @@ Leave `runtime_from` empty for a full baseline. To recheck the exact same
 worker and npm packages after changing the clean-host test, enter the earlier
 baseline run ID. Its package-producing job must have succeeded on the same
 branch. The verifier checks the producer revision and accepts changes limited
-to the runtime test or its CI configuration. The evidence records the producer
+to the runtime test or its CI configuration. It compares both revisions' parsed
+workflow settings and producer jobs, including the CMake, worker archive and
+npm packing steps. Changes to these definitions require a full run. The evidence records the producer
 run, both package digests and the verifier revision.
 
 To rehearse the installed workflow on a development machine, pass

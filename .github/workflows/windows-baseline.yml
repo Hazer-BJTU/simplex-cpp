@@ -98,7 +98,7 @@ jobs:
           if ($archive.Count -ne 1) { throw 'Expected one Windows worker test archive' }
           $env:SIMPLEX_WINDOWS_TEST_ARCHIVE = $archive[0].FullName
           $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
-          node --test --test-concurrency=1 test/windows-worker-installer.test.js
+          node --test --test-concurrency=1 test/windows-worker-installer.test.js test/windows-package-producer.test.js
 
       - name: Pack the tested npm Hub for runtime acceptance
         working-directory: hub
@@ -132,6 +132,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Verify the previous package producer
         if: inputs.runtime_from != ''
         id: producer
@@ -156,10 +159,11 @@ jobs:
           if ($LASTEXITCODE -or ($changes | Where-Object { $_ -cnotin $files -and !$_.StartsWith('cmake/windows/test/clean-runtime/') })) {
             throw 'Package or build sources changed. Dispatch the full baseline.'
           }
+          npm.cmd ci --prefix hub --omit=dev --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "revision=$($source.head_sha)" -Encoding utf8
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64-worker

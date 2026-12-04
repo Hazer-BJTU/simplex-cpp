@@ -85,6 +85,8 @@ test('Windows dependency validation runs only on manual dispatch', () => {
     assert.deepEqual(events, ['workflow_dispatch']);
     assert.match(windows, /if: inputs\.runtime_from == ''/);
     assert.match(windows, /needs\.baseline\.result == 'success'/);
+    const producerCheck = windows.indexOf('node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA');
+    assert.ok(producerCheck > 0 && producerCheck < windows.indexOf('uses: actions/download-artifact@'));
     assert.equal([...windows.matchAll(/run-id: \$\{\{ inputs\.runtime_from \|\| github\.run_id \}\}/g)].length, 2);
     assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
     assert.match(windows, /node --test .*test\/e2e\/hub-recovery\.test\.js/);
