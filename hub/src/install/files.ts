@@ -43,13 +43,13 @@ export async function atomicWrite(path: string, contents: string, mode = 0o600):
  * stdin. EOF releases it even if the installer exits during publication.
  * The persistent lock file keeps one identity across attempts.
  */
-export async function acquireLock(path: string): Promise<() => Promise<void>> {
+export async function acquireLock(path: string, legacyWorkspace?: string): Promise<() => Promise<void>> {
     if (await exists(path) && !(await lstat(path)).isFile()) throw new Error(`Invalid installer lock file: ${path}`);
     if (process.platform !== 'win32') {
         const handle = await open(path, 'a', 0o600);
         await handle.close();
     }
-    const child = process.platform === 'win32' ? windowsLock(path) : spawn('flock', ['--exclusive', '--nonblock', path, process.execPath, '-e',
+    const child = process.platform === 'win32' ? windowsLock(path, legacyWorkspace) : spawn('flock', ['--exclusive', '--nonblock', path, process.execPath, '-e',
         "process.stdout.write('locked\\n'); process.stdin.resume();"], {
         // A terminal SIGINT must not release the lock before the parent finishes
         // publication/rollback. Parent death still closes stdin automatically.

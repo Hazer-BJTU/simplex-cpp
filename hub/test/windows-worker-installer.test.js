@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, copyFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile, copyFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +10,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import * as tar from 'tar';
 import { validateArchive } from '../src/install/archive.ts';
+import { acquireLock } from '../src/install/files.ts';
 import { validatePlatform } from '../src/install/host.ts';
 import { destinationPath, InstallationTransaction } from '../src/install/transaction.ts';
 import { windowsPathComponent } from '../src/install/windows.ts';
@@ -49,7 +51,7 @@ test('Windows archive names have one filesystem identity', async t => {
 test('Windows rejects an inherited installer workspace and ambiguous destinations', { skip: !windows }, async t => {
     const home = await scratch(t);
     const tx = new InstallationTransaction(join(home, 'worker'));
-    await mkdir(tx.work);
+    await mkdir(tx.work, { recursive: true });
     const marker = join(tx.work, 'retain.txt');
     await writeFile(marker, 'keep');
     await assert.rejects(tx.open(), /private owner-only/);
@@ -60,7 +62,28 @@ test('Windows rejects an inherited installer workspace and ambiguous destination
     const redirect = join(home, 'junction');
     await symlink(tmpdir(), redirect, 'junction');
     await assert.rejects(destinationPath(join(redirect, 'worker'), home), /junction/);
+    await assert.rejects(destinationPath(tx.work, home), /reserved installer workspace/);
+    const longest = new InstallationTransaction(await destinationPath(join(home, 'x'.repeat(255)), home));
+    await longest.open();
+    await longest.close();
 });
+
+async function holdAfterBackup(t, destination, next) {
+    const transaction = pathToFileURL(resolve(import.meta.dirname, '../src/install/transaction.ts')).href;
+    const script = `import { destinationPath, InstallationTransaction } from ${JSON.stringify(transaction)};
+        const tx = new InstallationTransaction(await destinationPath(process.argv[1]));
+        await tx.open();
+        await tx.replace(process.argv[2], async () => {
+            process.stdout.write("previous saved\\n"); await new Promise(() => {});
+        });`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, destination, next],
+        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const closed = once(child, 'close');
+    t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
+    const output = once(child.stdout, 'data').then(([data]) => String(data).trim());
+    assert.equal(await Promise.race([output, closed.then(() => 'owner exited')]), 'previous saved');
+    return async () => { child.kill('SIGKILL'); await closed; };
+}
 
 test('an independent Windows installer is excluded and recovers an interrupted replacement',
     { skip: !windows, timeout: 90000 }, async t => {
@@ -71,19 +94,7 @@ test('an independent Windows installer is excluded and recovers an interrupted r
         await mkdir(next);
         await writeFile(join(destination, 'version'), 'old');
         await writeFile(join(next, 'version'), 'new');
-        const transaction = pathToFileURL(resolve(import.meta.dirname, '../src/install/transaction.ts')).href;
-        const script = `import { destinationPath, InstallationTransaction } from ${JSON.stringify(transaction)};
-            const tx = new InstallationTransaction(await destinationPath(process.argv[1]));
-            await tx.open();
-            await tx.replace(process.argv[2], async () => {
-                process.stdout.write("previous saved\\n"); await new Promise(() => {});
-            });`;
-        const child = spawn(process.execPath, ['--input-type=module', '-e', script, destination, next],
-            { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-        const closed = once(child, 'close');
-        t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
-        const output = once(child.stdout, 'data').then(([data]) => String(data).trim());
-        assert.equal(await Promise.race([output, closed.then(() => 'owner exited')]), 'previous saved');
+        const interrupt = await holdAfterBackup(t, destination, next);
         const competing = new InstallationTransaction(await destinationPath(join(home, 'worker home'), home));
         try {
             await assert.rejects(competing.open(), /lock|EBUSY/i);
@@ -91,8 +102,7 @@ test('an independent Windows installer is excluded and recovers an interrupted r
             // A failed exclusion assertion must still release its helper process.
             await competing.close();
         }
-        child.kill('SIGKILL');
-        await closed;
+        await interrupt();
         const recovery = new InstallationTransaction(await destinationPath(destination, home));
         await recovery.open();
         try {
@@ -108,6 +118,51 @@ test('an independent Windows installer is excluded and recovers an interrupted r
             }), /startup probe refused/);
             assert.equal(await readFile(join(destination, 'version'), 'utf8'), 'old');
         } finally { await recovery.close(); }
+    });
+
+test('distinct Windows directory entries keep independent locks and recovery journals',
+    { skip: !windows, timeout: 90000 }, async t => {
+        const home = await scratch(t);
+        const first = join(home, 'Straße'), second = join(home, 'Strasse'), next = join(home, 'next');
+        for (const path of [first, second, next]) await mkdir(path);
+        assert.notEqual((await stat(first, { bigint: true })).ino, (await stat(second, { bigint: true })).ino);
+        await writeFile(join(first, 'version'), 'first');
+        await writeFile(join(second, 'version'), 'second');
+        const a = new InstallationTransaction(await destinationPath(first, home));
+        const b = new InstallationTransaction(await destinationPath(second, home));
+        const oldKey = createHash('sha256').update(a.destination.toUpperCase()).digest('hex').slice(0, 16);
+        const legacy = join(dirname(a.destination), '.simplex-install-' + oldKey);
+        const interrupt = await holdAfterBackup(t, first, next);
+        await b.open();
+        let unexpectedLock;
+        try {
+            await assert.rejects(async () => { unexpectedLock = await acquireLock(join(legacy, 'lock')); }, /lock|EBUSY/i);
+        } finally { await unexpectedLock?.(); await b.close(); }
+        await interrupt();
+        await b.open();
+        await b.close();
+        assert.equal(await readFile(join(second, 'version'), 'utf8'), 'second');
+        await assert.rejects(stat(first), { code: 'ENOENT' });
+
+        const journal = await readFile(join(a.work, 'transaction.json'), 'utf8');
+        const backup = join(b.work, JSON.parse(journal).attempt, 'previous');
+        await mkdir(backup, { recursive: true });
+        await writeFile(join(backup, 'version'), 'foreign');
+        await writeFile(join(b.work, 'transaction.json'), journal);
+        await assert.rejects(b.open(), /Unverified installation recovery destination/);
+        assert.equal(await readFile(join(b.work, 'transaction.json'), 'utf8'), journal);
+        assert.equal(await readFile(join(backup, 'version'), 'utf8'), 'foreign');
+        assert.equal(await readFile(join(second, 'version'), 'utf8'), 'second');
+        await a.open();
+        await a.close();
+        assert.equal(await readFile(join(first, 'version'), 'utf8'), 'first');
+
+        const unlockOld = await acquireLock(join(legacy, 'lock'));
+        try { await assert.rejects(a.open(), /lock|EBUSY/i); }
+        finally { await a.close(); await unlockOld(); }
+        await writeFile(join(legacy, 'transaction.json'), '{"hadDestination":true}');
+        await assert.rejects(a.open(), /no verified destination/);
+        assert.equal(await readFile(join(legacy, 'transaction.json'), 'utf8'), '{"hadDestination":true}');
     });
 
 test('Windows user PATH retains registry expressions and unrelated entries', { skip: !windows }, async () => {

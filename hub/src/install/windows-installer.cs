@@ -15,6 +15,12 @@ public static class SimplexWorkerInstaller {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFile(string path, uint access, uint sharing, IntPtr security,
         uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectory(string path, IntPtr security);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out uint flags, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref uint flags, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool FlushFileBuffers(SafeFileHandle file);
     [DllImport("kernel32.dll")]
@@ -33,9 +39,44 @@ public static class SimplexWorkerInstaller {
         }
     }
 
+    static uint CaseFlags(string path) {
+        using (var handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            uint flags;
+            if (GetFileInformationByHandleEx(handle, 23 /* FileCaseSensitiveInfo */, out flags, 4)) return flags;
+            var error = Marshal.GetLastWin32Error();
+            if (error == 1 || error == 50 || error == 87) return 0;
+            throw new Win32Exception(error);
+        }
+    }
+
+    // Let the filesystem match target names under the same case rules as the
+    // destination parent, including NTFS directories with per-directory case sensitivity.
+    static void PrepareIndex(string index) {
+        var flags = CaseFlags(Path.GetDirectoryName(index));
+        var created = CreateDirectory(index, IntPtr.Zero);
+        if (!created) {
+            var error = Marshal.GetLastWin32Error();
+            if (error != 183) throw new Win32Exception(error);
+        }
+        OrdinaryPath(index);
+        if (CaseFlags(index) == flags) return;
+        if (!created) throw new IOException("Installer index case sensitivity differs from its parent: " + index);
+        using (var handle = CreateFile(index, 0x100, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (handle.IsInvalid || !SetFileInformationByHandle(handle, 23, ref flags, 4))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
+
     // Create the protected DACL together with the directory. Inspect an
     // existing workspace before opening its lock or consuming its journal.
     public static void Prepare(string path) {
+        OrdinaryPath(path);
+        PrepareIndex(Path.GetDirectoryName(path));
+        PreparePrivateDirectory(path);
+    }
+
+    static void PreparePrivateDirectory(string path) {
         OrdinaryPath(path);
         var user = WindowsIdentity.GetCurrent().User;
         var acl = new DirectorySecurity();
@@ -54,9 +95,18 @@ public static class SimplexWorkerInstaller {
             throw new IOException("Installer workspace requires a private owner-only inheritable DACL: " + path);
     }
 
-    public static void Lock(string path) {
+    static SafeFileHandle OpenLock(string path, uint sharing) {
         OrdinaryPath(path);
-        using (File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
+        var handle = CreateFile(path, 0xc0000000, sharing, IntPtr.Zero, 4 /* OPEN_ALWAYS */, 0x80, IntPtr.Zero);
+        if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return handle;
+    }
+
+    public static void Lock(string path, string legacy) {
+        var hasLegacy = !String.IsNullOrEmpty(legacy);
+        if (hasLegacy) PreparePrivateDirectory(legacy);
+        using (var compatibility = hasLegacy ? OpenLock(Path.Combine(legacy, "lock"), 3) : null)
+        using (var handle = OpenLock(path, 0)) {
             Console.Write("locked\n");
             Console.Out.Flush();
             Console.OpenStandardInput().CopyTo(Stream.Null);

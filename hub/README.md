@@ -137,6 +137,10 @@ Choose an installation directory under a parent you control; keep worker
 state elsewhere. Stop workers before upgrading. After an interrupted install,
 repeat the same command and directory to recover the previous tree. Use
 `--reinstall` to replace an incomplete installation.
+Windows recovery journals bind the backup to its parent directory and target
+name. If an older test installer left a journal without that identity, the
+installer reports its location. Inspect the saved tree and establish its
+original destination before restoring it manually.
 
 Build the x64 worker using the [Windows build instructions](../docs/building/local.md#windows-x64-dependency-build).
 Before starting the Hub, provision its data directory with a private,

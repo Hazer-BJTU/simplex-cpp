@@ -1,10 +1,23 @@
 /** Complete-tree replacement with rollback and recovery under a destination lock. */
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve, relative, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { acquireLock, atomicWrite, exists, syncDirectory } from './files.ts';
 import { windowsDestination, windowsInstall } from './windows.ts';
+
+const windowsIndex = '.simplex-install-v2';
+const windowsLongIndex = '.simplex-install-v2-long';
+const entrySuffix = '.simplex';
+
+function windowsWorkspace(destination: string): string {
+    const name = basename(destination);
+    // Both forms are long names, so the index's independent DOS short aliases
+    // cannot select another entry. Keep a full 255-code-unit leaf representable.
+    return name.length + entrySuffix.length <= 255
+        ? join(dirname(destination), windowsIndex, name + entrySuffix)
+        : join(dirname(destination), windowsLongIndex, name);
+}
 
 /** Stop before creating staging files for dangerous or symlinked destinations. */
 export async function destinationPath(input: string, home = homedir()): Promise<string> {
@@ -28,6 +41,10 @@ export async function destinationPath(input: string, home = homedir()): Promise<
         }
     }
     const canonical = resolve(await realpath(ancestor), ...missing);
+    if (windows && canonical.split(sep).some(part => [windowsIndex, windowsLongIndex].includes(part.toLowerCase())
+        || /^\.simplex-install-[0-9a-f]{16}$/i.test(part))) {
+        throw new Error('Installation destination is inside a reserved installer workspace');
+    }
     if (await exists(requested) && (await lstat(requested)).isSymbolicLink()) {
         throw new Error('Installation destination must not be a symlink');
     }
@@ -73,9 +90,8 @@ export class InstallationTransaction {
         this.destination = destination;
         this.warn = warn;
         this.removeObsolete = removeObsolete;
-        const identity = process.platform === 'win32' ? destination.toUpperCase() : destination;
-        const key = createHash('sha256').update(identity).digest('hex').slice(0, 16);
-        this.work = join(dirname(destination), `.simplex-install-${key}`);
+        this.work = process.platform === 'win32' ? windowsWorkspace(destination)
+            : join(dirname(destination), '.simplex-install-' + createHash('sha256').update(destination).digest('hex').slice(0, 16));
         this.preparation = join(this.work, `attempt-${randomUUID()}`);
         this.prepared = join(this.preparation, 'prepared');
         this.backup = join(this.preparation, 'previous');
@@ -85,7 +101,12 @@ export class InstallationTransaction {
     /** Recover under the destination lock; obsolete cleanup failures are warnings, not recovery failures. */
     async open(): Promise<void> {
         await mkdir(dirname(this.destination), { recursive: true });
+        let legacy: string | undefined;
         if (process.platform === 'win32') {
+            // Exclude v1 exclusive installers, while distinct v2 destinations
+            // can share the compatibility handle and take separate private locks.
+            const oldKey = createHash('sha256').update(this.destination.toUpperCase()).digest('hex').slice(0, 16);
+            legacy = join(dirname(this.destination), '.simplex-install-' + oldKey);
             await windowsInstall('Prepare', this.work);
         } else {
             await mkdir(this.work, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
@@ -97,14 +118,24 @@ export class InstallationTransaction {
             }
             await chmod(this.work, 0o700);
         }
-        this.releaseLock = await acquireLock(join(this.work, 'lock'));
+        this.releaseLock = await acquireLock(join(this.work, 'lock'), legacy);
         try {
+            if (legacy && await exists(join(legacy, 'transaction.json'))) {
+                throw new Error(`Recovery journal has no verified destination; inspect ${join(legacy, 'transaction.json')}`);
+            }
             await this.recover();
             await this.cleanupObsolete();
         } catch (error) {
             await this.close();
             throw error;
         }
+    }
+
+    private async windowsTarget() {
+        const directory = await stat(dirname(this.destination), { bigint: true });
+        const entry = basename(await realpath(this.work));
+        const name = basename(dirname(this.work)) === windowsLongIndex ? entry : entry.slice(0, -entrySuffix.length);
+        return { parent: directory.dev + ':' + directory.ino, name };
     }
 
     /**
@@ -115,14 +146,21 @@ export class InstallationTransaction {
     async recover(): Promise<void> {
         if (!(await exists(this.journal))) return;
         const stat = await lstat(this.journal);
-        if (!stat.isFile() || stat.size > 1024) throw new Error('Invalid installation recovery journal');
+        const sizeLimit = process.platform === 'win32' ? 4096 : 1024;
+        if (!stat.isFile() || stat.size > sizeLimit) throw new Error('Invalid installation recovery journal');
         const record = JSON.parse(await readFile(this.journal, 'utf8')) as {
-            hadDestination: boolean; attempt?: string;
+            hadDestination: boolean; attempt?: string; target?: { parent: string; name: string };
         };
         if (!record || typeof record.hadDestination !== 'boolean'
             || (record.attempt !== undefined && (typeof record.attempt !== 'string'
                 || !/^attempt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.attempt)))) {
             throw new Error('Invalid installation recovery journal');
+        }
+        if (process.platform === 'win32') {
+            const target = await this.windowsTarget();
+            if (!record.target || record.target.parent !== target.parent || record.target.name !== target.name) {
+                throw new Error(`Unverified installation recovery destination; inspect ${this.journal}`);
+            }
         }
         // Older PR revisions wrote prepared/previous directly under work.
         const recovery = record.attempt ? join(this.work, record.attempt) : this.work;
@@ -154,7 +192,8 @@ export class InstallationTransaction {
         await mkdir(this.preparation, { mode: 0o700, recursive: true });
         await rename(tree, this.prepared);
         const hadDestination = await exists(this.destination);
-        await atomicWrite(this.journal, `${JSON.stringify({ hadDestination,
+        const target = process.platform === 'win32' ? await this.windowsTarget() : undefined;
+        await atomicWrite(this.journal, `${JSON.stringify({ hadDestination, target,
             attempt: basename(this.preparation) })}\n`);
         try {
             if (hadDestination) await rename(this.destination, this.backup);
