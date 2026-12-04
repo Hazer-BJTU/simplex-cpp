@@ -103,3 +103,15 @@ with tempfile.TemporaryDirectory(prefix="simplex managed ") as directory, \
     removed = manage("remove")
     assert removed["status"] == "removed" and not allocation.exists(), removed
     assert manage("remove") == removed
+
+    if sys.platform == "win32":
+        # A local CA configuration error must terminate a WSS worker before
+        # the reconnect loop. The plain worker above used the very same setting.
+        tls_config = dict(config, client={"endpoint": "wss://127.0.0.1:1/events"},
+                          persistence={"enabled": True, "backend": "sqlite", "directory": str(cwd / "wss-state")})
+        tls_path = cwd / "wss.json"
+        tls_path.write_text(json.dumps(tls_config), encoding="utf-8")
+        failed = subprocess.run([launcher, "run", "--session", "invalid-wss-ca", "--config", tls_path],
+                                cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                encoding="utf-8", errors="replace", timeout=10)
+        assert failed.returncode == 1 and "Cannot load TLS trust from SSL_CERT_FILE" in failed.stdout, failed

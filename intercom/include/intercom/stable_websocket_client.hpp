@@ -353,6 +353,9 @@ private:
 
         auto delay = _options.initial_backoff;
         try {
+            // An unusable local trust configuration is terminal. Only an
+            // established WSS configuration should enter the peer reconnect loop.
+            if (_endpoint.tls) _tls_context = _tls_context.get();
             while (!_control->stopping) {
                 try {
                     websocket_stream stream = co_await asio::co_spawn(
