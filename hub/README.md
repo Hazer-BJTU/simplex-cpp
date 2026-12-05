@@ -518,8 +518,9 @@ without a binding can use a matching tagged process snapshot (the job UUID
 also identifies a launch in older Windows snapshots). When upgrading from
 v1.3.8 on Linux, the Hub can bind an untagged live worker after verifying its
 process start time, command-line session and configuration, and exclusive
-allocation lock through `/proc`. Missing or conflicting evidence leaves the
-dispatch pending.
+allocation lock through `/proc`. For the bundled musl worker, the Hub also
+checks the running loader and its package arguments before matching the worker
+flags. Missing or conflicting evidence leaves the dispatch pending.
 
 To recover an ambiguous **local Linux** launch while retaining its SQLite
 history, stop the Hub and verify that every process from the old launch has

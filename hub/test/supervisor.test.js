@@ -20,7 +20,7 @@ import { parse, stringify } from 'yaml';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, describe, it } from 'node:test';
-import { PROCESS_STATE, isSameProcess, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
+import { PROCESS_STATE, isSameProcess, matchesLinuxWorkerCommand, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
 import { windowsJobStatus } from '../src/launch/windows-process.ts';
 import { windowsPowerShell } from '../src/windows-shell.ts';
 import { sessionDir, workerConfigPath } from '../src/launch/config-render.ts';
@@ -560,6 +560,36 @@ foreach ($p in (Get-Process)) {
 });
 
 describe('process identity helpers', () => {
+    it('matches direct and bundled musl worker commands in procfs', { skip: process.platform !== 'linux' }, t => {
+        const proc = fs.mkdtempSync(join(tmpdir(), 'simplex proc '));
+        t.after(() => fs.rmSync(proc, { recursive: true, force: true }));
+        const lib = '/opt/Simplex Worker/lib';
+        const loader = lib + '/ld-musl-x86_64.so.1';
+        const worker = '/opt/Simplex Worker/bin/simplex_worker';
+        const config = '/tmp/managed allocation/config/config.yaml';
+        const flags = ['--config', config, '--session', 'demo', '--threads', '2'];
+        const prefix = [loader, '--library-path', lib, worker + '.bin'];
+        function matches(argv) {
+            writeFileSync(join(proc, 'cmdline'), argv.join('\0') + '\0');
+            return matchesLinuxWorkerCommand(proc, config, 'demo');
+        }
+        assert.equal(matches([worker, ...flags]), true);
+        fs.symlinkSync(loader, join(proc, 'exe'));
+        assert.equal(matches([...prefix, ...flags]), true);
+        for (const argv of [
+            ['/another/lib/ld-musl-x86_64.so.1', '--library-path', lib, worker + '.bin', ...flags],
+            [loader, '--library-path', lib + '-other', worker + '.bin', ...flags],
+            [loader, '--library-path', lib, '/another/bin/simplex_worker.bin', ...flags],
+            [loader, '--library-path', lib, '/opt/Simplex Worker/bin/simplex_manager.bin', ...flags],
+            [...prefix, '--threads', '2', ...flags],
+            [...prefix, '--config', config + '.old', '--session', 'demo'],
+            [...prefix, '--config', config, '--session', 'other'],
+        ]) assert.equal(matches(argv), false, JSON.stringify(argv));
+        fs.unlinkSync(join(proc, 'exe'));
+        fs.symlinkSync('/usr/bin/other', join(proc, 'exe'));
+        assert.equal(matches([...prefix, ...flags]), false);
+    });
+
     it('does not mistake a hidden procfs entry for termination', { skip: process.platform !== 'linux' }, () => {
         const startTime = readProcessStartTime(process.pid);
         const original = fs.readFileSync;

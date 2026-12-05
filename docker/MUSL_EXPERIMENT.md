@@ -26,6 +26,10 @@ gh workflow run musl-portable.yml --ref main
 gh run list --workflow musl-portable.yml
 ```
 
+For a pre-release check, run this on the final candidate commit's branch.
+Use `gh run view RUN_ID --json headSha,conclusion` to confirm that the
+successful run tested the commit you intend to tag.
+
 Daily development uses `workflow_dispatch` only: PRs and merges to `main` do
 not start musl validation. Tag releases reuse it through `workflow_call` and
 wait for all three stages before publishing. The release workflow combines the
