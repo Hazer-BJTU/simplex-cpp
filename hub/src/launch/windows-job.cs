@@ -34,6 +34,8 @@ public static class SimplexWorkerJob {
     [DllImport("kernel32", SetLastError = true)]
     static extern SafeFileHandle OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32", SetLastError = true)]
+    static extern bool ProcessIdToSessionId(int pid, out uint session);
+    [DllImport("kernel32", SetLastError = true)]
     static extern uint WaitForSingleObject(SafeFileHandle handle, int milliseconds);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern uint SearchPath(string path, string file, string extension, int size, StringBuilder result, IntPtr part);
@@ -66,7 +68,7 @@ public static class SimplexWorkerJob {
         Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits))));
     }
 
-    static string Name(string id) { return @"Local\Simplex-Hub-" + Guid.ParseExact(id, "D"); }
+    static string Name(string id) { return "Simplex-Hub-" + Guid.ParseExact(id, "D"); }
     static void Check(bool success) { if (!success) throw new Win32Exception(); }
 
     static uint Active(SafeFileHandle job) {
@@ -101,7 +103,7 @@ public static class SimplexWorkerJob {
         using (var pipe = new NamedPipeClientStream(".", channelName, PipeDirection.Out)) {
             pipe.Connect(10000);
             using (var status = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true })
-            using (var job = CreateJobObject(IntPtr.Zero, Name(id))) {
+            using (var job = CreateJobObject(IntPtr.Zero, @"Global\" + Name(id))) {
                 int error = Marshal.GetLastWin32Error();
                 if (job.IsInvalid || error == 183) throw new Win32Exception(error);
                 KillOnOwnerExit(job, true);
@@ -160,12 +162,37 @@ public static class SimplexWorkerJob {
         }
     }
 
+    // Older owners used their logon session's namespace. They hold the root
+    // process handle until all descendants exit, even after the root exits.
+    static SafeFileHandle OpenRecordedJob(uint access, string id) {
+        var name = Name(id);
+        var job = OpenJobObject(access, false, @"Global\" + name);
+        if (!job.IsInvalid || Marshal.GetLastWin32Error() != 2) return job;
+        job.Dispose();
+        return OpenJobObject(access, false, @"Local\" + name);
+    }
+
+    // A namespace miss alone cannot establish that a legacy job is empty.
+    // Its owner pins the PID, so disappearance or reuse proves it has drained.
+    static string MissingJob(int pid, string expected) {
+        using (var root = OpenProcess(0x1000, false, pid)) {
+            if (root.IsInvalid) return Marshal.GetLastWin32Error() == 87 ? "absent" : "unknown";
+            if (Stamp(root.DangerousGetHandle()) != expected) return "absent";
+            uint session;
+            using (var self = Process.GetCurrentProcess()) {
+                // Both possible names were visible in the creating session.
+                // An unrelated handle can keep an exited PID alive here.
+                return ProcessIdToSessionId(pid, out session) && session == self.SessionId ? "absent" : "unknown";
+            }
+        }
+    }
+
     // "retained" is a signaled root with a still-populated job. An open
     // process handle alone cannot distinguish it from a completed group.
     public static string InspectOrStop(string id, int pid, string expected, bool terminate) {
         const uint query = 0x0004, stop = 0x0008;
-        using (var job = OpenJobObject(terminate ? query | stop : query, false, Name(id))) {
-            if (job.IsInvalid) return Marshal.GetLastWin32Error() == 2 ? "absent" : "unknown";
+        using (var job = OpenRecordedJob(terminate ? query | stop : query, id)) {
+            if (job.IsInvalid) return Marshal.GetLastWin32Error() == 2 ? MissingJob(pid, expected) : "unknown";
             var clock = Stopwatch.StartNew();
             // The owner exits just after the final worker-side member. Join
             // that handoff so an ordinary immediate restart can proceed.

@@ -8,7 +8,8 @@
  * leave.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import fs from 'node:fs';
@@ -20,6 +21,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, describe, it } from 'node:test';
 import { PROCESS_STATE, isSameProcess, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
+import { windowsJobStatus } from '../src/launch/windows-process.ts';
+import { windowsPowerShell } from '../src/windows-shell.ts';
 import { sessionDir, workerConfigPath } from '../src/launch/config-render.ts';
 import { bindManagedSession, defaultLocalManagement, managedRecordPath } from '../src/launch/managed-sessions.ts';
 import { until } from './helpers/worker.js';
@@ -410,11 +413,44 @@ describe('worker supervisor', () => {
         leaf.write('root exited');
         assert.equal((await reply)[0].toString(), 'root exited');
         assert.equal(session.process.processGroupKilled, false);
+        const { pid, pidStartTime, windowsJob } = session.process;
+        const probe = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -Name JobProbe -Namespace Test -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenJobObject(uint access, bool inherit, string name);
+'@
+$job = [Test.JobProbe]::OpenJobObject(4, $false, ('Global\\Simplex-Hub-' + $env:SIMPLEX_TEST_JOB))
+try { if ($job.IsInvalid) { exit 1 } } finally { $job.Dispose() }`;
+        execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+            Buffer.from(probe, 'utf16le').toString('base64')], { env: { ...process.env, SIMPLEX_TEST_JOB: windowsJob }, windowsHide: true });
+        assert.equal(await windowsJobStatus(pid, pidStartTime, windowsJob), 'retained');
+        // Both name lookups were in the root's own logon session. Another
+        // handle pinning that PID cannot keep an unrelated missing job alive.
+        assert.equal(await windowsJobStatus(pid, pidStartTime, randomUUID()), 'absent');
         const killed = await ctx.hub.supervisor.forceKill(session, session.lifecycleId);
         assert.deepEqual(killed, { ok: true, how: 'windows-process-tree', forced: true });
         assert.equal(session.process.processGroupKilled, true);
         await until(() => leaf.destroyed, { label: 'job drained after root exit' });
     });
+
+    it('keeps a missing legacy Windows job unconfirmed in a different logon session',
+        { skip: process.platform !== 'win32' }, async t => {
+            // Read-only lookup. A live incarnation in another logon session
+            // can own a Local name that neither lookup in this session sees.
+            const script = `$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+foreach ($p in (Get-Process)) {
+    if ($p.Id -le 4 -or $p.SessionId -eq $session) { continue }
+    try {
+        if ($p.StartTime) { Write-Output "$($p.Id) $($p.StartTime.ToFileTimeUtc())"; break }
+    } catch { }
+}`;
+            const result = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script],
+                { encoding: 'utf8', windowsHide: true }).trim();
+            if (!result) return t.skip('no inspectable process in another Windows logon session');
+            const [pid, stamp] = result.split(' ');
+            assert.equal(await windowsJobStatus(Number(pid), stamp, randomUUID()), 'unknown');
+        });
 
     it('records an unexpected exit and starts a responsive replacement', async () => {
         const { ctx, session } = await setup();

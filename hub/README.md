@@ -492,6 +492,11 @@ restarts. Wait for the remaining processes to exit or use **Force kill**.
 The Hub checks that the group has drained before admitting a new start or
 deleting the session.
 
+New Windows jobs use the global kernel object namespace. A replacement Hub
+with access to the job can supervise it from another Windows logon session.
+For jobs created by an older Hub, use the original Windows logon session to
+clean up surviving descendants. An inaccessible job keeps its cleanup record.
+
 Force-kill confirmation belongs to the displayed launch. If another client
 starts a replacement, the panel closes the old confirmation and the Hub
 rejects its launch ID. A parent's explicit force kill also drains verified
