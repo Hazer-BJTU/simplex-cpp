@@ -30,9 +30,11 @@ launcher fills managed endpoints when it starts the worker. [Worker settings](wo
 The target accepts one UTF-8 JSON object per invocation. With
 `simplex manage --request-stdin`, write the JSON bytes to stdin and close it.
 `simplex manage --request BASE64` accepts the same object encoded as standard
-padded Base64. The Hub uses stdin when the request and transport arguments
-approach the Windows command-line limit. Remote targets handling these requests
-also need a manager with `--request-stdin` support. All operations require `version: 1`,
+padded Base64. The Hub uses the argument form within the host's transport
+limit (32,767 UTF-16 characters on Windows, 128 KiB per argument on Linux
+x64). For larger requests it checks `simplex manage --help` on the selected
+target before sending JSON on stdin. Upgrade an older target manager if this
+check reports missing stdin support. All operations require `version: 1`,
 `request_id`, `operation`, `allocation_id` and the absolute, normalized
 allocation `directory` on that target. Use the allocation ID and path from the
 managed session record. The directory belongs to one allocation beneath the configured root.

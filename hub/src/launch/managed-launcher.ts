@@ -4,6 +4,8 @@
  * Session supervision switches to it only with durable allocation/lifecycle
  * ownership; legacy launchers remain unchanged until that integration lands.
  */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { executeManagement, managedConfigPath, serializeManagementRequest, targetPaths, validateAllocation } from './management.ts';
 import type {
     AllocationReference, ManagementInvocation, ManagementOperation, ManagementReply,
@@ -143,6 +145,8 @@ function validArgument(value: string): boolean {
     return value.length > 0 && !value.includes('\0');
 }
 
+const execute = promisify(execFile);
+
 /**
  * Low-level launcher adapter. Hub never creates, starts, stops or removes a
  * container; SSH worker exit verification remains a supervisor concern, and
@@ -195,13 +199,20 @@ export class ManagedLauncher {
         const invocation = this.invocation(['manage', '--request', encoded]);
         // Bound even worst-case Windows quoting (doubled backslashes and quotes)
         // in the transport prefix. The Base64 argument needs no escaping.
-        const prefix = [invocation.command, ...invocation.args].join(' ').length - encoded.length;
-        if (2 * prefix + 3 * (invocation.args.length + 1) + encoded.length < 32767) return invocation;
+        const argv = [invocation.command, ...invocation.args];
+        if (process.platform === 'win32') {
+            const prefix = argv.join(' ').length - encoded.length;
+            if (2 * prefix + 3 * argv.length + encoded.length < 32767) return invocation;
+        } else if (argv.every(arg => Buffer.byteLength(arg) < 128 * 1024)) {
+            // Linux x64 permits 128 KiB including NUL per argument. SSH puts
+            // the entire remote command in one argument on the Hub host.
+            return invocation;
+        }
         return this.invocation(['manage', '--request-stdin'], json);
     }
 
     /** Execute one request; callers retain the reference/request identity for reconciliation. */
-    manage(
+    async manage(
         reference: AllocationReference, requestId: string, operation: ManagementOperation, signal?: AbortSignal,
     ): Promise<ManagementReply> {
         const request: ManagementRequest = {
@@ -211,7 +222,21 @@ export class ManagedLauncher {
             allocation_id: reference.allocationId,
             directory: reference.directory,
         };
-        return executeManagement(this.buildManagementInvocation(request), requestId, signal);
+        const invocation = this.buildManagementInvocation(request);
+        if (invocation.stdin !== undefined) {
+            const help = this.invocation(['manage', '--help']);
+            let usage: string;
+            try {
+                ({ stdout: usage } = await execute(help.command, help.args, { cwd: help.cwd,
+                    env: { ...process.env, ...help.env }, windowsHide: true, signal }));
+            } catch {
+                throw new Error('Could not verify target manager stdin support; management request was not sent');
+            }
+            if (!/(?:^|\s)--request-stdin(?=[\s)]|$)/m.test(usage)) {
+                throw new Error('Management request exceeds the command-line limit; upgrade the target manager for --request-stdin support. Request was not sent');
+            }
+        }
+        return executeManagement(invocation, requestId, signal);
     }
 
     /**

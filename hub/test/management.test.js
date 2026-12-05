@@ -157,6 +157,39 @@ test('large sources use UTF-8 stdin through local, SSH and Docker invocations', 
     }
 });
 
+test('a manager receives a mutation once, after checking stdin support only when argv cannot carry it', async t => {
+    const directory = mkdtempSync(join(tmpdir(), 'manage transport '));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const trace = join(directory, 'invocations');
+    const transport = join(directory, 'docker.cjs');
+    writeFileSync(transport, `
+        const fs = require('node:fs');
+        const args = process.argv.slice(2);
+        const flag = args[args.indexOf('manage') + 1];
+        fs.appendFileSync(process.env.TRACE, flag + '\\n');
+        if (flag === '--help') console.log(process.env.USAGE);
+        else {
+            const json = flag === '--request' ? Buffer.from(args.at(-1), 'base64') : fs.readFileSync(0);
+            const { request_id, configuration } = JSON.parse(json);
+            console.log(JSON.stringify({ version: 1, request_id, ok: true, result: { length: configuration.length } }));
+        }`);
+    const manage = (size, usage) => new ManagedLauncher({ ...base, env: { TRACE: trace, USAGE: usage },
+        target: { kind: 'docker', command: process.execPath, args: [transport], container: 'target' } })
+        .manage(reference, request.request_id, { operation: 'prepare', configuration: 'x'.repeat(size) });
+    const calls = () => readFileSync(trace, 'utf8').trim().split('\n');
+    const old = 'Usage: simplex manage --request BASE64';
+    if (process.platform !== 'win32') {
+        assert.equal((await manage(32768, old)).result.length, 32768);
+        assert.deepEqual(calls(), ['--request']);
+    }
+    writeFileSync(trace, '');
+    await assert.rejects(manage(160000, old), /upgrade the target manager.*not sent/i);
+    assert.deepEqual(calls(), ['--help']);
+    writeFileSync(trace, '');
+    assert.equal((await manage(160000, old + ' | --request-stdin')).result.length, 160000);
+    assert.deepEqual(calls(), ['--help', '--request-stdin']);
+});
+
 test('large stdout and stderr are drained concurrently, without exec maxBuffer limits', async () => {
     const result = await executeManagement(child(`
         const { once } = require('node:events');
