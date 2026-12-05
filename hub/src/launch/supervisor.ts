@@ -29,7 +29,7 @@ import { launchWindowsWorker, terminateWindowsProcess, windowsJobStatus, windows
     windowsProcessStamp, windowsProcessStampSync } from './windows-process.ts';
 import type { WindowsWorker } from './windows-process.ts';
 import type { ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync }
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync }
     from 'node:fs';
 import { join } from 'node:path';
 import { LineSplitter, RingBuffer } from '../util/ring.ts';
@@ -134,6 +134,26 @@ function processStartTime(pid: number): string | null {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const after = stat.slice(stat.lastIndexOf(')') + 1).trim();
     return after.split(/\s+/)[19] ?? null;
+}
+
+/** Pre-binding Linux snapshots did not tag the PID with its launch ID. Check
+ * the live foreground command and its exclusive allocation lock in procfs.
+ * A stale PID or a command still waiting to acquire that lock proves nothing. */
+function ownsLegacyLinuxAllocation(pid: unknown, stamp: unknown, sessionId: string, managed: ManagedSessionRecord): boolean {
+    if (process.platform !== 'linux' || typeof pid !== 'number' || processIdentity(pid, stamp) !== 'same') return false;
+    const proc = `/proc/${pid}`;
+    try {
+        const args = readFileSync(`${proc}/cmdline`, 'utf8').split('\0');
+        const config = managedConfigPath(managed.launcher.target, managed.reference.directory);
+        if (args[1] !== '--config' || args[2] !== config || args[3] !== '--session' || args[4] !== sessionId) return false;
+        const lock = join(managed.reference.directory, 'session.lock');
+        const held = new RegExp(`^lock:\\s+\\d+: FLOCK\\s+ADVISORY\\s+WRITE\\s+${pid}\\s`, 'm');
+        return readdirSync(`${proc}/fd`).some(fd => {
+            try {
+                return readlinkSync(`${proc}/fd/${fd}`) === lock && held.test(readFileSync(`${proc}/fdinfo/${fd}`, 'utf8'));
+            } catch { return false; } // Another descriptor may have closed during enumeration.
+        }) && processIdentity(pid, stamp) === 'same';
+    } catch { return false; }
 }
 
 /** A confirmed missing or reused process releases its old identity. */
@@ -1201,11 +1221,20 @@ export class WorkerSupervisor {
             try { managed = readManagedSession(this.config, session.id); }
             catch { return false; }
         }
-        const boundLifecycle = processLifecycle(entry);
+        let boundLifecycle = processLifecycle(entry);
         if (!matchesProcessLifecycle(entry, session.lifecycleId, true)) return false;
         const pending = managed && managedStartUnconfirmed(managed) ? managed : null;
         const localPending = pending?.launcher.target.kind === 'local' ? pending : null;
-        if (localPending && (boundLifecycle !== localPending.lifecycle!.id || session.lifecycleId !== boundLifecycle)) return false;
+        const migrate = localPending && boundLifecycle === undefined;
+        if (localPending) {
+            if (session.lifecycleId !== localPending.lifecycle!.id) return false;
+            if (migrate) {
+                if (localPending.lifecycle!.dispatch !== 'pending' || entry.pid_file !== null
+                    || (entry.state !== PROCESS_STATE.running && entry.state !== PROCESS_STATE.stopping)
+                    || !ownsLegacyLinuxAllocation(entry.pid, entry.pid_start_time, session.id, localPending)) return false;
+                boundLifecycle = session.lifecycleId;
+            } else if (boundLifecycle !== session.lifecycleId) return false;
+        }
         const job = process.platform === 'win32' && (!managed || managed.launcher.target.kind === 'local')
             && typeof entry.windows_job === 'string' && typeof entry.pid === 'number' && entry.pid > 0
             && typeof entry.pid_start_time === 'string' && /^\d+$/.test(entry.pid_start_time) ? entry.windows_job : null;
@@ -1213,6 +1242,7 @@ export class WorkerSupervisor {
         if (terminal && !job && !pending) return false;
         const status = job ? windowsJobStatusSync(entry.pid as number, entry.pid_start_time as string, job) : null;
         const identity = status === 'running' ? 'same' : status === 'retained' ? 'gone' : processIdentity(entry.pid, entry.pid_start_time);
+        if (migrate && identity !== 'same') return false;
         const cleanup = status === 'retained' || (status === 'unknown' && (identity === 'gone' || (terminal && identity === 'unknown')));
         const unconfirmed = status === 'unknown' && !terminal && identity === 'unknown';
         if (localPending && identity === 'gone') {
@@ -1264,6 +1294,12 @@ export class WorkerSupervisor {
         try { record.stopPolicy = sessionLaunch(this.config, session.id)?.config.worker ?? this.config.worker; }
         catch { this.log.warn(`session ${session.id}: cannot read saved stop policy; using Hub defaults`); }
         record.stopRequested = !cleanup && entry.state === PROCESS_STATE.stopping;
+        if (migrate && localPending) {
+            const binding = processDocument(record);
+            if (!binding) return false;
+            try { bindManagedProcess(this.config, session.id, localPending, binding); }
+            catch { this.log.warn(`session ${session.id}: could not bind the verified legacy worker`); return false; }
+        }
         // The exit of a process this hub did not spawn can only be observed by
         // polling; it is rare and cheap enough to justify keeping the panel
         // honest about a worker that dies while the hub is running.
@@ -1310,7 +1346,9 @@ export class WorkerSupervisor {
         session.lifecycleId = managed.lifecycle!.id;
         // A matching local process was already adopted above. It remains
         // supervised and can reconnect normally; pending means running here.
-        if (session.process && managed.launcher.target.kind === 'local' && this.isRunning(session)) return resumeStop;
+        if (session.process && managed.launcher.target.kind === 'local' && this.isRunning(session)) {
+            return resumeStop || (session.process as ProcessRecord).stopRequested;
+        }
         session.closing = true;
         if (!session.process && managed.launcher.target.kind !== 'local') {
             const invocation = new ManagedLauncher(managed.launcher).buildWorkerInvocation(

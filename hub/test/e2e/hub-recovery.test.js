@@ -173,6 +173,55 @@ async function openOldConfirmations(t, d, lifecycleId) {
 }
 
 describe('Hub crash recovery', { skip: e2eSkip }, () => {
+    it('upgrades an untagged Linux SQLite snapshot and stops the same worker',
+        { skip: process.platform !== 'linux', timeout: 60000 }, async t => {
+            const previousCli = process.env.SIMPLEX_E2E_PREVIOUS_HUB_CLI;
+            const d = await recoveryDeployment(t, 'sqlite', { initialCli: previousCli });
+            const original = await d.start();
+            const workerId = (await d.request(d.route)).session.identity.worker_id;
+            await d.crash();
+            const snapshot = d.snapshot(), journal = JSON.parse(readFileSync(d.allocation, 'utf8'));
+            const row = snapshot.sessions.find(s => s.id === 'test');
+            if (previousCli) {
+                assert.equal(row.process.lifecycle_id, undefined);
+                assert.equal(journal.lifecycle.process, undefined);
+            } else {
+                // Reproduce the previous Hub's two documents in ordinary CI.
+                delete row.process.lifecycle_id;
+                delete journal.lifecycle.process;
+                writeFileSync(d.registry, JSON.stringify(snapshot));
+                writeFileSync(d.allocation, JSON.stringify(journal));
+            }
+            assert.equal(row.lifecycle_id, journal.lifecycle.id);
+            // A live PID and matching creation stamp alone do not bind a
+            // foreground worker to this allocation, even with a valid snapshot.
+            const unrelated = structuredClone(snapshot);
+            Object.assign(unrelated.sessions.find(s => s.id === 'test').process,
+                { pid: process.pid, pid_start_time: readProcessStartTime(process.pid) });
+            writeFileSync(d.registry, JSON.stringify(unrelated));
+            await d.boot();
+            await until(async () => (await d.request(d.route)).session.connected, { timeout: 30000 });
+            assert.equal((await d.request(d.route)).session.process, null);
+            assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.process, undefined);
+            await d.crash();
+            writeFileSync(d.registry, JSON.stringify(snapshot));
+            await d.boot();
+            const live = await until(async () => {
+                const { session } = await d.request(d.route);
+                return session.connected && session.identity.state === 'live' && session;
+            }, { timeout: 30000 });
+            assert.equal(live.identity.worker_id, workerId);
+            assert.equal(live.process?.pid, original.pid);
+            const binding = JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.process;
+            assert.equal(binding.pid_start_time, original.pid_start_time);
+            assert.equal(binding.lifecycle_id, row.lifecycle_id);
+            assert.equal((await d.request(d.route + '/stop', 'POST')).how, 'shutdown-signal');
+            assert.equal(JSON.parse(readFileSync(d.allocation, 'utf8')).lifecycle.dispatch, 'completed');
+            const next = await d.start();
+            assert.notEqual(next.lifecycle_id, binding.lifecycle_id);
+            assert.equal((await d.request(d.route + '/stop', 'POST')).ok, true);
+            assert.equal((await d.request(d.route + '/snapshot')).backend, 'sqlite');
+        });
     it('rejects old force-kill confirmations on REST and WebSocket while the replacement worker responds', async t => {
         const d = await recoveryDeployment(t, 'sqlite');
         const previous = await d.start();

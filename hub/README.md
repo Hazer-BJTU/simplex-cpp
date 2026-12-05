@@ -509,9 +509,27 @@ start time or Windows creation FILETIME). A managed local launch records its
 PID and creation stamp together with the launch ID in the allocation journal.
 This binding survives a crash before the Hub saves its session snapshot. Only
 evidence from the same launch can settle a pending dispatch. An older journal
-without a binding needs a matching tagged process snapshot (the job UUID also
-identifies a launch in older Windows snapshots). Missing or conflicting
-evidence leaves the dispatch pending.
+without a binding can use a matching tagged process snapshot (the job UUID
+also identifies a launch in older Windows snapshots). When upgrading from
+v1.3.8 on Linux, the Hub can bind an untagged live worker after verifying its
+process start time, command-line session and configuration, and exclusive
+allocation lock through `/proc`. Missing or conflicting evidence leaves the
+dispatch pending.
+
+To recover an ambiguous **local Linux** launch while retaining its SQLite
+history, stop the Hub and verify that every process from the old launch has
+exited and no launcher can still dispatch it. One way to establish this is
+to disable automatic Hub and worker startup and reboot the worker host.
+With the Hub still offline, back up its `hub.json` and the session's
+`sessions/<id>/allocation.json`. Check that the allocation has a local
+target, no bound process, and a pending lifecycle matching the session's
+`lifecycle_id`. Send a `capture_startup` request through `simplex manage`
+with the recorded allocation ID, directory, lifecycle ID and expected
+revision to confirm exclusive access. After it succeeds, set only
+`lifecycle.dispatch` in the Hub's allocation record to `completed` and set
+that session's `process` in `hub.json` to `null`. Restart the Hub and start
+the same session. Its allocation and SQLite data stay in place. See the
+[management command examples](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/reference/cli.md#manage-worker-storage).
 
 The panel composer always sends messages; it has no command mode or Alt+Enter
 switch. During an active run, **Send** becomes **Cancel run** and preserves the
