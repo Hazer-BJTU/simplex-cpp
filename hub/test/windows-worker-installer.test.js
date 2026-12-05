@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile, copyFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
@@ -269,11 +269,15 @@ test('Windows user PATH deduplicates verified directories and preserves unresolv
     const home = await scratch(t);
     const bin = join(home, 'Worker', 'bin');
     await mkdir(bin, { recursive: true });
-    const alias = join(home, 'worker', 'bin');
+    // The drive or share identifies the same volume even when TEMP itself
+    // distinguishes case in its child names.
+    const { root } = parse(bin);
+    const volume = root === root.toUpperCase() ? root.toLowerCase() : root.toUpperCase();
+    const alias = volume + bin.slice(root.length);
     const rest = '%SystemRoot%;C:\\two';
     assert.equal(await updatedPath(`${bin};${alias}\\;${rest}`, bin), `${bin};${rest}`);
-    await rm(join(home, 'Worker'), { recursive: true });
-    assert.equal(await updatedPath(`${alias};${rest}`, bin), `${bin};${alias};${rest}`);
+    const missing = join(home, 'Missing', 'bin'), other = join(home, 'missing', 'bin');
+    assert.equal(await updatedPath(`${other};${rest}`, missing), `${missing};${other};${rest}`);
 });
 
 test('Windows user PATH preserves both case-sensitive directories', { skip: !windows }, async t => {
@@ -283,7 +287,11 @@ test('Windows user PATH preserves both case-sensitive directories', { skip: !win
     const first = join(root, 'Foo', 'bin'), second = join(root, 'foo', 'bin');
     await mkdir(first, { recursive: true });
     await mkdir(second, { recursive: true });
-    assert.notEqual((await stat(first, { bigint: true })).ino, (await stat(second, { bigint: true })).ino);
+    // fsutil can exit with zero even when the account cannot enable the flag.
+    // Check the two fixture identities before exercising the installer.
+    if ((await stat(first, { bigint: true })).ino === (await stat(second, { bigint: true })).ino) {
+        return t.skip('this scratch directory resolves both case variants to the same directory');
+    }
     assert.equal(await updatedPath(`${first};%SystemRoot%;${second}`, second), `${second};${first};%SystemRoot%`);
 });
 
