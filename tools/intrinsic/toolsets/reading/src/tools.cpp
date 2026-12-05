@@ -3,6 +3,7 @@
 #include "tools/intrinsic/tool_result.hpp"
 #include "textedit/read.hpp"
 #include "textedit/utf8_probe.hpp"
+#include "textformat/path.hpp"
 
 #include <format>
 #include <limits>
@@ -85,25 +86,26 @@ boost::asio::awaitable<model_io::Content> ReadTextTool::invoke(
             [path, mode, format, start, count, file_limit, output_limit](std::stop_token stop) {
                 ToolResult output;
                 output.field("path", path);
+                const auto file = textformat::path_from_utf8(path);
                 textedit::BoundedReadResult selected;
                 if (mode == "lines") {
                     const auto layout = format == "line_index" ? textedit::LineReadFormat::LineIndex
                         : format == "byte_range" ? textedit::LineReadFormat::ByteRange
                         : textedit::LineReadFormat::Plain;
                     auto lines = textedit::read_file_lines_bounded(
-                        path, start, count, layout, output_limit, file_limit, stop);
+                        file, start, count, layout, output_limit, file_limit, stop);
                     output.field("lines_read", lines.lines_read);
                     selected = std::move(lines);
                 } else {
                     const auto layout = format == "hex_escaped" ? textedit::ByteReadFormat::HexEscaped
                         : textedit::ByteReadFormat::Plain;
                     selected = textedit::read_file_bytes_bounded(
-                        path, start, count, layout, output_limit, file_limit, stop);
+                        file, start, count, layout, output_limit, file_limit, stop);
                 }
 
                 // Probe separately: this is advisory evidence, never a read precondition
                 // or a guarantee that a concurrently changing file matches the selection.
-                const auto probe = textedit::probe_utf8_file(path);
+                const auto probe = textedit::probe_utf8_file(file);
                 std::vector<std::string> hints;
                 if (probe.likelihood == textedit::Utf8TextLikelihood::Unlikely) {
                     hints.emplace_back("File may not be UTF-8 text; use bytes with hex_escaped for exact bytes.");

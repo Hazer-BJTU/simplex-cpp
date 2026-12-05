@@ -47,6 +47,10 @@ if(WIN32)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_managed_worker_lifecycle.py"
                 "$<TARGET_FILE:simplex>")
         set_tests_properties(windows_managed_worker_lifecycle PROPERTIES TIMEOUT 120)
+        add_test(NAME windows_unicode_file_tools
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_unicode_file_tools.py"
+                "$<TARGET_FILE:simplex>")
+        set_tests_properties(windows_unicode_file_tools PROPERTIES TIMEOUT 60)
     endif()
 else()
     configure_file(

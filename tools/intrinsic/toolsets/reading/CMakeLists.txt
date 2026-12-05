@@ -4,7 +4,7 @@ add_library(tools_intrinsic_reading SHARED
 target_include_directories(tools_intrinsic_reading PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(tools_intrinsic_reading PUBLIC tools_intrinsic)
-target_link_libraries(tools_intrinsic_reading PRIVATE textedit_lib)
+target_link_libraries(tools_intrinsic_reading PRIVATE textedit_lib textformat_iface)
 target_compile_definitions(tools_intrinsic_reading PRIVATE
     SIMPLEX_READING_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schemas")
 target_compile_options(tools_intrinsic_reading PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")

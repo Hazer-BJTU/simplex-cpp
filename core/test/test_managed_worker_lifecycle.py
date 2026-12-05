@@ -1,5 +1,4 @@
 """Run a managed worker twice and inspect the model conversation across restart."""
-from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -7,30 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from worker_lifecycle_fixture import manage_request, worker_services, worker_test_environment
-
-
-@contextmanager
-def running_worker(launcher, config_path, session, cwd, peers, env):
-    with tempfile.TemporaryFile() as log:
-        process = subprocess.Popen(
-            [launcher, "run", "--session", session, "--config", config_path],
-            cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
-        )
-        try:
-            peer = peers.get(timeout=15)
-            ready = peer.wait("ready")
-            assert ready["session_id"] == session and ready["worker_id"], ready
-            yield peer, ready["worker_id"]
-            peer.stop()
-            assert process.wait(timeout=10) == 0, process.returncode
-        except BaseException:
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=10)
-            log.seek(0)
-            print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
-            raise
+from worker_lifecycle_fixture import manage_request, running_worker, worker_services, worker_test_environment
 
 
 launcher = Path(sys.argv[1]).resolve(strict=True)

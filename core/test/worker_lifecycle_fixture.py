@@ -10,6 +10,8 @@ import re
 import socketserver
 import struct
 import subprocess
+import sys
+import tempfile
 import threading
 
 
@@ -30,6 +32,29 @@ def manage_request(launcher, request, expected_error=None, *, cwd, env=None):
     else:
         assert reply['ok'], reply
         return reply['result']
+
+
+@contextmanager
+def running_worker(launcher, config_path, session, cwd, peers, env):
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(
+            [launcher, "run", "--session", session, "--config", config_path],
+            cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
+        )
+        try:
+            peer = peers.get(timeout=15)
+            ready = peer.wait("ready")
+            assert ready["session_id"] == session and ready["worker_id"], ready
+            yield peer, ready["worker_id"]
+            peer.stop()
+            assert process.wait(timeout=10) == 0, process.returncode
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            log.seek(0)
+            print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
+            raise
 
 
 def exact(sock, size):
@@ -147,7 +172,11 @@ class Provider(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.server.observe_request is not None:
             self.server.observe_request(request)
-        if request['messages'][-1]['role'] == 'tool':
+        last = request['messages'][-1]
+        if last['role'] == 'user' and isinstance(last['content'], list) and any(
+                part.get('type') == 'image_url' for part in last['content']):
+            delta, finish = {'role': 'assistant', 'content': 'fixture image received'}, 'stop'
+        elif last['role'] == 'tool':
             delta, finish = {'role': 'assistant', 'content': 'done'}, 'stop'
         else:
             content = next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user')
