@@ -19,6 +19,10 @@ public static class SimplexWorkerInstaller {
     static extern bool CreateDirectory(string path, IntPtr security);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out uint flags, uint size);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileId { public ulong Volume, Low, High; }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileId id, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref uint flags, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -142,6 +146,20 @@ public static class SimplexWorkerInstaller {
         }
     }
 
+    static bool SameBin(string entry, string bin) {
+        var path = entry.Trim('"').TrimEnd('\\', '/').Replace('/', '\\');
+        if (String.Equals(path, bin, StringComparison.Ordinal)) return true;
+        if (!String.Equals(path, bin, StringComparison.OrdinalIgnoreCase)) return false;
+        using (var first = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        using (var second = CreateFile(bin, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            FileId a, b;
+            return !first.IsInvalid && !second.IsInvalid
+                && GetFileInformationByHandleEx(first, 18 /* FileIdInfo */, out a, 24)
+                && GetFileInformationByHandleEx(second, 18, out b, 24)
+                && (a.Low != 0 || a.High != 0) && a.Volume == b.Volume && a.Low == b.Low && a.High == b.High;
+        }
+    }
+
     // Retain other PATH entries and REG_EXPAND_SZ expressions byte-for-byte.
     // Read the user's value, never the process's merged system and user PATH.
     public static string UserPathWithBin(string text, RegistryValueKind kind, string bin) {
@@ -153,8 +171,7 @@ public static class SimplexWorkerInstaller {
         var entries = new List<string> { bin };
         if (text.Length != 0) foreach (string entry in text.Split(';')) {
             var value = kind == RegistryValueKind.ExpandString ? Environment.ExpandEnvironmentVariables(entry) : entry;
-            if (!String.Equals(value.Trim('"').TrimEnd('\\', '/').Replace('/', '\\'), bin, StringComparison.OrdinalIgnoreCase))
-                entries.Add(entry);
+            if (!SameBin(value, bin)) entries.Add(entry);
         }
         return String.Join(";", entries);
     }

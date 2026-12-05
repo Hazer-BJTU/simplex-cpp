@@ -13,7 +13,7 @@ import { validateArchive } from '../src/install/archive.ts';
 import { acquireLock } from '../src/install/files.ts';
 import { validatePlatform } from '../src/install/host.ts';
 import { destinationPath, InstallationTransaction } from '../src/install/transaction.ts';
-import { windowsPathComponent } from '../src/install/windows.ts';
+import { powershellQuote, windowsPathComponent } from '../src/install/windows.ts';
 import { windowsPowerShell } from '../src/windows-shell.ts';
 
 const execute = promisify(execFile);
@@ -252,15 +252,47 @@ test('the Windows CLI preserves a later installation and the interrupted backup 
         finally { await tx.close(); }
     });
 
-test('Windows user PATH retains registry expressions and unrelated entries', { skip: !windows }, async () => {
+async function updatedPath(text, bin) {
     const script = `$ErrorActionPreference='Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:SIMPLEX_TEST_HELPER))
-[SimplexWorkerInstaller]::UserPathWithBin('C:\\one;%SystemRoot%;c:\\worker\\bin\\;C:\\two;C:\\worker\\bin',
-    [Microsoft.Win32.RegistryValueKind]::ExpandString,'C:\\worker\\bin')`;
+[SimplexWorkerInstaller]::UserPathWithBin($env:SIMPLEX_TEST_PATH,
+    [Microsoft.Win32.RegistryValueKind]::ExpandString,$env:SIMPLEX_TEST_BIN)`;
     const { stdout } = await execute(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], {
-        env: { ...process.env, SIMPLEX_TEST_HELPER: resolve(import.meta.dirname, '../src/install/windows-installer.cs') }, windowsHide: true,
+        env: { ...process.env, SIMPLEX_TEST_HELPER: resolve(import.meta.dirname, '../src/install/windows-installer.cs'),
+            SIMPLEX_TEST_PATH: text, SIMPLEX_TEST_BIN: bin }, windowsHide: true,
     });
-    assert.equal(stdout.trim(), 'C:\\worker\\bin;C:\\one;%SystemRoot%;C:\\two');
+    return stdout.trimEnd();
+}
+
+test('Windows user PATH deduplicates verified directories and preserves unresolved entries', { skip: !windows }, async t => {
+    const home = await scratch(t);
+    const bin = join(home, 'Worker', 'bin');
+    await mkdir(bin, { recursive: true });
+    const alias = join(home, 'worker', 'bin');
+    const rest = '%SystemRoot%;C:\\two';
+    assert.equal(await updatedPath(`${bin};${alias}\\;${rest}`, bin), `${bin};${rest}`);
+    await rm(join(home, 'Worker'), { recursive: true });
+    assert.equal(await updatedPath(`${alias};${rest}`, bin), `${bin};${alias};${rest}`);
+});
+
+test('Windows user PATH preserves both case-sensitive directories', { skip: !windows }, async t => {
+    const root = await scratch(t);
+    try { await execute('fsutil.exe', ['file', 'setCaseSensitiveInfo', root, 'enable'], { windowsHide: true }); }
+    catch { return t.skip('per-directory case sensitivity is unavailable on this volume or account'); }
+    const first = join(root, 'Foo', 'bin'), second = join(root, 'foo', 'bin');
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    assert.notEqual((await stat(first, { bigint: true })).ino, (await stat(second, { bigint: true })).ino);
+    assert.equal(await updatedPath(`${first};%SystemRoot%;${second}`, second), `${second};${first};%SystemRoot%`);
+});
+
+test('PowerShell can run the printed installation commands with every single quote spelling', { skip: !windows }, async () => {
+    const path = "D:\\O’Brien's ‘tools‚‛";
+    const script = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n' + powershellQuote(path);
+    const { stdout } = await execute(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true });
+    assert.equal(stdout.trimEnd(), path);
 });
 
 test('installed CLI verifies a Windows archive before replacing the working installation',

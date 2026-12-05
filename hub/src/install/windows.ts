@@ -57,7 +57,7 @@ export function windowsDestination(input: string): string {
 }
 
 export function powershellQuote(value: string): string {
-    return "'" + value.replaceAll("'", "''") + "'";
+    return "'" + value.replace(/['\u2018-\u201b]/g, quote => "'" + quote) + "'";
 }
 
 export function windowsPathCommand(directory: string): string {
