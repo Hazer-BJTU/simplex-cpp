@@ -7,7 +7,7 @@ $inputs = $PSScriptRoot
 $node = Join-Path $inputs 'node.exe'
 $scratchParent = if ($IsolatedContainer) { [Environment]::GetFolderPath('UserProfile') } else { [IO.Path]::GetTempPath() }
 $scratch = Join-Path $scratchParent ('sx-' + [Guid]::NewGuid().ToString('N').Substring(0,16))
-$consumer = Join-Path $scratch 'consumer'
+$consumer = Join-Path $scratch ('O' + [char]0x2019 + 'Brien')
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Copy-Item -LiteralPath (Join-Path $inputs 'consumer') -Destination $consumer -Recurse
 Copy-Item -LiteralPath (Join-Path $inputs 'hub.tgz') -Destination $scratch

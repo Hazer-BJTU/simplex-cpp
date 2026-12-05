@@ -13,7 +13,7 @@ import type { LauncherInvocation } from './invocation.ts';
 
 const execute = promisify(execFile);
 const jobSource = fileURLToPath(new URL('./windows-job.cs', import.meta.url));
-const loadJob = "Add-Type -TypeDefinition ([IO.File]::ReadAllText('" + jobSource.replaceAll("'", "''") + "'))\n";
+const loadJob = 'Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:SIMPLEX_JOB_HELPER))\n';
 const input = "$r = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8).ReadToEnd() | ConvertFrom-Json\n";
 const runWorker = input + loadJob + 'exit [SimplexWorkerJob]::Run($r.job,$r.channel,$r.file,$r.arguments,$r.cwd,[string[]]$r.environment)';
 // Windows PowerShell exits without running its command under DETACHED_PROCESS.
@@ -80,7 +80,7 @@ export async function launchWindowsWorker(invocation: LauncherInvocation, job: s
         // A job may outlive the root. Its supervisors must release the worker
         // directory before the manager can retire or replace that allocation.
         owner = spawn(process.execPath, ['-e', startOwner, systemShell, ...args(runWorker)], { cwd: dirname(systemShell),
-            env: ownerEnv, detached: true, windowsHide: true,
+            env: { ...ownerEnv, SIMPLEX_JOB_HELPER: jobSource }, detached: true, windowsHide: true,
             stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (error) { server.close(); throw error; }
     const child = owner;
@@ -161,7 +161,8 @@ function jobCall(pid: number, expected: string, job: string, terminate: boolean)
     const script = loadJob + '[SimplexWorkerJob]::InspectOrStop($env:SIMPLEX_JOB,$env:SIMPLEX_INSPECT_PID,$env:SIMPLEX_EXPECTED_START,'
         + (terminate ? '$true)' : '$false)');
     const call = options(pid, expected);
-    return { args: args(script), options: { ...call, timeout: 12000, env: { ...call.env, SIMPLEX_JOB: job } } };
+    return { args: args(script), options: { ...call, timeout: 12000,
+        env: { ...call.env, SIMPLEX_JOB: job, SIMPLEX_JOB_HELPER: jobSource } } };
 }
 
 function jobStatus(output: string): JobStatus {
