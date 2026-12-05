@@ -31,7 +31,7 @@ import type { WindowsWorker } from './windows-process.ts';
 import type { ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync }
     from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { LineSplitter, RingBuffer } from '../util/ring.ts';
 import type { SplitLine } from '../util/ring.ts';
 import { logPreview } from '../util/log-preview.ts';
@@ -136,6 +136,21 @@ function processStartTime(pid: number): string | null {
     return after.split(/\s+/)[19] ?? null;
 }
 
+/** Match the foreground command recorded by Linux for a managed worker.
+ * The portable package explicitly execs its loader (docker/musl-worker-launcher.sh). */
+export function matchesLinuxWorkerCommand(proc: string, config: string, sessionId: string): boolean {
+    let argv = readFileSync(`${proc}/cmdline`, 'utf8').split('\0');
+    if (argv[1] === '--library-path') {
+        const loader = readlinkSync(`${proc}/exe`);
+        const root = dirname(dirname(loader));
+        const lib = join(root, 'lib');
+        if (!isAbsolute(loader) || loader !== join(lib, 'ld-musl-x86_64.so.1') || argv[0] !== loader
+            || argv[2] !== lib || argv[3] !== join(root, 'bin', 'simplex_worker.bin')) return false;
+        argv = argv.slice(3); // The worker ELF is argv[0] for the following checks.
+    }
+    return argv[1] === '--config' && argv[2] === config && argv[3] === '--session' && argv[4] === sessionId;
+}
+
 /** Pre-binding Linux snapshots did not tag the PID with its launch ID. Check
  * the live foreground command and its exclusive allocation lock in procfs.
  * A stale PID or a command still waiting to acquire that lock proves nothing. */
@@ -143,9 +158,8 @@ function ownsLegacyLinuxAllocation(pid: unknown, stamp: unknown, sessionId: stri
     if (process.platform !== 'linux' || typeof pid !== 'number' || processIdentity(pid, stamp) !== 'same') return false;
     const proc = `/proc/${pid}`;
     try {
-        const args = readFileSync(`${proc}/cmdline`, 'utf8').split('\0');
         const config = managedConfigPath(managed.launcher.target, managed.reference.directory);
-        if (args[1] !== '--config' || args[2] !== config || args[3] !== '--session' || args[4] !== sessionId) return false;
+        if (!matchesLinuxWorkerCommand(proc, config, sessionId)) return false;
         const lock = join(managed.reference.directory, 'session.lock');
         const held = new RegExp(`^lock:\\s+\\d+: FLOCK\\s+ADVISORY\\s+WRITE\\s+${pid}\\s`, 'm');
         return readdirSync(`${proc}/fd`).some(fd => {
