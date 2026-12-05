@@ -52,6 +52,7 @@ import type { Session, SessionRegistry } from '../state/registry.ts';
 import type { HubState, PersistableSession } from '../state/persist.ts';
 import type { TranscriptStore } from '../state/transcript.ts';
 import type { WorkerSupervisor } from '../launch/supervisor.ts';
+import { SessionBusyError } from '../launch/supervisor.ts';
 import type { WorkerConnection, ForwardedEnvelope } from '../worker/connection.ts';
 import type { PendingConfirmation } from '../worker/confirmation.ts';
 import { checkEnvelope } from '../../shared/guards.ts';
@@ -61,6 +62,7 @@ import type {
     ConfirmationOutcome,
     HubMessage,
     HubMetadata,
+    PanelMessage,
     SessionDescription,
     SessionSpec,
     WorkerEnvelope,
@@ -332,7 +334,10 @@ export function createPanelApi({
 
     /** One description for panel consumers, including its pending questions. */
     function describeForPanel(session: Session): SessionDescription {
-        return { ...session.describe(), pending_questions: questions.count(session.id) };
+        const description = session.describe();
+        if (session.kind === 'ordinary' && (!session.process || ['exited', 'failed'].includes(session.process.state))
+            && supervisor.hasChildJobs?.(session)) description.child_job_cleanup_pending = true;
+        return { ...description, pending_questions: questions.count(session.id) };
     }
 
     /** Publish the current pending-question set for one session. */
@@ -379,10 +384,10 @@ export function createPanelApi({
 
     /** Delete restorable history before forgetting an inactive session ID. */
     async function removeSession(session: Session): Promise<void> {
-        questions.cancel(session.id, 'session_removed');
         // For managed sessions, target cleanup must succeed before forgetting
         // the Hub-local reference. Failures retain retryable cleanup intent.
         await supervisor.removeStorage(session, () => {
+            questions.cancel(session.id, 'session_removed');
             transcripts.remove(session.id);
             rmSync(sessionDir(config, session.id), { recursive: true, force: true });
             for (const client of clients) {
@@ -479,6 +484,7 @@ export function createPanelApi({
             broadcastToSession(session.id, {
                 type: 'process',
                 session: session.id,
+                ...(session.lifecycleId ? { lifecycle_id: session.lifecycleId } : {}),
                 process: session.process?.describe() ?? null,
             });
             broadcastSession(session);
@@ -691,23 +697,22 @@ export function createPanelApi({
     /** Apply a worker action requested by the panel. */
     async function workerAction(
         session: Session,
-        action: string,
-        spec: unknown,
+        message: Extract<PanelMessage, { type: 'worker' }>,
     ): Promise<{ ok: boolean; error?: string | undefined; [field: string]: unknown }> {
         // Spread into a fresh literal: the supervisor's named result types are
         // what the panel receives verbatim, and this is the point where they
         // become an opaque `result` field on the wire.
+        const action = message.action;
         switch (action) {
             case 'start':
-                return { ...(await supervisor.start(session, spec)) };
+                return { ...(await supervisor.start(session, message.spec)) };
             case 'stop':
                 return { ...(await supervisor.stop(session)) };
             case 'restart':
-                return { ...(await supervisor.restart(session, spec)) };
+                return { ...(await supervisor.restart(session, message.spec)) };
             case 'force-kill':
-                return { ...(await supervisor.forceKill(session)) };
-            default:
-                return { ok: false, error: `unknown worker action "${action}"` };
+                return { ...(await supervisor.forceKill(session, message.lifecycle_id)) };
+            default: return { ok: false, error: `unknown worker action "${action}"` };
         }
     }
 
@@ -831,16 +836,11 @@ export function createPanelApi({
         'DELETE /api/sessions/:id': async ({ res, params }) => {
             const session = requireSession(res, params.id as string);
             if (!session) return;
-            if (supervisor.deletionBusy(session)) {
-                sendError(res, 409, 'session_busy',
-                    'stop the worker, disconnect it, and finish descendant cleanup before deleting the session');
-                return;
-            }
             try {
                 await removeSession(session);
             } catch (error) {
-                sendError(res, 500, 'session_delete_failed',
-                    error instanceof Error ? error.message : String(error));
+                if (error instanceof SessionBusyError) sendError(res, 409, 'session_busy', error.message);
+                else sendError(res, 500, 'session_delete_failed', error instanceof Error ? error.message : String(error));
                 return;
             }
             sendJson(res, 200, { removed: session.id } satisfies RemovedResponse);
@@ -875,10 +875,16 @@ export function createPanelApi({
             sendJson(res, result.ok ? 200 : 409, result satisfies SupervisorResult);
         },
 
-        'POST /api/sessions/:id/force-kill': async ({ res, params }) => {
+        'POST /api/sessions/:id/force-kill': async ({ req, res, params }) => {
             const session = requireSession(res, params.id as string);
             if (!session) return;
-            const result = await supervisor.forceKill(session);
+            const body = await readJsonBody(req, 4096);
+            const result = await supervisor.forceKill(session, body && typeof body === 'object' && 'lifecycle_id' in body
+                ? body.lifecycle_id : undefined);
+            if ('code' in result && result.code) {
+                sendError(res, result.code === 'stale_lifecycle' ? 409 : 400, result.code, result.error);
+                return;
+            }
             persist();
             broadcastSession(session);
             sendJson(res, 200, result satisfies SupervisorResult);
@@ -1061,19 +1067,11 @@ export function createPanelApi({
                 return;
             }
             case 'delete_session': {
-                if (supervisor.deletionBusy(target)) {
-                    send(client, {
-                        type: 'error', error: 'session_busy',
-                        message: 'stop the worker, disconnect it, and finish descendant cleanup before deleting the session',
-                        request: message,
-                    });
-                    return;
-                }
                 try {
                     await removeSession(target);
                 } catch (error) {
                     send(client, {
-                        type: 'error', error: 'session_delete_failed',
+                        type: 'error', error: error instanceof SessionBusyError ? 'session_busy' : 'session_delete_failed',
                         message: error instanceof Error ? error.message : String(error),
                         request: message,
                     });
@@ -1083,7 +1081,7 @@ export function createPanelApi({
                 return;
             }
             case 'worker': {
-                const result = await workerAction(target, message.action, message.spec);
+                const result = await workerAction(target, message);
                 persist();
                 broadcastSession(target);
                 if (result.ok) {

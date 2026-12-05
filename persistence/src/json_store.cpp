@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "persistence/store.hpp"
 
 #include "fileio/atomic_write.hpp"
@@ -86,7 +87,7 @@ public:
     ArchiveRef reserve_archive(const CompactAttempt& attempt) override {
         return map_failures([&] {
             const auto directory = json_archive::plan_directory(archive_root(), attempt.run_id);
-            return ArchiveRef{session_, directory.filename().string(), Backend::Json,
+            return ArchiveRef{session_, textformat::diagnostic_path(directory.filename()), Backend::Json,
                 ArchiveKind::JsonState, directory / json_archive::state_file};
         });
     }
@@ -199,7 +200,7 @@ private:
             || directory.parent_path() != archive_root()) {
             throw std::invalid_argument("archive reference is not a JSON compact archive");
         }
-        if (archive.archive_id != directory.filename().string()
+        if (archive.archive_id != textformat::diagnostic_path(directory.filename())
             || !json_archive::is_archive_name(archive.archive_id)) {
             throw std::invalid_argument("archive reference has an invalid identity");
         }

@@ -1,8 +1,12 @@
+#include "schema_scratch.hpp"
 #include <boost/test/unit_test.hpp>
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/beast.hpp>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -399,25 +403,13 @@ BOOST_AUTO_TEST_CASE(subagent_calls_capture_fresh_identity_and_use_distinct_rpc_
 BOOST_AUTO_TEST_CASE(subagent_declaration_failure_preserves_plan_and_reports_partial_group)
 {
     const auto source = hub_remote_call::schema_directory();
-    const auto root = std::filesystem::temp_directory_path()
-        / ("simplex-subagent-schemas-" + boost::uuids::to_string(boost::uuids::random_generator()()));
-    std::filesystem::create_directory(root);
-    struct Restore {
-        std::filesystem::path root;
-        std::optional<std::string> previous;
-        ~Restore() {
-            if (previous) setenv("SIMPLEX_HUB_REMOTE_CALL_SCHEMA_DIR", previous->c_str(), 1);
-            else unsetenv("SIMPLEX_HUB_REMOTE_CALL_SCHEMA_DIR");
-            std::filesystem::remove_all(root);
-        }
-    } restore{root, std::nullopt};
-    if (const auto value = std::getenv("SIMPLEX_HUB_REMOTE_CALL_SCHEMA_DIR")) restore.previous = value;
+    extension_test::SchemaScratch scratch("SIMPLEX_HUB_REMOTE_CALL_SCHEMA_DIR");
+    const auto& root = scratch.root;
     for (const auto& file : std::filesystem::directory_iterator(source)) {
         std::filesystem::copy_file(file.path(), root / file.path().filename());
     }
     std::filesystem::remove(root / "subagent_fork.yaml");
     std::ofstream(root / "subagent_send.yaml") << "[invalid declaration";
-    setenv("SIMPLEX_HUB_REMOTE_CALL_SCHEMA_DIR", root.c_str(), 1);
     HubRemoteCallToolSet set(endpoint_for(), std::chrono::milliseconds(100), identity);
     BOOST_TEST(set.tool_count() == 3u);
     BOOST_TEST(set.capability_groups().at(0).registered.size() == 1u);
@@ -469,11 +461,15 @@ BOOST_AUTO_TEST_CASE(receive_export_streams_and_never_overwrites) {
         {make(first, 0, total), make(second, first.size(), total)});
     BOOST_TEST(result.raw.find("Latest saved snapshot") != std::string::npos);
     BOOST_TEST(result.raw.find("正文") == std::string::npos);
-    std::ifstream input(path);
-    BOOST_TEST(std::string(std::istreambuf_iterator<char>(input), {}) == first + second);
+    {
+        std::ifstream input(path, std::ios::binary);
+        BOOST_TEST(std::string(std::istreambuf_iterator<char>(input), {}) == first + second);
+    }
     BOOST_CHECK_THROW(call("subagent_receive", args, make("new", 0, 3)), tools::InvokeException);
-    std::ifstream original(path);
-    BOOST_TEST(std::string(std::istreambuf_iterator<char>(original), {}) == first + second);
+    {
+        std::ifstream original(path, std::ios::binary);
+        BOOST_TEST(std::string(std::istreambuf_iterator<char>(original), {}) == first + second);
+    }
     std::filesystem::remove(path);
     auto bad = make("partial", 0, 7);
     bad["export"]["next"] = 8;
@@ -484,7 +480,17 @@ BOOST_AUTO_TEST_CASE(receive_export_streams_and_never_overwrites) {
     BOOST_CHECK_THROW(call("subagent_receive", args, {}, {}, false, false, "",
         {make(first, 0, total), changed}), tools::InvokeException);
     BOOST_TEST(std::filesystem::is_empty(root));
-    std::filesystem::create_symlink(root / "absent", path);
+    std::error_code link_error;
+    std::filesystem::create_symlink(root / "absent", path, link_error);
+#ifdef _WIN32
+    // Without symbolic-link privilege, verify exclusive publication against
+    // an existing directory entry as well as the regular file checked above.
+    if (link_error == std::error_code(ERROR_PRIVILEGE_NOT_HELD, std::system_category())) {
+        std::filesystem::create_directory(path);
+        link_error.clear();
+    }
+#endif
+    BOOST_REQUIRE_MESSAGE(!link_error, link_error.message());
     BOOST_CHECK_THROW(call("subagent_receive", args, make("new", 0, 3)), tools::InvokeException);
     BOOST_TEST(!std::filesystem::exists(root / "absent"));
 }

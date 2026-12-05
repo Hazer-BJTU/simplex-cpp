@@ -1,5 +1,6 @@
 #define BOOST_TEST_MODULE FileBase64
 #include <boost/test/unit_test.hpp>
+#include "scratch.hpp"
 
 #include "fileio/base64.hpp"
 
@@ -12,27 +13,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
 namespace {
 
-struct Scratch {
-    fs::path root = fs::temp_directory_path()
-        / ("simplex_base64_" + std::to_string(::getpid()));
-
-    Scratch()
-    {
-        fs::remove_all(root);
-        fs::create_directories(root);
-    }
-
-    ~Scratch()
-    {
-        std::error_code ignored;
-        fs::remove_all(root, ignored);
-    }
+struct Scratch : fileio_test::ScratchDir {
 
     void write(const fs::path& name, std::string_view bytes) const
     {

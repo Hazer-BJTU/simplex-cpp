@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/editing/export.hpp"
 
 #include "tools/intrinsic/tool_base.hpp"
 #include "tools/intrinsic/file_work.hpp"
@@ -12,7 +13,7 @@ namespace tools::intrinsic {
  * verifies it before publication, so the source and the result may each reach
  * the configured host budget without being buffered in memory.
  */
-class StrReplaceEditTool final : public DeclaredTool {
+class SIMPLEX_EDITING_TOOLS_API StrReplaceEditTool final : public DeclaredTool {
 public:
     static constexpr std::uint64_t kDefaultContextLines = 3;
     static constexpr std::uint64_t kMaxContextLines = 20;

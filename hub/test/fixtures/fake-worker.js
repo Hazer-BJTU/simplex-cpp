@@ -9,6 +9,7 @@
  * every stop path without building or running the C++ worker.
  */
 import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { parse } from 'yaml';
 import { WebSocket } from 'ws';
 
@@ -37,6 +38,25 @@ if (argv.includes('--hang')) {
     setInterval(() => {}, 1000);
 }
 const ignoreShutdown = argv.includes('--ignore-shutdown');
+const childPort = option('--child-port');
+if (childPort) {
+    const listener = `
+        const socket = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');
+        socket.on('data', data => socket.write(data));
+        const timeout = setTimeout(() => socket.destroy(), 60000);
+        socket.on('close', () => clearTimeout(timeout));
+    `;
+    if (argv.includes('--through-intermediary')) {
+        const intermediary = spawn(process.execPath, ['-e', `
+            const leaf = require('node:child_process').spawn(process.execPath,
+                ['-e', process.argv[1], process.argv[2]], { detached: true, stdio: 'ignore', windowsHide: true });
+            leaf.unref();
+        `, listener, childPort], { stdio: 'ignore', windowsHide: true });
+        intermediary.on('exit', code => console.log('fixture: intermediary exited ' + code));
+    } else {
+        spawn(process.execPath, ['-e', listener, childPort], { stdio: 'ignore', windowsHide: true });
+    }
+}
 
 if (endpoint) {
     const socket = new WebSocket(endpoint);
@@ -59,6 +79,7 @@ if (endpoint) {
     });
     socket.on('message', (raw) => {
         const message = JSON.parse(raw.toString('utf8'));
+        if (message.type === 'signal' && message.data?.operation === 'exit_fixture') process.exit(23);
         if (message.type === 'signal' && message.data?.operation === 'status') {
             event('status', { active: false, stopping: false, storage_failed: false, rejected_payloads: 0 });
         }

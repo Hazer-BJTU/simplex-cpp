@@ -216,7 +216,7 @@ test('retained-container target supports snapshots without a shared path and ref
     assert.equal(stopped.body.ok, false, JSON.stringify({ result: stopped.body }));
     assert.equal(stopped.body.how, 'remote-ownership-unconfirmed',
         JSON.stringify({ result: stopped.body }));
-    assert.equal((await ctx.api('/api/sessions/demo/force-kill', 'POST')).body.ok, false);
+    assert.equal((await ctx.api('/api/sessions/demo/force-kill', 'POST', { lifecycle_id: record.lifecycle.id })).body.ok, false);
     const lease = join(ctx.target, `${record.reference.allocationId}.lease`);
     const pid = Number(readFileSync(lease, 'utf8'));
     process.kill(pid, 0);
@@ -392,7 +392,7 @@ test('recovery reconciles durable dispatch without a process entry or connected 
     await stopHub(restored.hub);
 });
 
-for (const identity of ['matching', 'stale-lifecycle', 'unknown', 'missing']) {
+for (const identity of ['matching', 'stale-lifecycle', 'stale-process', 'untagged', 'unknown', 'missing']) {
     test(`local recovery after an offline exit: ${identity} process snapshot`, { skip: process.platform !== 'linux' }, async t => {
         const ctx = await setup(t);
         await start(ctx);
@@ -400,16 +400,21 @@ for (const identity of ['matching', 'stale-lifecycle', 'unknown', 'missing']) {
         const registryPath = join(ctx.config.dataDir, 'hub.json');
         const snapshot = JSON.parse(readFileSync(registryPath, 'utf8'));
         const allocationPath = managedRecordPath(ctx.config, 'demo');
-        const pending = readFileSync(allocationPath);
+        // Earlier allocation journals carried dispatch intent without a bound
+        // process. Only independent evidence in the Hub snapshot can settle it.
+        const pending = JSON.parse(readFileSync(allocationPath, 'utf8'));
+        delete pending.lifecycle.process;
         // Stop the fixture, then restore the two documents as they would have
         // remained if the worker exited while the Hub was offline.
         await stopHub(ctx.hub);
         const entry = snapshot.sessions.find(session => session.id === 'demo');
         if (identity === 'stale-lifecycle') entry.lifecycle_id = 'older-lifecycle';
+        if (identity === 'stale-process') entry.process.lifecycle_id = 'older-lifecycle';
+        if (identity === 'untagged') delete entry.process.lifecycle_id;
         if (identity === 'unknown') entry.process.pid_start_time = null;
         if (identity === 'missing') entry.process = null;
         writeFileSync(registryPath, JSON.stringify(snapshot));
-        writeFileSync(allocationPath, pending);
+        writeFileSync(allocationPath, JSON.stringify(pending));
         const restored = await startTestHub({ dataDir: ctx.config.dataDir, worker: { stopTimeoutMs: 100 } });
         ctx.extraHubs.push(restored.hub);
         const session = restored.hub.registry.get('demo');

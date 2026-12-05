@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/extensions/export.hpp"
+
 #include "extensions/extensions.hpp"
 #include "versioning/version.hpp"
 #include "tools/toolsets.hpp"
@@ -28,16 +30,16 @@ struct ToolSetConfig {
 };
 
 /** Domain descriptor exported through create_toolset_plugin(). */
-class ToolSetExtensionContext : public extension::ExtensionContext {
+class SIMPLEX_TOOL_EXTENSIONS_API ToolSetExtensionContext : public extension::ExtensionContext {
 public:
     ~ToolSetExtensionContext() override;
 };
 
 /** Resolve a plugin's YAML directory beside the executable or under an override. */
-[[nodiscard]] std::filesystem::path schema_directory(std::string_view name);
+[[nodiscard]] SIMPLEX_TOOL_EXTENSIONS_API std::filesystem::path schema_directory(std::string_view name);
 
 /** Load strict config.yaml, checking the descriptor name and top-level shape. */
-[[nodiscard]] ToolSetConfig load_config(const std::filesystem::path& directory,
+[[nodiscard]] SIMPLEX_TOOL_EXTENSIONS_API ToolSetConfig load_config(const std::filesystem::path& directory,
                                         std::string_view expected_name);
 
 /**
@@ -46,12 +48,12 @@ public:
  * intrinsic::load_tool_declaration() and validate its separate config mapping;
  * toolset-level ToolSetConfig::config remains an independent contract.
  */
-[[nodiscard]] model_io::Invocable load_tool(const ToolSetConfig& config,
+[[nodiscard]] SIMPLEX_TOOL_EXTENSIONS_API model_io::Invocable load_tool(const ToolSetConfig& config,
                                             std::string_view tool_name);
-[[nodiscard]] std::optional<ToolSetSkill> load_skill(const ToolSetConfig& config);
+[[nodiscard]] SIMPLEX_TOOL_EXTENSIONS_API std::optional<ToolSetSkill> load_skill(const ToolSetConfig& config);
 
 /** A session-independent loader; registration in ToolRegistry remains explicit. */
-class ToolSetExtensionLoader {
+class SIMPLEX_TOOL_EXTENSIONS_API ToolSetExtensionLoader {
 public:
     /**
      * Scan one directory, logging and skipping malformed modules.

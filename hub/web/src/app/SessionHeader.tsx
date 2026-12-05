@@ -62,16 +62,10 @@ interface Pending {
     confirm: string;
     danger: boolean;
 }
+type Confirmation = Pending & { sessionId: string; lifecycleId: string | undefined };
 
-/**
- * What an action will actually do.
- *
- * The old panel's force-kill confirmation claimed it would kill the process
- * group unconditionally, while the hub only does that when it is configured to
- * (defect D27). A confirmation that describes the wrong consequence is worse
- * than none: it teaches the operator to stop reading them.
- */
-function describe(action: Pending['action'], options: { processGroup: boolean }): Pending {
+/** Describe the explicit panel action. The configurable group policy applies only to automatic stop escalation. */
+function describe(action: Pending['action'], cleanupPending: boolean): Pending {
     switch (action) {
         case 'restart':
             return {
@@ -83,16 +77,15 @@ function describe(action: Pending['action'], options: { processGroup: boolean })
                 danger: false,
             };
         case 'force-kill':
+            if (cleanupPending) return {
+                action, title: 'Terminate the remaining processes?',
+                body: 'The worker has exited. Force kill terminates remaining processes in the Windows jobs owned by this launch and its headless children.',
+                confirm: 'Force kill', danger: true,
+            };
             return {
                 action,
                 title: 'Force kill this worker?',
-                body: options.processGroup
-                    ? 'The worker is signalled immediately, skipping the protocol. This hub is'
-                        + ' configured to kill the whole process group, so any process the worker'
-                        + ' started is killed with it.'
-                    : 'The worker is signalled immediately, skipping the protocol. This hub is'
-                        + ' not configured to kill the process group, so a process the worker'
-                        + ' started may outlive it.',
+                body: 'Force kill requests immediate termination of the worker and its whole process group. On Windows it also terminates verified jobs owned by this launch’s headless descendants.',
                 confirm: 'Force kill',
                 danger: true,
             };
@@ -125,15 +118,14 @@ export function SessionHeader() {
     const selected = usePanel((state) => state.selected);
     const session = useSession(selected);
     const view = useView(selected);
-    const hub = usePanel((state) => state.hub);
     const inspectorOpen = usePanel((state) => state.inspectorOpen);
     const setInspectorOpen = usePanel((state) => state.setInspectorOpen);
-    const [pending, setPending] = useState<Pending | null>(null);
+    const [pending, setPending] = useState<Confirmation | null>(null);
     const cancelRef = useRef<HTMLButtonElement>(null);
     // What the open menu asked for, readable from the menu's close handler: the
     // state update has not rendered there yet, and the ref is the only way to
     // know whether the close is a confirmation or a plain dismissal.
-    const asked = useRef<Pending | null>(null);
+    const asked = useRef<Confirmation | null>(null);
     const moreRef = useRef<HTMLButtonElement>(null);
     const confirmRef = useRef<HTMLDivElement>(null);
     // Closing without deciding is always available and never remembers state.
@@ -155,38 +147,47 @@ export function SessionHeader() {
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
     }, [pending]);
-    // A confirmation belongs to the session that asked for it. Switching
-    // sessions drops it rather than leaving another session's process on offer.
+    // Both session changes and replacement launches invalidate an open confirmation.
+    const lifecycleId = session?.lifecycle_id;
+    const cleanupPending = session?.process?.process_group_cleanup_pending === true || session?.child_job_cleanup_pending === true;
+    const state = session && processState(session);
+    const canForce = Boolean(lifecycleId && (state?.running || cleanupPending));
     useEffect(() => {
-        asked.current = null;
-        setPending(null);
-    }, [selected]);
+        const open = asked.current;
+        if (open && (open.sessionId !== selected || open.lifecycleId !== lifecycleId || (open.action === 'force-kill' && !canForce))) dismiss();
+    }, [selected, lifecycleId, canForce]);
 
-    if (!selected || !session) return null;
+    if (!selected || !session || !state) return null;
 
     // Bound to a local so the narrowing survives into the callbacks below,
     // which the compiler cannot narrow through.
     const sessionId: string = selected;
-    const state = processState(session);
-    const processGroup = hub?.force_kill_process_group ?? false;
+    const cleanupHint = 'wait for remaining processes to exit or use Force kill';
     const pendingApprovals = [...(view?.confirmations.values() ?? [])]
         .filter((prompt) => prompt.settled_at === null).length;
 
     // The hub refuses to delete a session whose worker is running or attached,
     // so the menu says which of the two it is rather than just greying out.
-    const busy = state.running || session.connected;
-    const deleteHint = state.running
+    const busy = state.running || session.connected || cleanupPending;
+    const deleteHint = cleanupPending ? cleanupHint : state.running
         ? 'stop the worker first'
         : session.connected ? 'the worker is still attached' : undefined;
 
     function ask(action: Pending['action']): void {
-        const next = describe(action, { processGroup });
+        if (action === 'force-kill' && !canForce) return;
+        const next = { ...describe(action, cleanupPending), sessionId, lifecycleId };
         asked.current = next;
         setPending(next);
     }
 
-    function run(action: Pending['action']): void {
+    function run(confirmation: Confirmation): void {
         dismiss();
+        if (confirmation.sessionId !== sessionId || confirmation.lifecycleId !== lifecycleId) return;
+        const { action } = confirmation;
+        if (action === 'force-kill') {
+            if (canForce && confirmation.lifecycleId) void client.workerAction(sessionId, action, confirmation.lifecycleId);
+            return;
+        }
         if (action === 'delete') {
             void client.deleteSession(sessionId);
             return;
@@ -236,8 +237,9 @@ export function SessionHeader() {
                         variant="primary"
                         data-testid="session-primary-action"
                         icon={<Glyph name="start" size="sm" />}
+                        disabled={cleanupPending}
                         onClick={() => { void client.workerAction(sessionId, 'start'); }}
-                        title="start using the saved configuration if present; refresh hub connections"
+                        title={cleanupPending ? cleanupHint : 'start using the saved configuration if present; refresh hub connections'}
                     >
                         Start
                     </Button>
@@ -294,8 +296,8 @@ export function SessionHeader() {
                         <MenuLabel>destructive</MenuLabel>
                         <MenuItem
                             danger
-                            disabled={!state.running}
-                            hint={state.running ? undefined : 'no process is running'}
+                            disabled={!canForce}
+                            hint={state.running || cleanupPending ? (lifecycleId ? undefined : 'no verified launch ID') : 'no process is running'}
                             onSelect={() => ask('force-kill')}
                         >
                             <span className="inline-flex items-center gap-2">
@@ -354,7 +356,7 @@ export function SessionHeader() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => run(pending.action)}
+                                    onClick={() => run(pending)}
                                     className={`rounded px-2 py-1 text-sm font-medium
                                         ${pending.danger
                                             ? 'text-danger hover:bg-danger-soft'

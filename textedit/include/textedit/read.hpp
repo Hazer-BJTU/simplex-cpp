@@ -1,4 +1,5 @@
 #pragma once
+#include "textedit/export.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -75,7 +76,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * std::out_of_range. Unknown format values throw std::invalid_argument.
  * The input view is borrowed only for this call. No UTF-8 validation is required.
  */
-[[nodiscard]] LineReadResult read_lines(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API LineReadResult read_lines(
     std::string_view text,
     std::size_t start_line,
     std::size_t line_count,
@@ -93,7 +94,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * Computing total_lines scans the whole input, even for a small byte selection,
  * using constant additional space.
  */
-[[nodiscard]] ReadResult read_bytes(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API ReadResult read_bytes(
     std::string_view text,
     std::size_t start_byte,
     std::size_t byte_count,
@@ -117,7 +118,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * A file modified by another actor while it is scanned is not a snapshot:
  * totals and the selection describe the bytes this scan observed.
  */
-[[nodiscard]] LineReadResult read_file_lines(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API LineReadResult read_file_lines(
     const std::filesystem::path& path,
     std::size_t start_line,
     std::size_t line_count,
@@ -131,7 +132,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * exact count, so the source is scanned once end to end. For repeated
  * selections from one in-memory string, use read_bytes directly.
  */
-[[nodiscard]] ReadResult read_file_bytes(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API ReadResult read_file_bytes(
     const std::filesystem::path& path,
     std::size_t start_byte,
     std::size_t byte_count,
@@ -151,7 +152,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * byte bounds, totals and reached_end still describe the full selection.
  * Zero output_bytes is allowed. The borrowed input is not retained.
  */
-[[nodiscard]] BoundedLineReadResult read_lines_bounded(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API BoundedLineReadResult read_lines_bounded(
     std::string_view text,
     std::size_t start_line,
     std::size_t line_count,
@@ -164,7 +165,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * source byte and never emits a partial escape. Input coordinates remain raw
  * byte offsets, so a selection may start inside a UTF-8 sequence.
  */
-[[nodiscard]] BoundedReadResult read_bytes_bounded(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API BoundedReadResult read_bytes_bounded(
     std::string_view text,
     std::size_t start_byte,
     std::size_t byte_count,
@@ -179,7 +180,7 @@ struct BoundedLineReadResult : BoundedReadResult {
  * of the selected rows. Malformed UTF-8 in that prefix is repaired, and rows cut
  * by the budget keep their true byte length so byte-range labels stay exact.
  */
-[[nodiscard]] BoundedLineReadResult read_file_lines_bounded(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API BoundedLineReadResult read_file_lines_bounded(
     const std::filesystem::path& path,
     std::size_t start_line,
     std::size_t line_count,
@@ -188,7 +189,7 @@ struct BoundedLineReadResult : BoundedReadResult {
     std::size_t max_file_bytes = 16 * 1024 * 1024,
     std::stop_token stop = {});
 
-[[nodiscard]] BoundedReadResult read_file_bytes_bounded(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API BoundedReadResult read_file_bytes_bounded(
     const std::filesystem::path& path,
     std::size_t start_byte,
     std::size_t byte_count,

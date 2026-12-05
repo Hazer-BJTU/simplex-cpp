@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/chat_completions/export.hpp"
+
 #include <span>
 #include <utility>
 
@@ -9,7 +11,7 @@
 
 namespace llm::chat_completions {
 
-class ChatCompletionsStreamHandler final
+class SIMPLEX_CHAT_COMPLETIONS_API ChatCompletionsStreamHandler final
     : public endpoint::SSEResponseHandler<ChatCompletionsDelta> {
 public:
     explicit ChatCompletionsStreamHandler(

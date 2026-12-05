@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "load/plugins.hpp"
 
 #include <algorithm>
@@ -72,7 +73,7 @@ std::string string_value(const Json& value, const std::string& field) {
 
 /** Resolve only explicit paths; an absent override remains an empty path. */
 fs::path resolve(const Json& value, const fs::path& base, const std::string& field) {
-    const fs::path path = string_value(value, field);
+    const fs::path path = textformat::path_from_utf8(string_value(value, field));
     return path.is_absolute() ? path : base / path;
 }
 
@@ -245,7 +246,7 @@ LoadedPlugins load_plugins(const fs::path& configuration_file) {
         const auto configuration = yamlconfig::load_file(file);
         return load_plugins(configuration, file.parent_path());
     } catch (const std::exception& error) {
-        throw PluginLoadError(file.string() + ": " + error.what());
+        throw PluginLoadError(textformat::diagnostic_path(file) + ": " + error.what());
     }
 }
 

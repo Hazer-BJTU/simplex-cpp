@@ -1,6 +1,6 @@
 add_executable(test_loop test_loop.cpp)
 target_link_libraries(test_loop PRIVATE loop_lib persistence_lib Boost::unit_test_framework)
-target_compile_options(test_loop PRIVATE -pthread)
+target_compile_options(test_loop PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION})
 add_test(NAME test_loop COMMAND test_loop)
 set_tests_properties(test_loop PROPERTIES TIMEOUT 30)
 
@@ -26,6 +26,10 @@ set_tests_properties(test_loop_model_cancellation PROPERTIES TIMEOUT 30)
 add_executable(test_loop_example_terminal test_example_terminal.cpp)
 target_link_libraries(test_loop_example_terminal PRIVATE Boost::unit_test_framework)
 add_test(NAME test_loop_example_terminal COMMAND test_loop_example_terminal)
+
+if(WIN32)
+    return() # This smoke test launches the POSIX example through /bin/sh.
+endif()
 
 # The fake provider launches real process tools: execute only in a container.
 # Resolve Python when CTest runs, not when CMake configures: the portable build

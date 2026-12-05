@@ -65,13 +65,26 @@ try {
         '-DVCPKG_TARGET_TRIPLET=x64-windows-simplex', '-DVCPKG_HOST_TRIPLET=x64-windows'
         "-DVCPKG_INSTALL_OPTIONS=--x-buildtrees-root=$deps/buildtrees;--x-packages-root=$deps/packages"
     )
-    $tests = @('test_sqlite', 'test_yaml_json', 'test_windows_dependencies')
-    $testFilter = '^(' + ($tests -join '|') + ')$'
+    Write-Host "MSVC tools $env:VCToolsVersion | Windows SDK $env:WindowsSDKVersion | vcpkg $baseline | x64-windows-simplex"
+    Invoke-Checked cmake @('--version')
+    Invoke-Checked ninja @('--version')
     foreach ($buildType in $Configuration) {
         $buildDir = if ($buildType -eq 'Release') { 'build-windows-msvc-release' } else { 'build-windows-msvc' }
+        $stamp = Join-Path $projectRoot "$buildDir/windows-build-source.json"
+        if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp -ErrorAction Stop }
+        $revision = if (Test-Path -LiteralPath (Join-Path $projectRoot '.git')) { git rev-parse --verify HEAD }
+        $dirty = $revision -and [bool](git status --porcelain)
         Invoke-Checked cmake ($configureArgs + @('-B', $buildDir, "-DCMAKE_BUILD_TYPE=$buildType"))
-        Invoke-Checked cmake (@('--build', $buildDir, '--target') + $tests)
-        Invoke-Checked ctest @('--test-dir', $buildDir, '-R', $testFilter, '--output-on-failure', '--no-tests=error', '--timeout', '120')
+        Invoke-Checked cmake @('--build', $buildDir)
+        Invoke-Checked ctest @('--test-dir', $buildDir, '--output-on-failure', '--no-tests=error', '--timeout', '120')
+        if (!$revision) { continue } # A source distribution can still build and run its tests.
+        if ($revision -ne (git rev-parse --verify HEAD)) { throw 'Source revision changed during the build.' }
+        $source = @{ sourceRevision = $revision; modifiedCheckout = $dirty -or [bool](git status --porcelain); vcpkgBaseline = $baseline }
+        if ($env:GITHUB_RUN_ID) {
+            $source.workflowRun = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            $source.runnerImage = $env:ImageVersion
+        }
+        [IO.File]::WriteAllText($stamp, ($source | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     }
 } finally {
     $env:VCPKG_DOWNLOADS = $previousDownloads

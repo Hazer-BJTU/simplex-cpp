@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loop/export.hpp"
+
 #include "loop/contracts.hpp"
 
 #include <boost/asio/awaitable.hpp>
@@ -62,7 +64,7 @@ namespace loop {
  * Stopping the executor or destroying dependencies is not safe cancellation.
  * A provider that ignores cancellation cannot be forcibly interrupted safely.
  */
-boost::asio::awaitable<RunResult> run(
+SIMPLEX_LOOP_API boost::asio::awaitable<RunResult> run(
     llm::LLMModel& model,
     const tools::ToolRegistry& registry,
     eventbus::EventBus& events,

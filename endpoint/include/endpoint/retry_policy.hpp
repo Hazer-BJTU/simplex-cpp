@@ -30,6 +30,15 @@
 
 namespace endpoint {
 
+// On Windows the resolver and socket errors share the system category.
+// Compare complete error codes to classify only the transient cases.
+inline bool is_transient_connect_error(const boost::system::error_code& ec) noexcept {
+    namespace asio = boost::asio;
+    return ec == asio::error::host_not_found_try_again || ec == asio::error::connection_refused
+        || ec == asio::error::connection_reset || ec == asio::error::timed_out
+        || ec == boost::beast::error::timeout || ec == asio::ssl::error::stream_truncated;
+}
+
 class retry_policy {
 protected:
     boost::asio::any_io_executor _executor;
@@ -93,9 +102,6 @@ protected:
      * the engine and replace this verdict).
      */
     virtual bool _recoverable(const HttpRequestException& failure) noexcept {
-        namespace asio = boost::asio;
-        namespace ssl = asio::ssl;
-
         const unsigned status = failure.status();
         if (status != 0) {
             if (status == 429 || status == 408) return true;
@@ -104,26 +110,8 @@ protected:
 
         using Stage = HttpRequestException::Stage;
         switch (failure.stage()) {
-            case Stage::Connect: {
-                const auto& ec = failure.error_code();
-                if (ec.category() == asio::error::get_netdb_category()) {
-                    // Authoritative not-found is a config bug; TRY_AGAIN is
-                    // the resolver being briefly unable to answer.
-                    return ec == asio::error::host_not_found_try_again;
-                }
-                if (ec == asio::error::connection_refused
-                    || ec == asio::error::connection_reset
-                    || ec == asio::error::timed_out
-                    || ec == boost::beast::error::timeout) {
-                    return true;
-                }
-                if (ec.category() == ssl::error::get_stream_category()) {
-                    // A handshake cut mid-stream may be a middlebox hiccup;
-                    // a certificate the client rejects never becomes valid.
-                    return ec == ssl::error::stream_truncated;
-                }
-                return false;
-            }
+            case Stage::Connect:
+                return is_transient_connect_error(failure.error_code());
             case Stage::Write:
             case Stage::Read:
             case Stage::HandleResponse:

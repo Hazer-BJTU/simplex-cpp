@@ -129,7 +129,8 @@ endif()
 if(_rel_library)
     set_target_properties(${_rel_library} PROPERTIES INSTALL_RPATH "$ORIGIN")
     install(TARGETS ${_rel_library}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # ---- Plugins ----------------------------------------------------------------
@@ -159,8 +160,67 @@ foreach(_tgt IN LISTS _rel_module)
 
     set_target_properties(${_tgt} PROPERTIES
         INSTALL_RPATH "$ORIGIN/${_up}/${CMAKE_INSTALL_LIBDIR}")
+    if(WIN32)
+        list(APPEND _windows_plugin_files "${_rel}/$<TARGET_FILE_NAME:${_tgt}>")
+        add_dependencies(simplex ${_tgt})
+        # Multi-config generators otherwise put the configuration after the
+        # domain name. Discovery always starts at the executable's directory.
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${config}" upper)
+            set_target_properties(${_tgt} PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${upper}
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${config}/${_rel}")
+        endforeach()
+    endif()
     install(TARGETS ${_tgt}
         LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/${_rel}")
 endforeach()
+
+if(WIN32 AND VCPKG_APPLOCAL_DEPS)
+    foreach(_target IN LISTS _rel_runtime _rel_library)
+        list(APPEND _windows_runtime_files "$<TARGET_FILE_NAME:${_target}>")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/windows-images-$<CONFIG>.txt"
+        CONTENT "$<JOIN:${_windows_runtime_files},\n>\n$<JOIN:${_windows_plugin_files},\n>\n")
+    install(CODE "
+        set(HOST_BIN \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        set(VCPKG \"${Z_VCPKG_EXECUTABLE}\")
+        set(INSTALLED_BIN \"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/bin\")
+        set(runtime_files \"${_windows_runtime_files}\")
+        set(plugin_files \"${_windows_plugin_files}\")
+        include(\"${CMAKE_CURRENT_LIST_DIR}/windows/install-runtime-deps.cmake\")")
+endif()
+
+if(WIN32 AND MSVC)
+    # Capture the compiler that configured the binaries. Packaging may run in
+    # a different shell after the developer environment has been released.
+    string(REGEX MATCH "/MSVC/([0-9.]+)/" _tools_dir "${CMAKE_CXX_COMPILER}")
+    set(_tools_version "${CMAKE_MATCH_1}")
+    if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+        set(_sdk_version "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
+    elseif(DEFINED ENV{WindowsSDKVersion})
+        string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+" _sdk_version "$ENV{WindowsSDKVersion}")
+    endif()
+    get_target_property(_crt simplex MSVC_RUNTIME_LIBRARY)
+    if(NOT _crt)
+        set(_crt "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    endif()
+    set(_toolchain [=[{
+  "version": "@CMAKE_PROJECT_VERSION@",
+  "configuration": "$<CONFIG>",
+  "architecture": "@CMAKE_CXX_COMPILER_ARCHITECTURE_ID@",
+  "compiler": "@CMAKE_CXX_COMPILER_ID@",
+  "compilerVersion": "@CMAKE_CXX_COMPILER_VERSION@",
+  "msvcTools": "@_tools_version@",
+  "windowsSdk": "@_sdk_version@",
+  "runtimeLibrary": "@_crt@",
+  "cxxStandard": @CMAKE_CXX_STANDARD@,
+  "cmake": "@CMAKE_VERSION@",
+  "generator": "@CMAKE_GENERATOR@",
+  "triplet": "@VCPKG_TARGET_TRIPLET@"
+}
+]=])
+    string(CONFIGURE "${_toolchain}" _toolchain @ONLY)
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/windows-toolchain-$<CONFIG>.json" CONTENT "${_toolchain}")
+endif()
 
 message(STATUS "Release install set: ${_rel_runtime} | ${_rel_library} | ${_rel_module}")

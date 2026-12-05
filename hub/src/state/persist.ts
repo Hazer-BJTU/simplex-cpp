@@ -25,8 +25,10 @@ const SAVE_DEBOUNCE_MS = 200;
 
 /** A process as it is written to `hub.json`. Snake case is the on-disk format. */
 export interface StoredProcess {
+    lifecycle_id?: string;
     pid: number;
     pid_start_time: string | null;
+    windows_job?: string;
     started_at: string;
     command: string;
     args: string[];
@@ -68,8 +70,10 @@ export interface LoadedState {
 
 /** The slice of a session this module persists. */
 export interface PersistableProcess {
+    lifecycleId?: string;
     pid: number | null;
     pidStartTime: string | null;
+    windowsJob?: string | null;
     startedAt: string;
     command: string;
     args: string[];
@@ -90,6 +94,33 @@ export interface PersistableSession {
     kind?: string;
     lifecycleId?: string;
     process?: PersistableProcess | null | undefined;
+}
+
+/** Capture the launch identity from the process itself. The session may
+ * already be preparing a different lifecycle when another session saves. */
+export function processDocument(record: PersistableProcess): StoredProcess | null {
+    if (!record.pid) return null;
+    return {
+        ...(record.lifecycleId ? { lifecycle_id: record.lifecycleId } : {}),
+        pid: record.pid, pid_start_time: record.pidStartTime,
+        ...(record.windowsJob ? { windows_job: record.windowsJob } : {}),
+        started_at: record.startedAt, command: record.command, args: [...record.args], cwd: record.cwd,
+        pid_file: record.pidFile ?? null, log_path: record.logPath ?? null, state: record.state,
+    };
+}
+
+/** The first Windows job-aware release already stored the worker's launch
+ * UUID as its job name. Untagged records cannot settle a pending dispatch. */
+export function processLifecycle(record: Record<string, unknown>): string | undefined {
+    const id = record.lifecycle_id ?? record.windows_job;
+    if (typeof id !== 'string' || !id) return undefined;
+    if (record.windows_job === undefined) return id;
+    return record.windows_job === id && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : undefined;
+}
+
+export function matchesProcessLifecycle(record: Record<string, unknown>, lifecycle: string, allowUntagged: boolean): boolean {
+    if (record.lifecycle_id === undefined && record.windows_job === undefined) return allowUntagged;
+    return processLifecycle(record) === lifecycle;
 }
 
 /** Everything `HubState` needs. */
@@ -168,19 +199,8 @@ export class HubState {
             spec,
             created_at: session.createdAt,
             lifecycle_id: session.lifecycleId ?? '',
-            process: session.process && session.process.pid
-                ? {
-                    pid: session.process.pid,
-                    pid_start_time: session.process.pidStartTime,
-                    started_at: session.process.startedAt,
-                    command: session.process.command,
-                    args: session.process.args,
-                    cwd: session.process.cwd,
-                    pid_file: session.process.pidFile ?? null,
-                    log_path: session.process.logPath ?? null,
-                    state: session.process.state,
-                }
-                : null,
+            process: session.process && (!session.process.lifecycleId || session.process.lifecycleId === session.lifecycleId)
+                ? processDocument(session.process) : null,
         };
     }
 

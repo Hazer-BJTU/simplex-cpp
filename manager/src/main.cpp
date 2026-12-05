@@ -1,6 +1,10 @@
 #include <iostream>
 #include <string>
 #include <system_error>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <boost/program_options.hpp>
 #include "fileio/atomic_write.hpp"
 #include "fileio/base64.hpp"
@@ -8,7 +12,11 @@
 #include "versioning/version.hpp"
 
 /** One process handles one trusted request; stdout is never used for logging. */
+#ifdef _WIN32
+int manager_command(int argc, const char* const* argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     using Json = nlohmann::json;
     Json response = {{"version", 1}, {"request_id", nullptr}, {"ok", false}};
     try {
@@ -17,7 +25,8 @@ int main(int argc, char** argv) {
         options.add_options()
             ("help,h", "Show management command usage")
             ("version", "Show compiled version")
-            ("request", po::value<std::string>(), "Base64-encoded UTF-8 JSON request (one per invocation)");
+            ("request", po::value<std::string>(), "Base64-encoded UTF-8 JSON request")
+            ("request-stdin", "Read one UTF-8 JSON request from stdin through EOF");
         po::variables_map arguments;
         try {
             po::store(po::parse_command_line(argc, argv, options), arguments);
@@ -26,21 +35,29 @@ int main(int argc, char** argv) {
             throw manager::Error("invalid_arguments", "invalid manager command arguments");
         }
         if (arguments.count("help")) {
-            std::cout << "Usage: simplex manage --request BASE64\n" << options << '\n';
+            std::cout << "Usage: simplex manage (--request BASE64 | --request-stdin)\n" << options << '\n';
             return std::cout ? 0 : 1;
         }
         if (arguments.count("version")) {
             std::cout << simplex::VERSION_STRING << '\n';
             return std::cout ? 0 : 1;
         }
-        if (!arguments.count("request")) {
-            throw manager::Error("invalid_arguments", "--request is required");
+        const bool from_stdin = arguments.count("request-stdin") != 0;
+        if (from_stdin == (arguments.count("request") != 0)) {
+            throw manager::Error("invalid_arguments", "choose exactly one of --request and --request-stdin");
         }
+#ifdef _WIN32
+        if (from_stdin && _setmode(_fileno(stdin), _O_BINARY) == -1) {
+            throw manager::Error("invalid_request", "cannot read management request from stdin");
+        }
+#endif
         Json request;
         try {
-            request = Json::parse(fileio::base64_decode(arguments["request"].as<std::string>()));
+            request = from_stdin ? Json::parse(std::cin)
+                : Json::parse(fileio::base64_decode(arguments["request"].as<std::string>()));
         } catch (const std::exception&) {
-            throw manager::Error("invalid_request", "request must be Base64-encoded UTF-8 JSON");
+            throw manager::Error("invalid_request", from_stdin ? "stdin must contain one UTF-8 JSON request"
+                : "request must be Base64-encoded UTF-8 JSON");
         }
         if (request.is_object() && request.contains("request_id") && request["request_id"].is_string()) {
             const auto id = request["request_id"].get<std::string>();

@@ -200,7 +200,11 @@ struct AnonymousPipeIo::State : std::enable_shared_from_this<State> {
             if (count != 0) {
                 capture.append(stream, std::string_view(buffer.data(), count));
             }
-            if (code == asio::error::eof) {
+            if (code == asio::error::eof
+#ifdef _WIN32
+                || code == asio::error::broken_pipe
+#endif
+            ) {
                 capture.finish(stream, StreamEnd::Eof);
                 co_return;
             }
@@ -237,7 +241,12 @@ struct AnonymousPipeIo::State : std::enable_shared_from_this<State> {
             if (stopping || input_stopped) {
                 co_return;
             }
-            if (code == asio::error::broken_pipe || code == asio::error::eof) {
+            if (code == asio::error::broken_pipe || code == asio::error::eof
+#ifdef _WIN32
+                || code == boost::system::error_code(ERROR_NO_DATA, boost::system::system_category())
+                || code == boost::system::error_code(ERROR_PIPE_NOT_CONNECTED, boost::system::system_category())
+#endif
+            ) {
                 input_phase = InputPhase::PeerClosed;
                 accepting = false;
                 queue.clear();

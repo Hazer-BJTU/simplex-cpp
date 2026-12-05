@@ -1396,7 +1396,7 @@ inline std::optional<nlohmann::json> external_status(
     const auto slot = region->find(source);
     if (slot == region->end() || slot->is_null() || !slot->is_object())
         return std::nullopt;
-    return *slot;
+    return std::optional<nlohmann::json>(std::in_place, *slot);
 }
 
 } // namespace model_io

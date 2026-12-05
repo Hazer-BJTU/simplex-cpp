@@ -10,7 +10,7 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <unistd.h>
+#include "schema_scratch.hpp"
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -21,25 +21,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-struct Scratch {
-    fs::path root = fs::temp_directory_path() / ("simplex_tool_extension_test_" + std::to_string(::getpid()));
-    std::string old;
-    bool had_old = false;
-    Scratch() {
-        if (const char* value = std::getenv("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR")) {
-            old = value;
-            had_old = true;
-        }
-        fs::remove_all(root);
-        fs::create_directories(root / "noop_toolset");
-        BOOST_REQUIRE(::setenv("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR", root.c_str(), 1) == 0);
-    }
-    ~Scratch() {
-        if (had_old) ::setenv("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR", old.c_str(), 1);
-        else ::unsetenv("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR");
-        std::error_code ignored;
-        fs::remove_all(root, ignored);
-    }
+struct Scratch : extension_test::SchemaScratch {
+    Scratch() : SchemaScratch("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR", "noop_toolset") {}
     void write(std::string_view file, std::string_view contents) {
         std::ofstream out(root / "noop_toolset" / file);
         out << contents;
@@ -107,13 +90,15 @@ BOOST_AUTO_TEST_CASE(config_override_and_strict_validation) {
     auto directory = tools::extensions::schema_directory("noop_toolset");
     BOOST_TEST(directory == scratch.root / "noop_toolset");
     BOOST_CHECK_THROW((void)tools::extensions::schema_directory("../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)tools::extensions::load_config(directory, "noop_toolset"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)tools::extensions::load_config(directory, "noop_toolset"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
 
     scratch.write("config.yaml", valid_config);
     auto config = tools::extensions::load_config(directory, "noop_toolset");
     BOOST_TEST(config.name == "noop_toolset");
     BOOST_CHECK_THROW((void)tools::extensions::load_tool(config, "../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)tools::extensions::load_tool(config, "missing"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)tools::extensions::load_tool(config, "missing"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
 
     tools::extensions::ToolSetExtensionLoader loader;
     BOOST_TEST(loader.load_default() >= 1u);
@@ -145,12 +130,23 @@ BOOST_AUTO_TEST_CASE(directory_status_errors_are_visible) {
     tools::extensions::ToolSetExtensionLoader loader;
     BOOST_TEST(loader.load(scratch.root / "absent") == 0u);
     const auto cycle = scratch.root / "cycle";
-    fs::create_symlink(cycle.filename(), cycle);
+    std::error_code link_error;
+    fs::create_symlink(cycle.filename(), cycle, link_error);
+#ifdef _WIN32
+    if (link_error.value() == ERROR_PRIVILEGE_NOT_HELD) {
+        BOOST_TEST_MESSAGE("Creating a symlink cycle requires Developer Mode or the symlink privilege");
+        return;
+    }
+#endif
+    BOOST_REQUIRE_MESSAGE(!link_error, link_error.message());
+    std::error_code status_error;
+    (void)fs::status(cycle, status_error);
+    BOOST_REQUIRE(status_error);
     BOOST_CHECK_EXCEPTION(
         loader.load(cycle), fs::filesystem_error,
         [&](const fs::filesystem_error& failure) {
             return failure.path1() == cycle
-                && failure.code() == std::errc::too_many_symbolic_link_levels;
+                && failure.code() == status_error;
         });
     BOOST_TEST(loader.size() == 0u);
 }
@@ -158,15 +154,15 @@ BOOST_AUTO_TEST_CASE(directory_status_errors_are_visible) {
 BOOST_AUTO_TEST_CASE(plugin_execute_preserves_original_ownership_across_suspension) {
     Scratch scratch;
     const auto directory = scratch.root / "ownership_probe";
-    const auto marker = scratch.root / "destroyed";
+    const auto marker = directory / "destroyed";
     fs::create_directories(directory);
     {
-        // JSON is valid YAML and safely quotes arbitrary temporary paths.
+        // The plugin resolves the marker relative to its configuration directory.
         std::ofstream config(directory / "config.yaml");
         config << nlohmann::json{
             {"name", "ownership_probe"},
             {"description", "Ownership regression fixture"},
-            {"config", {{"destruction_marker", marker.string()}}}};
+            {"config", {{"destruction_marker", "destroyed"}}}};
         BOOST_REQUIRE(config.good());
     }
 
@@ -190,7 +186,7 @@ BOOST_AUTO_TEST_CASE(plugin_execute_preserves_original_ownership_across_suspensi
 
     // Start a second call, then discard every external owner while it is
     // suspended. The coroutine's host carrier must keep the plugin alive.
-    const auto started = fs::path(marker.string() + ".started");
+    const auto started = fs::path(marker).concat(".started");
     BOOST_REQUIRE(fs::remove(started));
     auto handle = set->prepare(query);
     io.restart();

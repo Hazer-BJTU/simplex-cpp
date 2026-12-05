@@ -7,9 +7,7 @@
 
 # The runtime-flavour facade + the scheme-selecting factory behind it.
 add_executable(test_connection_stream test_connection_stream.cpp)
-target_compile_options(test_connection_stream PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_connection_stream PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_connection_stream PRIVATE
     endpoint_lib
     Boost::unit_test_framework
@@ -18,8 +16,8 @@ add_test(NAME test_connection_stream COMMAND test_connection_stream)
 
 add_executable(test_https_stream test_https_stream.cpp)
 target_compile_options(test_https_stream PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-    -Wno-deprecated-declarations
+    "${SIMPLEX_DEBUG_COMPILE_OPTIONS}"
+    ${SIMPLEX_NO_DEPRECATION_WARNINGS}
 )
 
 target_link_libraries(test_https_stream PRIVATE
@@ -28,6 +26,13 @@ target_link_libraries(test_https_stream PRIVATE
 )
 
 add_test(NAME test_https_stream COMMAND test_https_stream)
+if(WIN32)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(windows_tls_probe windows_tls_probe.cpp)
+    target_link_libraries(windows_tls_probe PRIVATE endpoint_lib)
+    add_test(NAME windows_tls_trust COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_windows_tls_trust.py" "$<TARGET_FILE:windows_tls_probe>")
+endif()
 
 add_executable(test_http_request_exception test_http_request_exception.cpp)
 target_link_libraries(test_http_request_exception PRIVATE
@@ -47,8 +52,8 @@ add_test(NAME test_sse_response_handler COMMAND test_sse_response_handler)
 # shape as test_https_stream, minus the TLS handshake.
 add_executable(test_http_stream test_http_stream.cpp)
 target_compile_options(test_http_stream PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-    -Wno-deprecated-declarations
+    "${SIMPLEX_DEBUG_COMPILE_OPTIONS}"
+    ${SIMPLEX_NO_DEPRECATION_WARNINGS}
 )
 target_link_libraries(test_http_stream PRIVATE
     endpoint_lib
@@ -60,9 +65,7 @@ add_test(NAME test_http_stream COMMAND test_http_stream)
 # deterministic (offline, socket-level) half of the sse_request coverage. The
 # TLS flavour of the same flow stays in the manual sse_request_e2e executable.
 add_executable(test_sse_request test_sse_request.cpp)
-target_compile_options(test_sse_request PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_sse_request PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_sse_request PRIVATE
     endpoint_lib
     Boost::unit_test_framework
@@ -72,9 +75,7 @@ add_test(NAME test_sse_request COMMAND test_sse_request)
 # http_request (the bounded single-body counterpart of sse_request): direct
 # and AsyncResponseHandler overloads against the same loopback server shape.
 add_executable(test_http_request test_http_request.cpp)
-target_compile_options(test_http_request PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_http_request PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_http_request PRIVATE
     endpoint_lib
     Boost::unit_test_framework
@@ -86,9 +87,7 @@ add_test(NAME test_http_request COMMAND test_http_request)
 # policy of the spawned producer task, and the inline consumer drain. Same
 # one-shot loopback shape; the refused-connect case needs no server at all.
 add_executable(test_complete_once test_complete_once.cpp)
-target_compile_options(test_complete_once PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_complete_once PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_complete_once PRIVATE
     endpoint_lib
     Boost::unit_test_framework
@@ -101,9 +100,7 @@ add_test(NAME test_complete_once COMMAND test_complete_once)
 # shape plus the retry engine over a fixed connection sequence; the
 # refused-connect case needs no server at all.
 add_executable(test_fetch test_fetch.cpp)
-target_compile_options(test_fetch PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_fetch PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_fetch PRIVATE
     endpoint_lib
     Boost::unit_test_framework

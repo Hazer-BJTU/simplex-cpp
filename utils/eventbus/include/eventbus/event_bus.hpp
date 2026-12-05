@@ -1,5 +1,7 @@
 #pragma once
 
+#include "eventbus/export.hpp"
+
 /**
  * @file eventbus/event_bus.hpp
  * @brief Type-dispatched synchronous publish/subscribe event bus.
@@ -284,6 +286,6 @@ private:
  * caveat. Prefer constructing your own EventBus when the bus's lifetime
  * should follow a component instead of the process.
  */
-EventBus& default_bus();
+SIMPLEX_EVENTBUS_API EventBus& default_bus();
 
 } // namespace eventbus

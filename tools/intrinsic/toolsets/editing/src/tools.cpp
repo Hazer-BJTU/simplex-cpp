@@ -1,6 +1,7 @@
 #include "tools/intrinsic/editing/tools.hpp"
 
 #include "textedit/edit.hpp"
+#include "textformat/path.hpp"
 #include "tools/intrinsic/editing/schemas.hpp"
 #include "tools/intrinsic/tool_result.hpp"
 
@@ -72,7 +73,7 @@ boost::asio::awaitable<model_io::Content> StrReplaceEditTool::invoke(
         edit = co_await work_->run(
             [path, old_text, new_text, context, file_limit](std::stop_token stop) {
                 return textedit::str_replace_file(
-                    path, old_text, new_text, context, file_limit, stop);
+                    textformat::path_from_utf8(path), old_text, new_text, context, file_limit, stop);
             });
     } catch (const std::exception& error) {
         invoke_failed(std::string("str_replace_edit: ") + error.what());

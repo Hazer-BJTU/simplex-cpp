@@ -58,11 +58,13 @@ simplex-hub --help
 The package includes the web panel but not the C++ worker. The standalone
 installer fetches the latest stable official GitHub release into
 `~/.simplex/worker`, verifies the checksum and complete tree, and checks startup
-without Hub configuration or credentials. The required `--platform` selects
+without Hub configuration or credentials. The Linux `--platform` choices are
 `linux-amd64-standard` (host glibc >= 2.34 and OpenSSL 3) or
 `linux-amd64-bundled` (bundled musl loader, OpenSSL and runtime dependencies).
 Both need Linux x86_64, Bash and util-linux `flock`; standard needs `ldd`, while
-bundled needs `dirname` and `readlink`. See [Hub npm package](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/hub/npm-release.md) for the
+bundled needs `dirname` and `readlink`. For a release containing the Windows
+archive, choose [Windows x64](#windows-local-development) (`windows-amd64`).
+See [Hub npm package](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/hub/npm-release.md) for the
 package contents and the public UI SDK.
 
 Use `--directory DIR` and `--version vX.Y.Z` to select the installation and
@@ -85,7 +87,7 @@ archives and redirects. Use HTTP(S) proxy URLs; no Node-specific flag is needed.
 Without proxy settings it connects directly; proxy failures do not fall back
 to a direct connection.
 
-`--update-path` replaces only the marked PATH block in `~/.bashrc`.
+On Linux, `--update-path` replaces the marked PATH block in `~/.bashrc`.
 `--no-update-path` skips it; unspecified behavior prompts only in a terminal.
 Non-interactive use prints a manual command. Malformed markers and symlinked
 `.bashrc` files require manual editing. A failed PATH update leaves the worker
@@ -125,6 +127,50 @@ template refers to; the worker expands `${MODEL_API_KEY}` at startup:
 ```sh
 export MODEL_API_KEY=your-key
 ```
+
+### Windows local development
+
+For a release containing the Windows archive, use
+`simplex-hub install-worker --platform windows-amd64`. Install the x64
+Visual C++ v14 Redistributable specified by the package. Use `--update-path`
+to prepend the installed `bin` to your user PATH, then open a new terminal.
+`--no-update-path` prints a command for the current PowerShell session.
+Choose an installation directory under a parent you control; keep worker
+state elsewhere. Stop workers before upgrading. After an interrupted install,
+repeat the same command and directory to recover the previous tree. Use
+`--reinstall` to replace an incomplete installation.
+Windows recovery journals record the target name, its parent directory and the
+file IDs of the original and prepared directories. If another installation
+occupies the target, recovery reports a conflict and retains the live tree,
+backup and journal. New journals use a versioned attempt name. If a downgraded
+Hub CLI reports `Invalid installation recovery journal`, keep the backup and
+journal in place and retry with the CLI that wrote the journal or a newer one.
+Use the current CLI for unversioned journals left by earlier test builds.
+When ownership cannot be established, inspect the directory printed in the
+error and the live installation before choosing which tree to keep.
+
+Build the x64 worker using the [Windows build instructions](../docs/building/local.md#windows-x64-dependency-build).
+Before starting the Hub, provision its data directory with a private,
+inheritable ACL. The deployment controls this ACL. Session tokens, configuration
+files and startup records inherit access from that directory. The target
+manager creates and checks the separate worker allocation's DACL.
+
+Run these commands from the repository root in PowerShell with the Release build:
+
+```powershell
+$worker = (Resolve-Path .\build-windows-msvc-release\bin\simplex_worker.exe).Path
+$env:Path = (Split-Path $worker) + ';' + $env:Path
+npm.cmd --prefix hub ci
+npm.cmd --prefix hub run build
+node .\hub\bin\simplex-hub.ts --worker-bin $worker --data-dir "$env:LOCALAPPDATA\Simplex\Hub" --mock
+```
+
+Use the local launch profile with `simplex.exe` on PATH, or set
+`management.executable` to its absolute path. The manager supplies the worker
+configuration path. An offline session can use the `mock` provider and
+`mock-auto` model. Approve its proposed command, stop the session and start it
+again to continue its saved history. For a remote worker, choose a
+`mock.toolCommand` appropriate to the target shell.
 
 ### In a disposable container
 
@@ -323,7 +369,7 @@ their base prompts.
 | `listen.host`, `listen.port` | `127.0.0.1`, `8800` | panel and API listener |
 | `dataDir` | `~/.simplex/hub` | Hub records, config sources, logs and event history; managed worker allocations are separate |
 | `panel.token` | `""` | shared panel token; required for a non-loopback listener |
-| `worker.bin` | `../build/bin/simplex_worker` | worker executable |
+| `worker.bin` | `../build/bin/simplex_worker` on POSIX, `../build-windows-msvc/bin/simplex_worker.exe` on Windows | worker executable |
 | `worker.args`, `worker.connectHost` | `[]`, `""` | direct-binary flags and a host reachable from workers; empty host derives from the listener |
 | `worker.systemPromptFile` | omitted | inherit the deployed worker's default; explicit paths are relative to its installation directory |
 | `worker.threads`, `worker.maxExchanges`, `worker.eventCapacity` | `1`, `512`, `1024` | defaults copied into generated worker configurations |
@@ -418,8 +464,8 @@ The hub then runs the configured launcher. Two kinds ship:
   being passed through. A launcher that daemonizes must set `launcher.pidFile`,
   because the pid the hub spawned would then name a short-lived wrapper.
 
-Stopping a worker is **protocol first**: the hub sends the worker's own
-`shutdown` signal and waits `worker.stopTimeoutMs`, then `SIGTERM` for
+Stopping a worker is **protocol first**. The Hub sends the worker's own
+`shutdown` signal and waits `worker.stopTimeoutMs`. On POSIX it then uses `SIGTERM` for
 `worker.sigtermGraceMs`, then `SIGKILL` for `worker.sigkillGraceMs`. That order
 is what makes an orphan controllable — a hub that restarted without its process
 table can still stop a worker it can reach over the socket.
@@ -427,13 +473,68 @@ table can still stop a worker it can reach over the socket.
 *Force kill* in the panel skips straight to the signal and, by default, targets
 the whole process group, which also reaches descendants the worker itself does
 not promise to terminate. `forceKillProcessGroup` applies the same behaviour to
-the automatic escalation; it is off by default.
+the automatic escalation; it is off by default. On Windows the foreground
+worker starts inside a per-launch Windows Job Object. A detached owner keeps
+the job and log pipes alive across a Hub crash. The replacement Hub checks the
+worker PID and its creation FILETIME before supervision resumes. A single-process
+stop targets that worker. A tree stop checks job membership, terminates the job
+and waits for its active process count to reach zero, including descendants
+whose parent has exited. The npm package includes the Win32 supervision code
+and runs it through system Windows PowerShell. Use a foreground launcher for
+verified forced cleanup. Session environment overrides apply at worker creation.
+Bare worker commands use the worker's working directory and `PATH`, and relative
+Node preloads resolve from that directory. Workers started before job tracking
+support individual termination using their recorded creation time.
 
-If the hub is killed, its workers keep running and reconnect when a hub comes
-back on the same address. The restarted hub restores sessions, tokens, and
-process records from `hub.json`, adopts a worker whose pid *and* `/proc` start
-time still match, and marks anything else as unattached. Nothing is signalled on
-a pid alone.
+One local Windows session owns one job at a time. If the root exits while
+descendants survive, the panel keeps **Force kill** available across Hub
+restarts. Wait for the remaining processes to exit or use **Force kill**.
+The Hub checks that the group has drained before admitting a new start or
+deleting the session.
+
+New Windows jobs use the global kernel object namespace. A replacement Hub
+with access to the job can supervise it from another Windows logon session.
+For jobs created by an older Hub, use the original Windows logon session to
+clean up surviving descendants. An inaccessible job keeps its cleanup record.
+
+Force-kill confirmation belongs to the displayed launch. If another client
+starts a replacement, the panel closes the old confirmation and the Hub
+rejects its launch ID. A parent's explicit force kill also drains verified
+Windows jobs belonging to its headless children, including nested children.
+Use the parent action if its root exited while a child job is still running.
+If a worker reconnects after a crash and the Hub cannot verify its process
+identity, **Force kill** can still clear its verified child jobs. The response
+reports `ok: false` and explains that the parent's termination is unconfirmed.
+Its managed dispatch stays pending.
+
+After a Hub restart, sessions, tokens and process records are restored from
+`hub.json`. A surviving foreground worker can reconnect at the same address.
+The Hub adopts it when its PID and creation stamp still match (Linux `/proc`
+start time or Windows creation FILETIME). A managed local launch records its
+PID and creation stamp together with the launch ID in the allocation journal.
+This binding survives a crash before the Hub saves its session snapshot. Only
+evidence from the same launch can settle a pending dispatch. An older journal
+without a binding can use a matching tagged process snapshot (the job UUID
+also identifies a launch in older Windows snapshots). When upgrading from
+v1.3.8 on Linux, the Hub can bind an untagged live worker after verifying its
+process start time, command-line session and configuration, and exclusive
+allocation lock through `/proc`. Missing or conflicting evidence leaves the
+dispatch pending.
+
+To recover an ambiguous **local Linux** launch while retaining its SQLite
+history, stop the Hub and verify that every process from the old launch has
+exited and no launcher can still dispatch it. One way to establish this is
+to disable automatic Hub and worker startup and reboot the worker host.
+With the Hub still offline, back up its `hub.json` and the session's
+`sessions/<id>/allocation.json`. Check that the allocation has a local
+target, no bound process, and a pending lifecycle matching the session's
+`lifecycle_id`. Send a `capture_startup` request through `simplex manage`
+with the recorded allocation ID, directory, lifecycle ID and expected
+revision to confirm exclusive access. After it succeeds, set only
+`lifecycle.dispatch` in the Hub's allocation record to `completed` and set
+that session's `process` in `hub.json` to `null`. Restart the Hub and start
+the same session. Its allocation and SQLite data stay in place. See the
+[management command examples](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/reference/cli.md#manage-worker-storage).
 
 The panel composer always sends messages; it has no command mode or Alt+Enter
 switch. During an active run, **Send** becomes **Cancel run** and preserves the

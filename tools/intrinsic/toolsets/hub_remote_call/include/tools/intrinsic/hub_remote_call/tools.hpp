@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/hub_remote_call/export.hpp"
 
 #include <functional>
 #include <chrono>
@@ -31,7 +32,7 @@ using HubRemoteCallIdentityProvider = std::function<HubRemoteCallIdentity()>;
  * This base grants no security policy and publishes no generic arbitrary-route
  * tool. Host worker/session/run identifiers must never come from model arguments.
  */
-class HubRemoteCallToolBase : public DeclaredTool {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API HubRemoteCallToolBase : public DeclaredTool {
 public:
     ~HubRemoteCallToolBase() override;
 
@@ -91,7 +92,7 @@ private:
 
 namespace tools::intrinsic {
 /** Read or replace the current session's hub-owned Markdown plan. */
-class PlanTool final : public HubRemoteCallToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API PlanTool final : public HubRemoteCallToolBase {
 public:
     PlanTool(endpoint::ResolvedEndpoint endpoint, std::chrono::milliseconds timeout,
         HubRemoteCallIdentityProvider identity);
@@ -112,7 +113,7 @@ inline constexpr std::chrono::milliseconds default_question_timeout{300000};
  * A timeout or a lost connection is a normal result, not an invocation failure,
  * so an unanswered question never turns into a failed long-running task.
  */
-class AskUserTool final : public HubRemoteCallToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API AskUserTool final : public HubRemoteCallToolBase {
 public:
     AskUserTool(endpoint::ResolvedEndpoint endpoint, std::chrono::milliseconds timeout,
         std::chrono::milliseconds question_timeout, HubRemoteCallIdentityProvider identity);

@@ -11,7 +11,7 @@ in `utils/subprocess`.
 | Tool | Purpose | Scheduling / security |
 | --- | --- | --- |
 | `spawn_process` | Executable and literal argv; explicit environment and auto-release options | SerialWrite / RequireConfirm |
-| `run_command` | Shell command, interpreted by bash at conventional paths or otherwise /bin/sh | SerialWrite / RequireConfirm by default; see bypass policy below |
+| `run_command` | Shell command in system Windows PowerShell on Windows, or bash/sh on Linux | SerialWrite / RequireConfirm by default |
 | `send_process` | Queue input, request input-end and/or signal a direct child | SerialWrite / RequireConfirm |
 | `read_process` | Immediate generic output, optionally full or releasing an exited session | ReadOnly / Trusted |
 | `poll_process` | Bounded wait for any selected session, report all selected sessions | ReadOnly / Trusted |
@@ -25,6 +25,15 @@ classification.
 A rejected launch creates no child or terminal. Respect approval denials.
 
 ## Startup command bypass policy
+
+Windows always requests confirmation for each PowerShell script. The bypass
+rules below apply to the Linux shell. Windows scripts inherit the host
+environment and can set variables with `$env:NAME = 'value'`.
+PowerShell reads stdin as UTF-8 lines and writes UTF-8 output and error
+records. A command that has finished can return while stdin is open.
+For example,
+`[Console]::Write([char]0x732B)` returns `猫`. Programs launched directly
+through `spawn_process` retain their original pipe bytes.
 
 Edit `config.bypass` in `schemas/run_command.yaml` (installed at
 `<prefix>/bin/schemas/process/run_command.yaml`) and restart the worker. This
@@ -158,6 +167,13 @@ TERM overrides that default. Programs can change terminal settings themselves.
 Host-only resize exists below the tools; dimensions/profiles are not model args.
 Unsupported platforms fail instead of silently selecting pipes.
 
+On Windows 11 24H2 / Server 2025 or later, use `spawn_process` with
+`"tty": true` for a ConPTY session. Programs see a Windows console starting
+at 80×24. To answer a line prompt, send text ending in a carriage return
+(`"input": "hello\r"` in JSON), which represents the Enter key. The child
+controls echo and line editing. On a host missing the required API, launch
+reports which function is missing.
+
 Terminal output merges stdout/stderr and appears once. It may contain ANSI
 sequences, CR redraws, prompts and echoed input. This is a raw terminal stream,
 not a reconstructed screen. There is no terminal emulator, ANSI stripping,
@@ -242,7 +258,7 @@ then input-end, then signal. `input_admission` and `end_input_admission` report
 accepted/closed/unsupported; `bytes_queued` counts only accepted input. Acceptance
 never proves delivery or consumption, especially when followed by a signal.
 
-Pipe input-end drains queued bytes then closes stdin. Terminal input-end checks
+Pipe input-end drains queued bytes then closes stdin. Linux terminal input-end checks
 current canonical/EOF settings, flushes a pending unterminated line and requests
 EOF while preserving output. It does not physically half-close a PTY or promise
 exit. A program may change settings or ignore EOF. `input_end_requested` records
@@ -251,7 +267,13 @@ queue acceptance; `input_state` later distinguishes `end_requested`, `ended`,
 Unsupported raw modes and conflicting control settings remain visible through
 read/poll metadata. Unexpected I/O failures also carry `io_error`.
 
-Use `term` to request direct-child termination or `kill` to force it, then poll
+A live Windows terminal reports `end_input_admission: unsupported` immediately.
+It keeps accepting input, so the caller can send the program's exit command.
+On Windows, `kill` forces direct-child termination. For both pipes and
+terminals, combining the unsupported `term` with nonempty `input` or
+`end_input: true` rejects the whole call before either input action takes effect.
+
+On Linux, use `term` to request direct-child termination or `kill` to force it, then poll
 for exit. These signals do not target a process tree. Terminal control characters
 have different foreground-group semantics. Final master close during release or
 shutdown may hang up descendant slave holders; it does not prove all descendants

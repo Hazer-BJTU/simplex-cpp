@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/hub_remote_call/export.hpp"
 
 #include <chrono>
 
@@ -13,7 +14,7 @@ namespace tools::intrinsic {
  * and its installed YAML skill without connecting during construction. The identity
  * provider returns a fresh trusted snapshot for each invocation.
  */
-class HubRemoteCallToolSet final : public IntrinsicToolSet {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API HubRemoteCallToolSet final : public IntrinsicToolSet {
 public:
     /// Reject unusable endpoint/deadline settings without attempting a connection.
     HubRemoteCallToolSet(

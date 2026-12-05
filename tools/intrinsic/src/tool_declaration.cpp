@@ -1,5 +1,6 @@
 #include "tools/intrinsic/tool_declaration.hpp"
 
+#include "textformat/path.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +27,7 @@ using nlohmann::json;
                        std::string_view reason)
 {
     throw ToolDeclarationError(std::format(
-        "in {}: at {}: {}", file.string(),
+        "in {}: at {}: {}", textformat::diagnostic_path(file),
         path.empty() ? std::string_view("/") : path, reason));
 }
 
@@ -753,7 +754,7 @@ ToolDeclaration load_tool_declaration(const std::filesystem::path& file)
         // has one thing to catch and the file is still named.
         throw ToolDeclarationError(
             std::format("in {}: cannot read the declaration ({})",
-                        file.string(), failure.what()));
+                        textformat::diagnostic_path(file), failure.what()));
     }
 
     if (!document.is_object()) {

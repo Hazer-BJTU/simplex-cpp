@@ -25,9 +25,7 @@ add_test(NAME test_chat_completions_interpreter
 # nested one. Links tools_iface for the frame; the llm module itself does not
 # depend on the tools module.
 add_executable(test_tool_result_correlation test_tool_result_correlation.cpp)
-target_compile_options(test_tool_result_correlation PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(test_tool_result_correlation PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_tool_result_correlation PRIVATE
     llm_chat_completions tools_iface Boost::unit_test_framework)
 add_test(NAME test_tool_result_correlation
@@ -56,16 +54,14 @@ add_test(NAME test_chat_completions_model COMMAND test_chat_completions_model)
 # demultiplexing join key), a concurrent set_generation() that must not tear an
 # in-flight snapshot, the by-value conversation argument surviving the
 # temporary-into-co_spawn trap, and the retry replay's attempt counter.
-# -pthread: the fixture holds one thread per concurrent connection and the test
-# runs the io_context on a pool (the plain compile option, matching
-# utils/eventbus/test and tools/test — it preserves the project's per-config
-# option sets).
+# The fixture holds one thread per concurrent connection and the test runs
+# the io_context on a thread pool.
 add_executable(test_chat_completions_concurrency
     test_chat_completions_concurrency.cpp)
 target_include_directories(test_chat_completions_concurrency PRIVATE
     "${PROJECT_SOURCE_DIR}/endpoint/test")
-target_compile_options(test_chat_completions_concurrency PRIVATE -pthread
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
+target_compile_options(test_chat_completions_concurrency PRIVATE ${SIMPLEX_PTHREAD_COMPILE_OPTION}
+    "${SIMPLEX_DEBUG_COMPILE_OPTIONS}"
 )
 target_link_libraries(test_chat_completions_concurrency PRIVATE
     llm_chat_completions endpoint_lib eventbus_iface

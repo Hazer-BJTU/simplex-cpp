@@ -28,6 +28,13 @@ current unarchived conversation is not searched.
 
 ## Start
 
+On Windows x64, `simplex.exe run` executes the worker in the CLI process.
+`simplex.exe manage` uses the manager command body in that same process.
+`simplex_worker.exe` and `simplex_manager.exe` also remain available as direct
+entry points. All three accept Unicode arguments. A console Ctrl+C or a
+Ctrl+Break directed to the worker's process group requests orderly shutdown.
+See the [Windows build and staging instructions](../docs/building/local.md#windows-x64-dependency-build).
+
 Build the `simplex` target (`cmake --build build --target simplex`), or build and
 install the complete project with CMake. The build tree and installation both
 provide `bin/simplex` beside `bin/simplex_worker` and `bin/simplex_manager`.
@@ -174,6 +181,10 @@ own strand, and joins the exchange and timer before returning a denial.
 Approval and cancellation arbitrate under a short mutex. Approval that wins
 belongs to the admitted batch; cancellation does not revoke it or interrupt
 tool side effects. The registry drains and the loop commits complete results.
+Cancelling an outstanding confirmation records the denied tool result with
+its original call ID. After the cancelled run is checkpointed, the same
+worker can accept the next input. Transport failures include the error
+category and numeric code when available.
 
 Application::run() is single-use and is the lifetime fence. Keep the object
 and executor alive until completion. stop() and the stop token request
@@ -251,6 +262,13 @@ suite covers a real worker with tool approval against an offline provider.
 `core_lifecycle_container` uses actual workers to verify session ownership,
 crash recovery with executed children, historical process-ID rejection, and
 shutdown with descendant-held pipes; it is skipped outside Docker.
+`windows_managed_worker_lifecycle` uses the same offline model and event
+fixture with the native CLI. While the worker holds its lease,
+`simplex manage` allows inspection and returns `busy` for prepare and remove.
+Between runs, `simplex manage read_state` verifies that the allocation's SQLite
+state contains the child's unique output and tool call ID. After restart, the
+first model request must include the original assistant call immediately
+followed by its matching tool result. Both runs stop through the worker protocol.
 The Linux test_core_dns fixture blocks an already-running resolver backend
 until explicitly released, covering both timeout and external cancellation.
  A manual real-provider session
@@ -293,6 +311,8 @@ Each archived attempt, including failure and cancellation, applies
 `persistence.memory_retention.max_archives` (5 by default; zero disables cleanup).
 Current evidence and archives explicitly referenced by the retained state are
 protected, even above the target; other recognized archives are kept newest first.
+On Windows, an absolute reference can use either path separator, a different
+letter case, or an NTFS short name that identifies the same archive.
 If a required replacement write fails, protect both old and replacement references:
 rename may already have made the new snapshot visible before directory sync fails.
 Unfamiliar files are untouched. Cleanup errors preserve the original outcome:

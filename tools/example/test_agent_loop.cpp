@@ -49,8 +49,8 @@ struct FailingProvider : llm::LLMModel {
             // Retain the session so its count can detect duplicate execution
             // when the conversation resumes after the provider failure.
             query.arguments = {
-                {"executable", "echo"},
-                {"arguments", {"already-executed"}},
+                {"executable", PROCESS_IO_CHILD},
+                {"arguments", {"exit"}},
                 {"auto_release", false}
             };
             response.invokes = std::vector<model_io::InvokeQuery>{query};
@@ -96,7 +96,7 @@ BOOST_AUTO_TEST_CASE(provider_failure_preserves_executed_tools_for_the_next_turn
     BOOST_REQUIRE_EQUAL(results->size(), 1u);
     BOOST_REQUIRE(results->front().invoke_return.has_value());
     BOOST_TEST(!tools::is_error(*results->front().invoke_return));
-    BOOST_TEST(results->front().content.at(0).raw.find("already-executed") != std::string::npos);
+    BOOST_TEST(results->front().content.at(0).raw.find("tail") != std::string::npos);
     BOOST_TEST(run(io, store->size()) == 1u);
 
     BOOST_TEST(run(io, tools_example::run_user_turn(

@@ -1,4 +1,5 @@
 #pragma once
+#include "manager/export.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -11,7 +12,7 @@
 namespace manager {
 
 /** A safe public diagnostic. Messages never include configuration contents. */
-class Error : public std::runtime_error {
+class SIMPLEX_MANAGER_API Error : public std::runtime_error {
 public:
     Error(std::string code, std::string message);
     ~Error() override;
@@ -27,7 +28,7 @@ public:
  * it derives configuration under the source's shared lease and publishes only
  * fresh child storage. Retries reuse the captured source, never runtime state.
  */
-nlohmann::json execute(const nlohmann::json& request);
+SIMPLEX_MANAGER_API nlohmann::json execute(const nlohmann::json& request);
 
 /**
  * Effective configuration and shared allocation lease for a managed worker.
@@ -46,7 +47,7 @@ struct Configuration {
  * must match their original target path and allocation identity. Never create
  * missing storage or silently fall back to an unmanaged configuration.
  */
-std::optional<Configuration> resolve_configuration(
+SIMPLEX_MANAGER_API std::optional<Configuration> resolve_configuration(
     const std::filesystem::path& file, const nlohmann::json& document);
 
 } // namespace manager

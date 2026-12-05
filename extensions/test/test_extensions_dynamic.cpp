@@ -34,6 +34,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #ifndef TOY_EXTENSION_DIR
 #error "TOY_EXTENSION_DIR must be defined by the build system"
 #endif
@@ -42,27 +46,33 @@ namespace {
 
 /// Path to the built toy extension module.
 std::filesystem::path toy_extension_path() {
-    // The CMake target prefix is "lib"; on Linux the file is libtoyextension.so.
-    return std::filesystem::path(TOY_EXTENSION_DIR) / "libtoyextension.so";
+    return TOY_EXTENSION_PATH;
 }
-
-#ifndef TOY_BAD_MAGIC_DIR
-#error "TOY_BAD_MAGIC_DIR must be defined by the build system"
-#endif
 
 /// Path to the fixture whose magic block fingerprints a different toolchain.
 std::filesystem::path bad_magic_path() {
-    return std::filesystem::path(TOY_BAD_MAGIC_DIR) / "libtoyextension_bad_magic.so";
+    return TOY_BAD_MAGIC_PATH;
 }
 
 /// Path to the fixture with no magic block at all (legacy/hand-rolled shape).
 std::filesystem::path legacy_module_path() {
-    return std::filesystem::path(TOY_BAD_MAGIC_DIR) / "libtoyextension_legacy.so";
+    return TOY_LEGACY_PATH;
 }
 
 } // namespace
 
 BOOST_AUTO_TEST_SUITE(ExtensionDynamicSuite)
+
+#ifdef _WIN32
+BOOST_AUTO_TEST_CASE(admitted_dll_remains_mapped_after_handle_release) {
+    auto path = toy_extension_path();
+    path.make_preferred();
+    auto ref = extension::get_library_ref(path);
+    const auto loaded = ref->native();
+    ref.reset();
+    BOOST_CHECK(static_cast<void*>(GetModuleHandleW(path.c_str())) == static_cast<void*>(loaded));
+}
+#endif
 
 // Happy path: open the library, import the factory, bind the handle, read metadata.
 BOOST_AUTO_TEST_CASE(loads_toy_extension_and_reads_metadata) {
@@ -317,6 +327,9 @@ BOOST_AUTO_TEST_CASE(module_with_wrong_toolchain_fingerprint_is_rejected) {
         BOOST_CHECK_NE(what.find("toolchain mismatch"), std::string::npos);
         BOOST_CHECK_NE(what.find("rebuild the plugin"), std::string::npos);
     }
+#ifdef _WIN32
+    BOOST_CHECK(GetModuleHandleW(path.make_preferred().c_str()) == nullptr);
+#endif
 }
 
 // A module without a magic block at all is the legacy shape. Under the
@@ -334,6 +347,9 @@ BOOST_AUTO_TEST_CASE(module_without_magic_block_is_rejected) {
         BOOST_CHECK_NE(what.find("no plugin magic block"), std::string::npos);
         BOOST_CHECK_NE(what.find("SIMPLEX_EXPORT_PLUGIN_MAGIC"), std::string::npos);
     }
+#ifdef _WIN32
+    BOOST_CHECK(GetModuleHandleW(path.make_preferred().c_str()) == nullptr);
+#endif
 }
 
 BOOST_AUTO_TEST_SUITE_END()

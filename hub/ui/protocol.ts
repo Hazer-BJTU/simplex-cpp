@@ -387,6 +387,8 @@ export interface ProcessDescription {
     cwd: string;
     /** Whether process-group termination was used. */
     process_group_killed: boolean;
+    /** The root has exited and the Hub still holds its Windows job for cleanup. */
+    process_group_cleanup_pending?: boolean;
     /** Hub-local diagnostic log path, or null; not a client filesystem convention. */
     log_path: string | null;
     /** Number of retained process log lines. */
@@ -421,6 +423,10 @@ export interface SubagentDescription {
 
 /** One session, as the panel sees it. */
 export interface SessionDescription {
+    /** Current supervised launch. Capture this ID when asking for force-kill confirmation. */
+    lifecycle_id?: string;
+    /** An exited ordinary parent still owns a headless descendant's Windows job. */
+    child_job_cleanup_pending?: boolean;
     /** Ordinary/headless session kind; legacy ordinary sessions may omit it. */
     kind?: 'ordinary' | 'headless';
     /** Headless lifecycle summary; not the child's raw event stream. */
@@ -610,7 +616,7 @@ export interface SupervisorResult {
     config?: unknown;
     /** `stop`/`force-kill`: how the process ended. */
     how?: string | undefined;
-    /** Whether forced termination was used. */
+    /** Whether forced termination was used on the worker or its descendants. */
     forced?: boolean | undefined;
 }
 
@@ -698,10 +704,11 @@ export type PanelMessage =
         /** Target session ID or description according to the message variant. */
         session: SessionId;
         /** Requested operator action or acknowledged command name. */
-        action: 'start' | 'stop' | 'restart' | 'force-kill';
+        action: 'start' | 'stop' | 'restart';
         /** Operator launch/configuration description, distinct from private launcher state. */
         spec?: SessionSpec;
     }
+    | { v?: number; type: 'worker'; session: SessionId; action: 'force-kill'; lifecycle_id: string }
     | {
         /** Panel protocol version; omission retains legacy v1 behavior. */
         v?: number;
@@ -920,7 +927,7 @@ export type HubMessage =
         /** Optional explanation of why an approval closed. */
         outcome?: ConfirmationOutcome;
     }
-    | { v?: number; type: 'process'; session: SessionId; process: ProcessDescription | null }
+    | { v?: number; type: 'process'; session: SessionId; lifecycle_id?: string; process: ProcessDescription | null }
     | {
         /** Panel protocol version; omission retains legacy v1 behavior. */
         v?: number;

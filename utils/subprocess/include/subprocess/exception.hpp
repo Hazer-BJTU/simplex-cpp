@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <boost/system/error_code.hpp>
 
 #include <stdexcept>
@@ -8,6 +10,13 @@
 #include <utility>
 
 namespace subprocess {
+
+#ifdef _WIN32
+namespace detail {
+SIMPLEX_SUBPROCESS_API std::string windows_error_text(const boost::system::error_code& ec);
+SIMPLEX_SUBPROCESS_API std::string utf8_process_diagnostic(std::string text);
+}
+#endif
 
 /**
  * Describes a failure in one stage of managing a child process and retains
@@ -29,7 +38,7 @@ namespace subprocess {
  * errors are retained and reported by ProcessHandle::shutdown() after joining
  * owned work; diagnostic context is added without abandoning cleanup.
  */
-class ProcessException : public std::runtime_error {
+class SIMPLEX_SUBPROCESS_API ProcessException : public std::runtime_error {
 public:
     enum class Stage {
         ResolveExecutable, // locating an explicit path or searching PATH
@@ -135,7 +144,11 @@ private:
             rendered += piece;
         };
         if (ec) {
+#ifdef _WIN32
+            append(detail::windows_error_text(ec));
+#else
             append(ec.message());
+#endif
         }
         if (!executable.empty()) {
             append("executable " + executable);
@@ -146,7 +159,11 @@ private:
         if (opened) {
             rendered += ')';
         }
+#ifdef _WIN32
+        return detail::utf8_process_diagnostic(std::move(rendered));
+#else
         return rendered;
+#endif
     }
 
     Stage stage_;

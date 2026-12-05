@@ -40,10 +40,58 @@ termination and does not guarantee cleanup if the OS rejects resource actions.
 ## Platform helpers
 
 `platform_shell()` returns an executable plus an argument prefix. On the
-currently supported Linux platform it chooses a regular file at `/bin/bash`,
+Linux platform it chooses a regular file at `/bin/bash`,
 then `/usr/bin/bash`, otherwise `/bin/sh`, with `{"-c"}`. This preserves existing
 behavior, including failure at launch if that selected file is not executable;
 it does not consult a model-controlled PATH or add interactive flags.
+
+On Windows x64, the helper locates Windows PowerShell under the system
+directory. `arguments_for()` uses `-NoLogo -NoProfile -NonInteractive
+-OutputFormat Text -Command`. The command carries the original script as
+UTF-16LE Base64 and runs it in a dedicated runspace in the same process.
+PowerShell reads redirected text as UTF-8, writes BOM-free UTF-8, and
+suppresses progress by default. The Windows PowerShell 5.1 input collection's
+internal `IdleEvent` signals when the pipeline is waiting for a record.
+The host waits for either that request or pipeline completion, so an open
+stdin can outlive the command. Direct console readers retain access to stdin.
+The 32,767 UTF-16 code-unit launch limit includes the
+encoded payload, executable, arguments, quoting, spaces and terminator.
+Win32 launch diagnostics retain the numeric code and render system messages in UTF-8.
+
+## Windows pipe launch
+
+Launch strings are UTF-8. The launcher builds a native UTF-16 environment
+block, merging keys case-insensitively and preserving empty values. Bare
+names without an extension use `.exe`. Explicit paths identify the named file.
+Paths in a child-supplied PATH may be quoted. A missing child PATH uses the
+parent PATH for lookup only. Each argument is quoted for the Windows CRT.
+
+`CreateProcessW` receives the resolved application path and an inheritance
+list containing the three child pipe ends. These ends are synchronous for
+ordinary console programs. The host uses overlapped byte pipes for Asio
+reads, writes and cancellation. Waiting and hard termination use the owned
+process handle. Closing stdin delivers EOF; graceful `term` reports
+unsupported for a running pipe-backed Windows child. `kill` terminates the
+direct child and waits for its process handle to become signalled.
+
+## Windows terminal launch
+
+Interactive sessions require Windows 11 24H2 or Windows Server 2025 (build
+26100), with the create, resize, release and close pseudoconsole functions
+available in Kernel32. The first terminal allocation resolves those functions
+at runtime and identifies any missing function in its diagnostic. Pipe launches
+work independently of that capability.
+
+ConPTY receives synchronous input and output handles. Asio owns the opposite,
+overlapped ends and reads and writes them independently. The child starts with
+the pseudoconsole startup attribute and handle inheritance disabled. After
+launch, the host releases its console reference so that the final client's exit
+can produce natural EOF, including trailing output from attached descendants.
+The terminal retains the resize handle until final cleanup. Cancelling input
+cancels outstanding writes while keeping the console and output alive. Forced
+cleanup closes the transport and console and can disconnect remaining console
+clients. See Microsoft's [ReleasePseudoConsole](https://learn.microsoft.com/en-us/windows/console/releasepseudoconsole)
+and [ClosePseudoConsole](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole) contracts.
 
 `executable_location()` delegates to `utils/executable` to locate the running
 application, even inside this shared library or under the bundled musl loader.
@@ -56,8 +104,8 @@ throwing overload serves configuration loading where location is mandatory.
 
 The public process ID is unsigned 64-bit diagnostic data with zero meaning
 unassigned; no public native PID, fd or Boost.Process type is required. These
-boundaries reserve room for a different child attachment (for example ConPTY),
-but this change does not deliver Windows or macOS/BSD process support. Linux PTY mechanisms are implemented here; macOS/BSD allocation, terminal setup
+boundaries support native Windows and Linux pipe processes. Interactive
+terminals use Linux PTY or Windows ConPTY. macOS/BSD allocation, terminal setup
 and EOF differences still need separate implementations. Linux EIO normalization
 is specific to a successfully launched PTY with a confirmed slave hangup.
 

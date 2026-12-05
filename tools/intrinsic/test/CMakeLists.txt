@@ -53,9 +53,7 @@
 # subscribed on the process-wide one.
 function(intrinsic_add_test name)
     add_executable(${name} ${name}.cpp)
-    target_compile_options(${name} PRIVATE
-        $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-    )
+    target_compile_options(${name} PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
     target_link_libraries(${name} PRIVATE
         tools_intrinsic
         Boost::unit_test_framework

@@ -1,4 +1,5 @@
 #pragma once
+#include "persistence/export.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -25,7 +26,7 @@ enum class ArchiveQueryFailure {
 };
 
 /** Public diagnostics omit SQL, search text and archived contents. */
-class ArchiveQueryError : public std::runtime_error {
+class SIMPLEX_PERSISTENCE_API ArchiveQueryError : public std::runtime_error {
 public:
     ArchiveQueryError(ArchiveQueryFailure reason, const std::string& message);
     ~ArchiveQueryError() override;
@@ -133,7 +134,7 @@ struct ArchiveExcerpt {
  * creates/migrates storage nor pins archives against retention. A read after
  * pruning returns NotFound; archive ids cannot alias later reused SQLite rowids.
  */
-class ArchiveReader {
+class SIMPLEX_PERSISTENCE_API ArchiveReader {
 public:
     virtual ~ArchiveReader();
     virtual ArchivePage list(std::size_t limit = 20,
@@ -152,7 +153,7 @@ public:
  * Missing files fail at query time without creating anything. Schema v1 current
  * state remains readable, but archive queries report IndexUnavailable until the
  * owning writer upgrades/backfills during its next normal store write. */
-std::unique_ptr<ArchiveReader> make_sqlite_archive_reader(
+SIMPLEX_PERSISTENCE_API std::unique_ptr<ArchiveReader> make_sqlite_archive_reader(
     std::string session_id, std::filesystem::path state_directory);
 
 } // namespace persistence

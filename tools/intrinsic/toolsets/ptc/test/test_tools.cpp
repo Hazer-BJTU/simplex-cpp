@@ -205,17 +205,9 @@ BOOST_AUTO_TEST_CASE(malformed_transport_blocks_replay)
     const auto root = std::filesystem::temp_directory_path() /
         ("simplex-ptc-fixture-" + boost::uuids::to_string(boost::uuids::random_generator()()));
     std::filesystem::create_directories(root);
-    const auto script = root / "interpreter.sh";
     const auto count = root / "executions";
-    std::ofstream(script) <<
-        "case \"$1\" in\n"
-        "capabilities) printf '%s' '{\"protocol\":1,\"tools\":[]}' ;;\n"
-        "session) printf '%s' '{\"epoch\":null,\"recovery_required\":false}' ;;\n"
-        "execute) cat >/dev/null; echo called >> '" + count.string() + "'; printf not-json ;;\n"
-        "daemon) printf '%s' '{\"stopped\":true}' ;;\n"
-        "esac\n";
     asio::io_context io;
-    PtcOptions options{"/bin/sh", {script.string()}, root / "state", {}};
+    PtcOptions options{PTC_FIXTURE, {"malformed"}, root / "state", root};
     auto runtime = std::make_shared<PtcRuntime>(io.get_executor(), options, [] { return std::stop_token{}; });
     auto task = asio::co_spawn(io, [&]() -> asio::awaitable<void> {
         co_await runtime->initialize();
@@ -233,6 +225,7 @@ BOOST_AUTO_TEST_CASE(malformed_transport_blocks_replay)
     std::getline(input, second);
     BOOST_TEST(first == "called");
     BOOST_TEST(second.empty());
+    input.close();
     std::filesystem::remove_all(root);
 }
 
@@ -289,37 +282,8 @@ BOOST_AUTO_TEST_CASE(rejection_refreshes_metadata_without_replaying_source)
         const auto root = std::filesystem::temp_directory_path() /
             ("simplex-ptc-rejection-" + boost::uuids::to_string(boost::uuids::random_generator()()));
         std::filesystem::create_directories(root);
-        const auto script = root / "interpreter.sh";
-        std::ofstream(script) << R"sh(
-cd "$(dirname "$0")" || exit 2
-case "$1" in
-capabilities) printf '%s' '{"protocol":1,"tools":[]}' ;;
-daemon) printf '%s' '{"running":false,"stopped":true}' ;;
-session)
-    echo inspect >> inspections
-    if [ -f executed ]; then
-)sh" << (refresh_fails
-            ? "printf '%s' '{\"error\":{\"message\":\"inspection failed\"}}'; exit 2\n"
-            : "printf '%s' '{\"epoch\":\"new\",\"recovery_required\":false}'\n") << R"sh(
-    else
-        printf '%s' '{"epoch":"old","recovery_required":false}'
-    fi ;;
-execute)
-    request=$(cat)
-    echo execute >> executions
-    if [ ! -f executed ]; then
-        touch executed
-        printf '%s' '{"protocol":1,"status":"failed","commit_status":"none","submitted":false,"commands_created":[],"error":{"code":"stale_epoch","message":"not admitted"}}'
-        exit 2
-    fi
-    case "$request" in *'"epoch":"new"'*) ;; *) exit 9 ;; esac
-    id=$(printf '%s' "$request" | sed -n 's/.*"execution_id":"\([^"]*\)".*/\1/p')
-    printf '{"protocol":1,"execution_id":"%s","session_id":"s","epoch":"new","revision":1,"status":"completed","committed":true,"output":"","output_omitted_bytes":0,"result":42}' "$id"
-    ;;
-esac
-)sh";
         asio::io_context io;
-        PtcOptions options{"/bin/sh", {script.string()}, root / "state", {}};
+        PtcOptions options{PTC_FIXTURE, {refresh_fails ? "refresh-fails" : "reject"}, root / "state", root};
         auto runtime = std::make_shared<PtcRuntime>(io.get_executor(), options,
             [] { return std::stop_token{}; });
         auto task = asio::co_spawn(io, [&]() -> asio::awaitable<void> {

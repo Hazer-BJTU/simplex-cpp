@@ -1,7 +1,7 @@
 #include "tools/intrinsic/process/schemas.hpp"
 #include "subprocess/platform.hpp"
+#include "extensions/schema_root.hpp"
 
-#include <cstdlib>
 #include <system_error>
 
 // The build has to say where the declarations are — this package cannot guess,
@@ -55,10 +55,8 @@ std::filesystem::path schema_directory()
     // Read per call rather than cached: a lookup against the environment and
     // one stat are cheaper than the file open that follows, and a test that
     // points a process at its own directory gets what it asked for.
-    if (const char* override_directory = std::getenv(kSchemaDirectoryEnv);
-        override_directory != nullptr && *override_directory != '\0') {
-        return std::filesystem::path(override_directory);
-    }
+    const auto override_directory = extension::schema_root_override(kSchemaDirectoryEnv);
+    if (!override_directory.empty()) return override_directory;
     // A directory shipped beside the executable WINS over the path the build
     // baked in: only one of the two ever exists in a given tree — a release
     // carries the first, a build tree the second — and taking the one that is
@@ -66,7 +64,7 @@ std::filesystem::path schema_directory()
     if (const std::filesystem::path installed = beside_executable(); directory_exists(installed)) {
         return installed;
     }
-    return std::filesystem::path(SIMPLEX_PROCESS_SCHEMA_DIR);
+    return std::filesystem::path(u8"" SIMPLEX_PROCESS_SCHEMA_DIR);
 }
 
 } // namespace tools::intrinsic

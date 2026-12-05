@@ -18,17 +18,138 @@ start the run. GitHub displays the dispatch button once the workflow file is on
 the default branch. This standalone workflow has one trigger, `workflow_dispatch`.
 Ordinary PR/main CI and release workflows run independently of it.
 
-One standard Windows Server 2025 x64 runner builds and tests both Debug and
+One Windows Server 2025 x64 runner builds the default CMake target
+set with tests enabled and runs the registered Windows tests in both Debug and
 Release. The `use_cache` input defaults to true and caches compiled vcpkg
 packages for the runner image and dependency recipes. Clear it to exercise a
-cold build. Every run checks out the selected revision and builds the three
-dependency tests. See the [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
+cold build. Each configuration builds its test hosts and plugins together.
+The suites cover dependencies, file I/O, cross-process locking, DLL admission,
+all bundled model providers, and tool and hook lifetimes. A loopback model
+exchange exercises shared Asio across a DLL boundary. A PE inspection checks
+factory exports and shared runtime imports. Relocated hosts exercise Unicode
+installation and schema paths. A separate host loads a module with its own
+vcpkg DLL dependency. Process tests drive native child launch, separate
+byte streams, timeouts, descendant-held output, and confirmed Windows
+PowerShell commands through the intrinsic process tool. The ConPTY suite
+exercises console I/O, host resize, descendant output, shutdown and handle
+cleanup. A tool-level session checks input admission and merged output. The
+native CLI suite installs the complete worker, manager and bundled plugins,
+moves the installation to a Unicode path, and starts the real worker from a
+different working directory. It checks the compiled protocol and console
+shutdown. `windows_managed_worker_lifecycle` drives a real worker through
+`simplex run` using a managed allocation, SQLite and a loopback model. It
+checks inspection and mutation while the worker holds its lease, verifies the
+previous pipe tool result in the first model request after restart, and repeats
+removal after shutdown. A SQLite store test checks the main database DACL after creation
+and reopening. See the
+[local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
+
+The same manual job stages Release in a path containing spaces, installs the
+locked Hub dependencies on Node 24, typechecks and builds the panel, then runs
+the local launcher and supervisor suites. The required offline Hub/worker
+tests create a managed session through the API, approve a real process tool,
+and verify its SQLite snapshot, restored model conversation and removal. They
+also exercise startup failure, oversized management requests, retrying removal,
+and job termination after an intermediary exits. The recovery suite runs the
+staged npm CLI across crashes, including interruption before publishing a new
+PID and recovery with old or mixed lifecycle metadata. Its SQLite and JSON
+workers reconnect with the original PID, creation time and worker ID and
+complete a model request. A root that exits first retains its job across
+Hub restart until natural or forced descendant exit permits start and deletion.
+Real SQLite clean-forks exercise parent force kill through nested headless
+Windows jobs. A pending tool confirmation is cancelled through the panel
+protocol, then the suite reads the denied result from SQLite and sends the
+same worker another input. The recovery test replays a previous process snapshot
+and a pending allocation journal without a PID binding. It verifies that force kill
+clears a child's job while the original parent remains connected. To start
+the family with an older build locally, set `SIMPLEX_E2E_PREVIOUS_HUB_CLI` to
+its built CLI entry point. The manual job also installs Playwright's pinned
+Chromium headless shell. Two pages open the same cleanup confirmation. After another client starts
+a replacement, the old prompt closes and a delayed HTTP request receives 409.
+For that test locally, set `SIMPLEX_WINDOWS_BROWSER=chrome` for an installed
+Google Chrome or `chromium` for the Playwright browser.
+Missing worker binaries, plugins or schemas fail the job.
+
+The `windows-x64-worker` Actions artifact contains a Release `.tar.gz` and
+`SHA256SUMS`. Its `BUILD-INFO.json` identifies the tested source and build
+environment. To repeat the packaging check after a Release run of `prepare.ps1`,
+use Python 3.12 or later from the project root:
+
+```powershell
+python -X utf8 cmake/windows/package_worker.py build-windows-msvc-release worker-release
+$archive = Get-ChildItem -LiteralPath worker-release -Filter '*.tar.gz'
+python -X utf8 cmake/windows/test/check_worker_package.py $archive.FullName
+```
+
+The packager locks its output directory and recovers interrupted publications
+before validating the next build. Publishing `SHA256SUMS` commits the archive
+and checksum together. A cleanup warning identifies retained files that the
+next run will retry. The default example output and the packager's sibling
+workspace are Git-ignored.
+
+The check extracts the archive under a Unicode path and exercises the packaged
+executables and plugin DLLs from another directory. A loopback model calls
+the packaged `noop_probe` tool through a real worker with SQLite persistence.
+
+The final job consumes that archive and the tested Hub npm tarball on a
+separate runner. It builds a temporary Windows Server Core 2025 container
+with the x64 VC++ runtime, a Node runtime and an offline npm cache. The
+unprivileged container account installs the Hub and drives its real
+`install-worker` CLI. A test transport serves the two worker assets and
+release metadata for their expected GitHub URLs. No release tag is required.
+The job checks the user PATH and serves a loopback HTTPS model trusted through
+Windows ROOT. The installed worker loads the dynamic tool and hook, runs a
+pipe child, exchanges input and merged output over ConPTY, and resumes its
+SQLite conversation. The `windows-installed-runtime-evidence` artifact
+contains the worker digest, runtime versions and session results.
+
+Leave `runtime_from` empty for a full baseline. To recheck the exact same
+worker and npm packages after changing the clean-host test, enter the earlier
+baseline run ID. Its package-producing job must have succeeded on the same
+branch. The verifier checks the producer revision and accepts changes limited
+to the runtime test or its CI configuration. Both paths of a rename must qualify.
+It compares both revisions' parsed
+workflow settings and producer jobs, including the CMake, worker archive and
+npm packing steps. Changes to these definitions require a full run. The evidence records the producer
+run, both package digests and the verifier revision.
+Changes to the shared Windows action definitions also require fresh packages.
+
+To rehearse the installed workflow on a development machine, pass
+`-WorkerArchive`, `-HubTarball`, and `-Local` to
+`cmake/windows/test/check_clean_runtime.ps1`. Local mode uses a process-scoped
+CA file and `--no-update-path`. The clean job performs its ROOT and user PATH
+checks inside the disposable image.
+
+## Windows in a tagged release
+
+PRs and pushes to `main` run ordinary CI. Use the manual baseline above for
+Windows development checks. A version tag on a commit reachable from `main`
+starts `release-worker.yml`. Its `windows-worker` job uses the same build
+and packaging action with the Release configuration. It runs all registered
+CTest cases and checks the relocated archive. The worker and its native
+plugins are built together. The archive records the toolchain in `BUILD-INFO.json`.
+
+The `windows-installed-runtime` release job downloads the Windows worker and
+the npm tarball from the tag workflow's Linux `build-hub` job. It installs
+these exact files on clean Server Core and records their SHA-256 digests.
+Asset assembly waits for this check and the Linux and PTC tests. The shared
+`SHA256SUMS` lists the glibc worker, musl worker, Windows worker and PTC source.
+Draft preparation verifies both Windows acceptance digests. The npm publish
+job checks its tarball against the accepted digest before contacting the registry.
+
+To finish an interrupted publication, the owner can dispatch **Release worker**
+with `release_tag` and the original tag workflow's `source_run_id`. Recovery
+checks the tag commit and passing producer, Windows acceptance and assembly
+jobs, downloads the original artifacts and report, and verifies their bytes
+before resuming the draft and npm publication. For tags predating the Windows
+package, select the original tag as the workflow ref to use its release asset
+format.
 
 ## Separate manual musl validation
 
 `musl-portable.yml` is dispatched manually and is not a dependency of ordinary
-CI. Tag releases reuse it and require its success before publishing both worker
-variants. It builds Release, tests the portable archive
+CI. Tag releases reuse it and require its success before assembling release
+assets. It builds Release, tests the portable archive
 on Ubuntu/AlmaLinux and runs offline Hub E2E. See
 [the musl guide](../../docker/MUSL_EXPERIMENT.md#manual-ci-validation).
 Changes confined to this workflow use the same exact-path exception as other

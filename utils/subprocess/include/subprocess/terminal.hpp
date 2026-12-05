@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,22 +13,21 @@
 
 namespace subprocess {
 
-/** Linux PTY mechanism, serialized by its host executor. Owns a master and a
- * temporary launch slave; all native descriptors and terminal settings remain
- * private. Construction on other platforms fails explicitly. Destruction is
- * not a task fence: callers must close and join outstanding operations first.
+/** Native pseudoterminal, serialized by its host executor. Linux uses a PTY
+ * master/slave pair and Windows uses ConPTY. Construction reports unavailable
+ * capabilities. Callers must close and join outstanding operations before destruction.
  */
-class Terminal {
+class SIMPLEX_SUBPROCESS_API Terminal {
 public:
-    /// Allocate a CLOEXEC master/slave pair and set deterministic child defaults.
+    /// Allocate an 80-column, 24-row terminal with private native endpoints.
     /// Allocation/configuration is synchronous and leaves host terminal state alone.
     explicit Terminal(boost::asio::any_io_executor executor);
     ~Terminal();
     Terminal(const Terminal&) = delete;
     Terminal& operator=(const Terminal&) = delete;
 
-    /// Borrow once for Child construction. The parent slave closes on either
-    /// launch success or failure; retaining the attachment cannot hold it open.
+    /// Borrow once for Child construction. Launch consumes or releases the
+    /// native launch resources on success and failure.
     IoAttachment attachment();
     /// True only after Child's launch succeeded; allocation alone is not launch.
     [[nodiscard]] bool launched() const noexcept;
@@ -38,27 +39,30 @@ public:
     /// Keep the borrowed string alive until completion and serialize writes.
     boost::asio::awaitable<std::size_t>
     write(std::string_view bytes, boost::system::error_code& error);
-    /// Read the CURRENT canonical/EOF settings. Two EOF characters flush an
-    /// unterminated canonical line then request an empty read. This is neither
+    /// Returns nullopt on Windows. On Linux, read the current canonical/EOF settings.
+    /// Two EOF characters flush an unterminated line then request an empty read. This is neither
     /// a physical half-close nor a promise that a program consumes/exits on EOF.
     /// A concurrent child termios change can still invalidate these semantics.
     [[nodiscard]] std::optional<std::string> eof_request();
-    /// Apply nonzero dimensions in [1, 65535]; OS errors propagate to the host.
+    /// Resize in character cells (Linux 1..65535; Windows 1..32767).
     void resize(unsigned columns, unsigned rows);
     /// Cancels writes only; the independently owned read side remains open.
     void cancel_input(boost::system::error_code& error) noexcept;
-    /// Close both master owners and any launch slave, preserving the first error.
-    /// Final master closure may hang up slave holders; it is not process-tree kill.
+    /// Close the transport and terminal, preserving the first error. This may
+    /// disconnect clients that remain attached.
     void close(boost::system::error_code& error) noexcept;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> _impl;
     friend class Child;
-    /// Release the parent's slave on every launch outcome, including validation
-    /// failure before fork, so it cannot keep the terminal output alive.
+    /// Record the launch outcome and release native resources on failure.
     void finish_launch(bool success) noexcept;
-    int launch_descriptor() const; // private platform boundary, never public
+#ifdef _WIN32
+    void* launch_console() const;
+#else
+    int launch_descriptor() const;
+#endif
 };
 
 } // namespace subprocess

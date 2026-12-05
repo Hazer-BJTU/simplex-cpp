@@ -1,7 +1,9 @@
 #include "yamlconfig/yaml_json.hpp"
 
+#include "textformat/path.hpp"
 #include <cmath>       // std::isfinite
 #include <cstdint>     // std::int64_t, std::uint64_t
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -217,7 +219,7 @@ nlohmann::json single_document(std::vector<YAML::Node> documents,
 std::string describe(const std::filesystem::path& file) {
     std::error_code ec;
     auto absolute = std::filesystem::weakly_canonical(file, ec);
-    return (ec ? file : absolute).string();
+    return textformat::diagnostic_path(ec ? file : absolute);
 }
 
 } // namespace detail
@@ -242,13 +244,13 @@ nlohmann::json parse(std::string_view yaml_text) {
 nlohmann::json load_file(const std::filesystem::path& file) {
     const std::string origin = "in " + detail::describe(file);
     try {
-        return detail::single_document(YAML::LoadAllFromFile(file.string()), origin);
+        std::ifstream input(file);
+        if (!input) throw YamlConfigError(origin + ": cannot open file");
+        return detail::single_document(YAML::LoadAll(input), origin);
     } catch (const YamlConfigError&) {
         throw;  // The document boundary already supplied the origin.
-    } catch (const YAML::BadFile& e) {
-        throw YamlConfigError(origin + ": cannot open file (" + e.what() + ")");
     } catch (const YAML::Exception& e) {
-        // Parsing happens during LoadAllFromFile, before document conversion.
+        // Parsing happens before document conversion.
         throw YamlConfigError(origin + detail::mark_suffix(e.mark) + ": " + e.what());
     }
 }

@@ -8,9 +8,7 @@ target_link_libraries(process_lib PUBLIC
     dataclass_iface 
     logging_lib
     asio_iface)
-target_compile_options(process_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(process_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(process_lib PROPERTIES OUTPUT_NAME subprocess)
 if(LTO_SUPPORT)
     set_target_properties(process_lib PROPERTIES

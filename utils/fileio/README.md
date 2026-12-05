@@ -1,5 +1,47 @@
 # File IO utilities
 
+## Windows x64
+
+The native backend uses wide filesystem paths and non-inheritable handles.
+Persistence child names use UTF-8. Child-path resolution rejects Windows
+filename control characters (U+0000 through U+001F). Atomic writes validate
+the destination name before creating parent directories or calling the writer.
+The Windows tests exercise local NTFS.
+Publication requires a writable parent directory and support for flushing
+that directory. A candidate starts with a protected owner-only DACL. It is
+created exclusively in the opened parent and renamed relative to that same
+handle. Unpublished candidates are deleted by handle during unwinding.
+
+`StagedWrite` flushes the completed file before publication. `NewFile` uses a
+rename that fails if a destination already exists. After a successful rename,
+the library flushes the directory with `FlushFileBuffers`. If this call fails,
+`AtomicWriteError::published()` is true and the new contents are already
+visible. A conflicting Windows sharing mode can reject the rename before
+publication. Crash durability depends on the filesystem and storage device.
+
+An edit records the original file's volume and 128-bit file ID, attributes,
+link count, size and change/write timestamps. It verifies original bytes and
+copies the owner's SID, group and DACL before replacing the entry. The
+replacement preserves ACE order, DACL protection and the auto-inherited flag.
+Editing
+rejects EFS-encrypted files and refuses to publish over additional named data
+streams, including `Zone.Identifier`. Streaming
+verification uses bounded buffers; copying a prefix reads it through a
+separate handle to preserve the scan cursor.
+
+Session leases use a nonblocking byte-range lock on a stable file. Directory
+locking starts at the volume root and takes each ancestor's shared lease before
+opening its child. An exclusive owner can therefore remove descendants during
+contention. The deepest existing directory is locked exclusively. Both drive
+paths and their extended-length spellings use the same volume and directory
+IDs for the named kernel objects. Reparse points are rejected.
+Readers share one event. An exclusive holder creates a mutex in the same
+namespace and requires the name to be unused. Closing the last handle,
+including on process exit, releases the lease. The scheme coordinates
+cooperating processes on one Windows host.
+
+## Interfaces and POSIX behavior
+
 `fileio/base64.hpp` converts arbitrary binary bytes between standard padded
 Base64 and their original form. `base64_encode_file(path)` reads a regular file
 and returns its Base64 text; `base64_decode_file(text, path)` validates the

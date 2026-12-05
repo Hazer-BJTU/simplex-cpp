@@ -1,5 +1,6 @@
 #define BOOST_TEST_MODULE FileioStagedReplace
 #include <boost/test/unit_test.hpp>
+#include "scratch.hpp"
 
 #include "fileio/staged_replace.hpp"
 
@@ -15,22 +16,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-struct Scratch {
-    fs::path root;
-
-    Scratch()
-    {
-        auto pattern = (fs::temp_directory_path() / "simplex-staged-XXXXXX").string();
-        const auto directory = ::mkdtemp(pattern.data());
-        if (!directory) throw std::runtime_error("cannot create staged replace directory");
-        root = directory;
-    }
-
-    ~Scratch()
-    {
-        std::error_code ignored;
-        fs::remove_all(root, ignored);
-    }
+struct Scratch : fileio_test::ScratchDir {
 
     fs::path write(const std::string& bytes) const
     {

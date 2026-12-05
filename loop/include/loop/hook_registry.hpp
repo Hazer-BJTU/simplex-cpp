@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loop/export.hpp"
+
 #include "loop/hook_interface.hpp"
 
 #include <cstddef>
@@ -27,7 +29,7 @@ namespace loop {
  * a hook disconnects its old slots and appends the replacement's slots after
  * existing subscriptions to the same event type.
  */
-class LoopHookRegistry {
+class SIMPLEX_LOOP_API LoopHookRegistry {
 public:
     using HookPtr = std::shared_ptr<LoopHookInterface>;
 

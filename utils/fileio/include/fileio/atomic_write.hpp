@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
@@ -10,13 +12,13 @@
 namespace fileio {
 
 /**
- * A POSIX publication failure with the original error code.
+ * A publication failure with the native filesystem error code.
  *
  * published() is true only when rename succeeded but directory synchronization
  * failed. The destination then contains the new file, with crash durability
  * uncertain. This flag describes this operation, not concurrent writers.
  */
-class AtomicWriteError : public std::system_error {
+class SIMPLEX_FILEIO_API AtomicWriteError : public std::system_error {
 public:
     AtomicWriteError(
         std::error_code code, const std::string& message, bool published = false);
@@ -38,7 +40,7 @@ private:
  * validate their destination. Keep construction, publication and destruction
  * on the storage executor when used by asynchronous application code.
  */
-class StagedWrite {
+class SIMPLEX_FILEIO_API StagedWrite {
 public:
     StagedWrite(const std::filesystem::path& file,
         const std::function<void(std::ostream&)>& write);
@@ -87,7 +89,7 @@ private:
  * Internal descriptor, temporary-path, and stream-buffer ownership stays within
  * this utility; callers do not need POSIX or application-specific dependencies.
  */
-void atomic_write(
+SIMPLEX_FILEIO_API void atomic_write(
     const std::filesystem::path& file,
     const std::function<void(std::ostream&)>& write);
 

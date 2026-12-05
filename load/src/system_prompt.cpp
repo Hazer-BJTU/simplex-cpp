@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "load/configuration.hpp"
 #include "yamlconfig/yaml_json.hpp"
 
@@ -49,7 +50,7 @@ model_io::PromptTemplate read_system_prompt(const std::filesystem::path& file) {
         (void)prompt.render();
         return prompt;
     } catch (const std::exception& error) {
-        throw std::invalid_argument("system prompt '" + file.string() + "': " + error.what());
+        throw std::invalid_argument("system prompt '" + textformat::diagnostic_path(file) + "': " + error.what());
     }
 }
 

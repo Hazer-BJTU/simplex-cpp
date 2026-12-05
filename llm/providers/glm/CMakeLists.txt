@@ -13,7 +13,7 @@
 # converse() exchange against a loopback server, so this directory needs the
 # test subdirectory gated like every other module.
 # =============================================================================
-add_library(llm_glm MODULE src/glm_plugin.cpp)
+simplex_add_plugin(llm_glm src/glm_plugin.cpp)
 target_include_directories(llm_glm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # PUBLIC, not PRIVATE: this plugin's own public header
 # (include/llm/glm/dialect.hpp) includes the adapter's
@@ -22,9 +22,7 @@ target_include_directories(llm_glm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
 # so nothing inherits it today; the declaration is what keeps the dependency
 # visible instead of ambient.
 target_link_libraries(llm_glm PUBLIC llm_chat_completions boost_dll_iface)
-target_compile_options(llm_glm PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(llm_glm PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(llm_glm PROPERTIES
     PREFIX "lib"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/plugins/llm")

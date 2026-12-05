@@ -13,6 +13,9 @@
 #include <boost/beast/core.hpp>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#ifdef _WIN32
+#include "endpoint/windows_trust.hpp"
+#endif
 
 namespace endpoint {
 
@@ -52,8 +55,8 @@ using http_stream = boost::beast::tcp_stream;
  * peer-certificate verification. Initialization is thread-safe. The returned
  * object is owned by the process and must not be destroyed by the caller.
  *
- * @throws boost::system::system_error if the system trust store cannot be
- *         configured.
+ * @throws std::exception if the default or explicitly selected trust store
+ *         cannot be configured.
  */
 inline ssl_context& get_global_ssl_context() {
     static std::once_flag initialize_ssl_context_flag;
@@ -63,11 +66,25 @@ inline ssl_context& get_global_ssl_context() {
         // (including TLS 1.3), rather than artificially pinning TLS 1.2.
         global_ssl_context =
             std::make_unique<ssl_context>(boost::asio::ssl::context::tls_client);
+#ifdef _WIN32
+        detail::configure_windows_trust(global_ssl_context->native_handle());
+#else
         global_ssl_context->set_default_verify_paths();
+#endif
         global_ssl_context->set_verify_mode(boost::asio::ssl::verify_peer);
     });
     return *global_ssl_context;
 }
+
+/// Borrow a caller's TLS context, or select the verified default when a TLS stream is opened.
+class TlsContextRef {
+public:
+    TlsContextRef() = default;
+    TlsContextRef(ssl_context& context) noexcept : context_(&context) {}
+    ssl_context& get() const { return context_ ? *context_ : get_global_ssl_context(); }
+private:
+    ssl_context* context_ = nullptr;
+};
 
 /// Deadline applied independently to the TCP connect and TLS handshake.
 inline constexpr std::size_t DEFAULT_TIMEOUT_SEC = 30;
@@ -200,11 +217,11 @@ struct connect_stream_flavour {
         boost::asio::any_io_executor executor,
         std::string host,
         std::string port,
-        ssl_context& context)
+        TlsContextRef context = {})
     {
         std::unique_ptr<Stream> stream;
         if constexpr (is_tls_stream_v<Stream>) {
-            stream = std::make_unique<Stream>(executor, context);
+            stream = std::make_unique<Stream>(executor, context.get());
 
             // SNI lets a server select the correct certificate on shared
             // endpoints.
@@ -274,7 +291,7 @@ create_connection_stream(
     boost::asio::any_io_executor executor,
     std::string host,
     std::string port = std::string(default_connection_port_v<Stream>),
-    ssl_context& context = get_global_ssl_context())
+    TlsContextRef context = {})
 {
     co_return co_await connect_stream_flavour<Stream>::connect(
         executor, host, port, context);
@@ -296,7 +313,7 @@ boost::asio::awaitable<std::unique_ptr<Stream>>
 create_connection_stream(
     std::string host,
     std::string port = std::string(default_connection_port_v<Stream>),
-    ssl_context& context = get_global_ssl_context())
+    TlsContextRef context = {})
 {
     auto executor = co_await boost::asio::this_coro::executor;
     co_return co_await connect_stream_flavour<Stream>::connect(
@@ -434,7 +451,7 @@ create_http_connection_stream(
     std::string port = std::string(DEFAULT_HTTP_PORT)
 ) {
     co_return co_await connect_stream_flavour<http_stream>::connect(
-        executor, host, port, get_global_ssl_context());
+        executor, host, port);
 }
 
 /**
@@ -455,7 +472,7 @@ create_http_connection_stream(
 ) {
     auto executor = co_await boost::asio::this_coro::executor;
     co_return co_await connect_stream_flavour<http_stream>::connect(
-        executor, host, port, get_global_ssl_context());
+        executor, host, port);
 }
 
 /**

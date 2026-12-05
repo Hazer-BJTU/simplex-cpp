@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #define BOOST_TEST_MODULE CoreCompactBudget
 #include <boost/test/unit_test.hpp>
 #include "core/compact.hpp"
@@ -11,7 +12,7 @@ BOOST_AUTO_TEST_CASE(preview_accounts_for_fixed_overhead_and_one_shared_slack) {
     state.system_prompt.add_section("base", "Instructions", std::string(40 * 1024, 'P'));
     state.system_prompt.add_section("memory.runtime", "Memory", std::string(80 * 1024, 'M'));
     state.tools.push_back({});
-    const auto file = fs::path("/tmp") / std::string(150, 'D') / "memory.md";
+    const auto file = fs::temp_directory_path() / std::string(150, 'D') / "memory.md";
     const auto plan = core::plan_compact(state, file);
     BOOST_TEST(plan.fixed_bytes + plan.summary_bytes == core::compact_context_max_bytes + core::compact_context_slack_bytes);
     BOOST_TEST(plan.fixed_bytes == plan.prompt.render().markdown.size() + Json(state.tools).dump().size());
@@ -19,7 +20,7 @@ BOOST_AUTO_TEST_CASE(preview_accounts_for_fixed_overhead_and_one_shared_slack) {
     const auto preview = core::compact_prompt(plan, std::string(2 * plan.summary_bytes, 'S'));
     BOOST_TEST(preview.truncated);
     BOOST_CHECK(preview.summary.size() <= plan.summary_bytes);
-    BOOST_CHECK(preview.summary.find(file.string()) != std::string::npos);
+    BOOST_CHECK(preview.summary.find(textformat::diagnostic_path(file)) != std::string::npos);
     BOOST_CHECK(preview.summary.find("Summary truncated") != std::string::npos);
     model_io::AgentInputState replacement;
     replacement.tools = state.tools;
@@ -58,13 +59,16 @@ BOOST_AUTO_TEST_CASE(small_context_uses_relaxed_reduction_target_and_long_path_f
 
 BOOST_AUTO_TEST_CASE(protects_explicit_absolute_references_in_retained_state) {
     model_io::AgentInputState state;
-    const fs::path root = "/tmp/memory-目标\"\\";
-    state.system_prompt.add_section("memory.runtime", "Memory", (root / "first/state.json").string());
-    state.extras = Json{{"retrieval", Json::array({(root / "second/state.json").string(),
-        (root / "first/state.json").string(), "relative/third/state.json"})}};
+    auto root = fs::temp_directory_path() / fs::path(u8"memory-目标");
+#ifndef _WIN32
+    root += "\"\\";
+#endif
+    state.system_prompt.add_section("memory.runtime", "Memory", textformat::diagnostic_path(root / "first/state.json"));
+    state.extras = Json{{"retrieval", Json::array({textformat::diagnostic_path(root / "second/state.json"),
+        textformat::diagnostic_path(root / "first/state.json"), "relative/third/state.json"})}};
     model_io::UserLoopStep turn;
     turn.user_input.content.push_back({});
-    turn.user_input.content.back().raw = "Look at " + (root / "third/state.json").string();
+    turn.user_input.content.back().raw = "Look at " + textformat::diagnostic_path(root / "third/state.json");
     state.turns.push_back(std::move(turn));
     const auto references = core::compact_archive_references(state, root);
     BOOST_TEST(references.size() == 3u);

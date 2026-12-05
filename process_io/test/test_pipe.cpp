@@ -7,7 +7,9 @@
 #include <boost/asio/post.hpp>
 #include <thread>
 #include <csignal>
+#ifndef _WIN32
 #include <pthread.h>
+#endif
 #include <boost/scope/scope_exit.hpp>
 
 using namespace process_io;
@@ -309,6 +311,7 @@ BOOST_AUTO_TEST_CASE(drain_is_interruptible_but_join_shields_caller_cancellation
     });
 }
 
+#ifndef _WIN32
 BOOST_AUTO_TEST_CASE(peer_closure_preserves_sigpipe_disposition_mask_and_existing_pending_signal)
 {
     Harness h;
@@ -346,6 +349,8 @@ BOOST_AUTO_TEST_CASE(peer_closure_preserves_sigpipe_disposition_mask_and_existin
         BOOST_TEST(after_action.sa_flags == original_action.sa_flags);
     });
 }
+
+#endif
 
 BOOST_AUTO_TEST_CASE(forced_input_stop_preserves_output_until_the_separate_join_fence)
 {

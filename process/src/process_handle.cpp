@@ -1,7 +1,7 @@
 #include "process/process_handle.hpp"
 #include "subprocess/child.hpp"
 #include "process_io/anonymous_pipe.hpp"
-#include "process_io/posix_pty.hpp"
+#include "process_io/terminal_io.hpp"
 #include "logging/logger.hpp"
 #include <boost/asio/experimental/awaitable_operators.hpp>
 #include <format>
@@ -27,7 +27,7 @@ ProcessHandle::ProcessHandle(LaunchSpec spec, process_io::Executor strand)
       _strand(std::move(strand)),
       _io(_spec.tty
               ? std::unique_ptr<process_io::ProcessIoEnvironment>(
-                    std::make_unique<process_io::PosixPtyIo>(_strand, _spec.max_output_bytes))
+                    std::make_unique<process_io::TerminalIo>(_strand, _spec.max_output_bytes))
               : std::make_unique<process_io::AnonymousPipeIo>(_strand, _spec.max_output_bytes))
 {
     // The environment is still unpublished, so attachment preparation and launch

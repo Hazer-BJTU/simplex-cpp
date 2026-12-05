@@ -1,4 +1,5 @@
 #pragma once
+#include "persistence/export.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,7 +50,7 @@ enum class Backend {
 };
 
 /** Stable wire and diagnostic label for a backend ("json" or "sqlite"). */
-const char* backend_name(Backend backend);
+SIMPLEX_PERSISTENCE_API const char* backend_name(Backend backend);
 
 /**
  * Required-checkpoint boundaries.
@@ -68,7 +69,7 @@ enum class Boundary {
 };
 
 /** Wire label for a boundary; throws for an invalid value. */
-const char* boundary_name(Boundary boundary);
+SIMPLEX_PERSISTENCE_API const char* boundary_name(Boundary boundary);
 
 /**
  * Outcome of one durable store operation.
@@ -130,7 +131,7 @@ struct CommitReceipt {
  * NotCommitted leaves the previous state intact, while Unknown means the
  * replacement may already be visible with uncertain crash durability.
  */
-class StoreError : public std::runtime_error {
+class SIMPLEX_PERSISTENCE_API StoreError : public std::runtime_error {
 public:
     StoreError(
         const std::string& message, Backend backend, CommitStatus status,
@@ -239,7 +240,7 @@ struct ArchivePruneRequest {
  * they never report a damaged store as empty, never reopen a stale fallback and
  * never rewrite a settled archive.
  */
-class StateStore {
+class SIMPLEX_PERSISTENCE_API StateStore {
 public:
     virtual ~StateStore();
 
@@ -414,7 +415,7 @@ struct JsonStoreOptions {
  * leaves legacy `state.md` artifacts, unknown files, symlinks and incomplete
  * archives alone. Construction performs no I/O.
  */
-std::unique_ptr<StateStore> make_json_store(
+SIMPLEX_PERSISTENCE_API std::unique_ptr<StateStore> make_json_store(
     std::string session_id, JsonStoreOptions options);
 
 /**
@@ -422,7 +423,7 @@ std::unique_ptr<StateStore> make_json_store(
  * Ordering and deadlines use other mechanisms. Throws when the C library cannot
  * format the current time.
  */
-std::string utc_timestamp();
+SIMPLEX_PERSISTENCE_API std::string utc_timestamp();
 
 } // namespace persistence
 
@@ -431,6 +432,6 @@ namespace persistence {
  * Current snapshots and immutable compact archives share the same database.
  * Missing files are absent on load, never created by inspection.
  */
-std::unique_ptr<StateStore> make_sqlite_store(
+SIMPLEX_PERSISTENCE_API std::unique_ptr<StateStore> make_sqlite_store(
     std::string session_id, std::filesystem::path state_directory);
 }

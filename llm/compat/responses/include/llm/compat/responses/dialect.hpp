@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llm/compat/responses/export.hpp"
+
 #include <memory>
 
 #include <nlohmann/json.hpp>
@@ -16,7 +18,7 @@ namespace llm::responses {
  * or one decoded event. Rewrites are deliberately JSON-level: provider-only
  * types never cross the LLM plugin ABI.
  */
-class ResponsesDialect {
+class SIMPLEX_RESPONSES_API ResponsesDialect {
 public:
     virtual ~ResponsesDialect() = default;
 

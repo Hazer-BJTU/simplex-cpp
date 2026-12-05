@@ -1,8 +1,9 @@
-/** Small Linux filesystem primitives shared by the two installer transactions. */
+/** Filesystem publication and kernel locks shared by the installer transactions. */
 import { spawn } from 'node:child_process';
 import { open, rename, rm, lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { windowsInstall, windowsLock } from './windows.ts';
 
 export async function exists(path: string): Promise<boolean> {
     try { await lstat(path); return true; }
@@ -14,6 +15,7 @@ export async function exists(path: string): Promise<boolean> {
 
 /** Persist the directory entries used by rollback and crash recovery. */
 export async function syncDirectory(path: string): Promise<void> {
+    if (process.platform === 'win32') return windowsInstall('SyncDirectory', path);
     const handle = await open(path, 'r');
     try { await handle.sync(); }
     finally { await handle.close(); }
@@ -37,15 +39,17 @@ export async function atomicWrite(path: string, contents: string, mode = 0o600):
 }
 
 /**
- * Hold a util-linux advisory lock in a child whose stdin is owned by this
- * process. EOF (including process death) releases it. Never unlink the lock
- * file: doing so would let a later caller lock a different inode concurrently.
+ * Hold flock or a Windows exclusive file handle in a child owned through
+ * stdin. EOF releases it even if the installer exits during publication.
+ * The persistent lock file keeps one identity across attempts.
  */
-export async function acquireLock(path: string): Promise<() => Promise<void>> {
+export async function acquireLock(path: string, legacyWorkspace?: string): Promise<() => Promise<void>> {
     if (await exists(path) && !(await lstat(path)).isFile()) throw new Error(`Invalid installer lock file: ${path}`);
-    const handle = await open(path, 'a', 0o600);
-    await handle.close();
-    const child = spawn('flock', ['--exclusive', '--nonblock', path, process.execPath, '-e',
+    if (process.platform !== 'win32') {
+        const handle = await open(path, 'a', 0o600);
+        await handle.close();
+    }
+    const child = process.platform === 'win32' ? windowsLock(path, legacyWorkspace) : spawn('flock', ['--exclusive', '--nonblock', path, process.execPath, '-e',
         "process.stdout.write('locked\\n'); process.stdin.resume();"], {
         // A terminal SIGINT must not release the lock before the parent finishes
         // publication/rollback. Parent death still closes stdin automatically.
@@ -68,7 +72,7 @@ export async function acquireLock(path: string): Promise<() => Promise<void>> {
                 error ? reject(error) : resolve();
             };
             child.once('error', error => finish(error));
-            child.once('close', () => finish(new Error(`Another installer holds the lock, or flock failed: ${path} ${diagnostics.trim()}`)));
+            child.once('close', () => finish(new Error(`Cannot acquire installer lock (another installer may hold it): ${path} ${diagnostics.trim()}`)));
             let acknowledgement = '';
             child.stdout.on('data', chunk => {
                 acknowledgement += String(chunk);

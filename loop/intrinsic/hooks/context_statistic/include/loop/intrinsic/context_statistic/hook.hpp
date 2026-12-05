@@ -1,4 +1,5 @@
 #pragma once
+#include "loop/intrinsic/context_statistic/export.hpp"
 
 #include "loop/intrinsic/hook_config.hpp"
 #include "loop/events.hpp"
@@ -23,7 +24,7 @@ namespace loop::intrinsic {
  * EditOnRunFinished; the response being accounted must still be present at
  * this hook's callback. The host must not mutate this hook's status slot.
  */
-class ContextStatisticHook final : public IntrinsicLoopHook {
+class SIMPLEX_CONTEXT_STATISTIC_API ContextStatisticHook final : public IntrinsicLoopHook {
 public:
     static constexpr std::string_view kName = "context_statistic";
 

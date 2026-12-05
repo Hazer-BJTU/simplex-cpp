@@ -1,4 +1,5 @@
 /** Capture startup configuration and reproduce it with fresh persistence/identity. */
+import { targetPaths } from '../launch/management.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, isAbsolute, resolve, basename, dirname } from 'node:path';
 import { parseDocument, isMap } from 'yaml';
@@ -88,7 +89,7 @@ export function cleanFork(config: HubConfig, parent: Session, child: Session): v
         // Reserve locally before the receipt. No remote mutation happens until
         // supervised startup after the durable child/receipt commit.
         bindManagedSession(config, child.id, { ...managed.launcher,
-            root: dirname(managed.reference.directory), timeoutMs: managed.timeoutMs }, '', {
+            root: targetPaths(managed.launcher.target).dirname(managed.reference.directory), timeoutMs: managed.timeoutMs }, '', {
             allocation_id: managed.reference.allocationId, directory: managed.reference.directory,
             lifecycle_id: managed.lifecycle.id, revision: managed.lifecycle.revision,
         });

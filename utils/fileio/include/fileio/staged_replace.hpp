@@ -1,5 +1,8 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
+#include <memory>
 #include <stop_token>
 
 #include <cstddef>
@@ -58,7 +61,7 @@ public:
  * callers must receive the actual publication/durability outcome. OS calls
  * already in progress (including fsync) cannot be forcibly interrupted.
  */
-class StagedReplacement {
+class SIMPLEX_FILEIO_API StagedReplacement {
 public:
     /** Open the source; create the candidate lazily; see the class contract. */
     explicit StagedReplacement(
@@ -123,6 +126,10 @@ public:
     void discard() noexcept;
 
 private:
+#ifdef _WIN32
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+#else
     void ensure_candidate();
     void finish_candidate();
     void confirm_source_unchanged(int descriptor) const;
@@ -141,6 +148,7 @@ private:
     int directory_ = -1;
     bool consumed_ = false;
     std::stop_token stop_;
+#endif
 };
 
 } // namespace fileio

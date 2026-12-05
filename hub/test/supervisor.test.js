@@ -8,15 +8,23 @@
  * leave.
  */
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { parse, stringify } from 'yaml';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { after, describe, it } from 'node:test';
 import { PROCESS_STATE, isSameProcess, processIdentity, readProcessStartTime } from '../src/launch/supervisor.ts';
+import { windowsJobStatus } from '../src/launch/windows-process.ts';
+import { windowsPowerShell } from '../src/windows-shell.ts';
 import { sessionDir, workerConfigPath } from '../src/launch/config-render.ts';
+import { bindManagedSession, defaultLocalManagement, managedRecordPath } from '../src/launch/managed-sessions.ts';
 import { until } from './helpers/worker.js';
 import { startTestHub } from './helpers/hub.js';
 
@@ -32,6 +40,10 @@ function supervisorOverrides(extra = {}) {
             sigkillGraceMs: 1000,
             ...extra,
         },
+        // Windows starts executable images directly. Use Node to run the JS
+        // fixture; tests of direct-executable startup select that path below.
+        ...(process.platform === 'win32' ? { launcher: { kind: 'command',
+            command: [process.execPath, FIXTURE, '--config', '{config}', '--session', '{session}'] } } : {}),
     };
 }
 
@@ -93,9 +105,9 @@ describe('worker supervisor', () => {
     });
 
     it('refuses a custom prompt missing beside the worker and names both remedies', async () => {
-        const { ctx, session } = await setup(supervisorOverrides({
+        const { ctx, session } = await setup({ ...supervisorOverrides({
             systemPromptFile: 'prompts/absent-custom.yaml',
-        }));
+        }), launcher: { kind: 'simplex-worker' } });
         const started = await ctx.hub.supervisor.start(session);
         assert.equal(started.ok, false, started.error);
         assert.match(started.error, /prompts\/absent-custom\.yaml/);
@@ -294,7 +306,7 @@ describe('worker supervisor', () => {
         assert.match(readFileSync(path, 'utf8'), /Keep this operator comment/);
     });
 
-    it('escalates to SIGTERM and then SIGKILL for a worker that refuses to leave', async () => {
+    it('escalates after the protocol deadline for a worker that refuses to leave', async () => {
         const overrides = supervisorOverrides();
         const ctx = await startTestHub(overrides);
         hubs.push(ctx);
@@ -309,21 +321,164 @@ describe('worker supervisor', () => {
         assert.equal(stopped.forced, true);
         // The fixture ignores SIGTERM, so only SIGKILL can end it; with the
         // process-group option off the signal still goes to the process alone.
-        assert.equal(stopped.how, 'sigkill');
+        assert.equal(stopped.how, process.platform === 'win32' ? 'windows-terminate' : 'sigkill');
         assert.equal(session.process.state, PROCESS_STATE.exited);
     });
 
-    it('force-kills a stuck worker through its process group', async () => {
+    it('requires evidence for the current launch when force-kill has no process record', async t => {
+        const { ctx, session } = await setup();
+        session.lifecycleId = 'current';
+        const stop = () => ctx.hub.supervisor.forceKillProcess(session);
+        const journal = bindManagedSession(ctx.config, session.id, defaultLocalManagement(ctx.config, {}), '{}');
+        const path = managedRecordPath(ctx.config, session.id);
+        t.after(() => { session.connection = null; fs.rmSync(path, { force: true }); });
+        const publish = (id, dispatch) => writeFileSync(path, JSON.stringify({
+            ...journal, lifecycle: { id, revision: 1, dispatch },
+        }));
+        for (const [id, dispatch] of [['current', 'pending'], ['current', undefined], ['previous', 'completed']]) {
+            publish(id, dispatch);
+            const result = await stop();
+            assert.equal(result.ok, false);
+            assert.equal(result.how, 'termination-unconfirmed');
+            assert.equal(result.forced, false);
+        }
+        publish('current', 'prepared');
+        assert.deepEqual(await stop(), { ok: true, how: 'managed-not-dispatched', forced: false });
+        publish('current', 'completed');
+        assert.deepEqual(await stop(), { ok: true, how: 'already-exited', forced: false });
+        session.connection = { isOpen: true };
+        assert.equal((await stop()).ok, false);
+    });
+
+    it('force-kills a stuck worker and its descendant', async t => {
         const overrides = supervisorOverrides();
         const ctx = await startTestHub(overrides);
         hubs.push(ctx);
         const session = ctx.hub.registry.create('sup-force');
-        await ctx.hub.supervisor.start(session, { extraArgs: ['--hang', '--ignore-shutdown'] });
-        await until(() => session.process.state === PROCESS_STATE.running);
-        const killed = await ctx.hub.supervisor.forceKill(session);
+        // Only the descendant owns this connection. EOF observes termination
+        // even in a container whose init has not reaped the zombie yet.
+        let descendant;
+        const server = createServer(socket => {
+            descendant = socket;
+            socket.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+            socket.resume();
+        });
+        t.after(() => { descendant?.destroy(); server.close(); });
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const start = await ctx.hub.supervisor.start(session, {
+            extraArgs: ['--hang', '--ignore-shutdown', '--child-port', String(server.address().port),
+                ...(process.platform === 'win32' ? ['--through-intermediary'] : [])] });
+        assert.ok(start.ok, start.error);
+        await until(() => descendant, { label: 'fixture descendant connection', timeout: 5000 });
+        if (process.platform === 'win32') {
+            const record = session.process;
+            await waitForWorkerLog(record.logPath, ['fixture: intermediary exited 0']);
+            const echoed = once(descendant, 'data');
+            descendant.write('still alive');
+            assert.equal((await echoed)[0].toString(), 'still alive');
+            const stamp = record.pidStartTime;
+            record.pidStartTime = '1'; // Simulate a stale persisted incarnation.
+            try {
+                assert.equal((await ctx.hub.supervisor.forceKill(session, session.lifecycleId)).ok, false);
+                assert.equal(record.processGroupKilled, false);
+                assert.equal(record.child.exitCode, null);
+            } finally { record.pidStartTime = stamp; }
+        }
+        const killed = await ctx.hub.supervisor.forceKill(session, session.lifecycleId);
         assert.equal(killed.ok, true);
-        assert.equal(killed.how, 'sigkill-process-group');
+        assert.equal(killed.how, process.platform === 'win32' ? 'windows-process-tree' : 'sigkill-process-group');
         assert.equal(session.process.processGroupKilled, true);
+        await until(() => descendant.destroyed, { label: 'fixture descendant exit' });
+    });
+
+    it('can terminate only the Windows root, then drain its surviving job', { skip: process.platform !== 'win32' }, async t => {
+        const ctx = await startTestHub(supervisorOverrides());
+        hubs.push(ctx);
+        const session = ctx.hub.registry.create('sup-single');
+        const server = createServer();
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const connected = once(server, 'connection');
+        t.after(() => server.close());
+        const started = await ctx.hub.supervisor.start(session, { extraArgs: ['--through-intermediary',
+            '--child-port', String(server.address().port)] });
+        assert.ok(started.ok, started.error);
+        const [leaf] = await connected;
+        leaf.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+        t.after(() => leaf.destroy());
+        await waitForWorkerLog(session.process.logPath, ['fixture: intermediary exited 0']);
+        assert.equal((await ctx.hub.supervisor.forceKill(session, session.lifecycleId, { processGroup: false })).how, 'windows-terminate');
+        const reply = once(leaf, 'data');
+        leaf.write('root exited');
+        assert.equal((await reply)[0].toString(), 'root exited');
+        assert.equal(session.process.processGroupKilled, false);
+        const { pid, pidStartTime, windowsJob } = session.process;
+        const probe = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -Name JobProbe -Namespace Test -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenJobObject(uint access, bool inherit, string name);
+'@
+$job = [Test.JobProbe]::OpenJobObject(4, $false, ('Global\\Simplex-Hub-' + $env:SIMPLEX_TEST_JOB))
+try { if ($job.IsInvalid) { exit 1 } } finally { $job.Dispose() }`;
+        execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+            Buffer.from(probe, 'utf16le').toString('base64')], { env: { ...process.env, SIMPLEX_TEST_JOB: windowsJob }, windowsHide: true });
+        assert.equal(await windowsJobStatus(pid, pidStartTime, windowsJob), 'retained');
+        // Both name lookups were in the root's own logon session. Another
+        // handle pinning that PID cannot keep an unrelated missing job alive.
+        assert.equal(await windowsJobStatus(pid, pidStartTime, randomUUID()), 'absent');
+        const killed = await ctx.hub.supervisor.forceKill(session, session.lifecycleId);
+        assert.deepEqual(killed, { ok: true, how: 'windows-process-tree', forced: true });
+        assert.equal(session.process.processGroupKilled, true);
+        await until(() => leaf.destroyed, { label: 'job drained after root exit' });
+    });
+
+    it('keeps a missing legacy Windows job unconfirmed in a different logon session',
+        { skip: process.platform !== 'win32' }, async t => {
+            // Read-only lookup. A live incarnation in another logon session
+            // can own a Local name that neither lookup in this session sees.
+            const script = `$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+foreach ($p in (Get-Process)) {
+    if ($p.Id -le 4 -or $p.SessionId -eq $session) { continue }
+    try {
+        if ($p.StartTime) { Write-Output "$($p.Id) $($p.StartTime.ToFileTimeUtc())"; break }
+    } catch { }
+}`;
+            const result = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script],
+                { encoding: 'utf8', windowsHide: true }).trim();
+            if (!result) return t.skip('no inspectable process in another Windows logon session');
+            const [pid, stamp] = result.split(' ');
+            assert.equal(await windowsJobStatus(Number(pid), stamp, randomUUID()), 'unknown');
+        });
+
+    it('records an unexpected exit and starts a responsive replacement', async () => {
+        const { ctx, session } = await setup();
+        assert.equal((await ctx.hub.supervisor.start(session)).ok, true);
+        await until(() => session.connected);
+        const previous = session.process;
+        session.connection.send({ type: 'signal', data: { operation: 'exit_fixture' } });
+        await until(() => previous.state === PROCESS_STATE.failed && !session.connected);
+        assert.equal(previous.exitCode, 23);
+        assert.equal((await ctx.hub.supervisor.start(session)).ok, true);
+        await until(() => session.connected);
+        assert.notEqual(session.process, previous);
+        assert.equal((await ctx.hub.supervisor.stop(session)).how, 'shutdown-signal');
+    });
+
+    it('stops an adopted local process only with its recorded incarnation', async () => {
+        const { ctx, session } = await setup();
+        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+        const exited = new Promise(resolve => child.once('exit', resolve));
+        try {
+            assert.equal(ctx.hub.supervisor.adopt(session, { pid: child.pid, pid_start_time: '1' }), false);
+            const stamp = readProcessStartTime(child.pid);
+            assert.ok(stamp);
+            assert.equal(ctx.hub.supervisor.adopt(session, { pid: child.pid, pid_start_time: stamp }), true);
+            const stopped = await ctx.hub.supervisor.forceKill(session, session.lifecycleId, { processGroup: false });
+            assert.ok(stopped.ok && stopped.forced, JSON.stringify(stopped));
+            assert.equal(session.process.state, PROCESS_STATE.exited);
+        } finally { child.kill('SIGKILL'); await exited; }
     });
 
     it('reports an invalid session spec without spawning anything', async () => {
@@ -336,12 +491,51 @@ describe('worker supervisor', () => {
     });
 
     it('reports a spawn failure instead of pretending the worker started', async () => {
-        const { ctx, session } = await setup(supervisorOverrides({ bin: '/nonexistent/simplex_worker' }));
+        const { ctx, session } = await setup({ ...supervisorOverrides({ bin: '/nonexistent/simplex_worker' }),
+            launcher: { kind: 'simplex-worker' } });
         const result = await ctx.hub.supervisor.start(session);
         assert.equal(result.ok, false);
         assert.match(result.error, /cannot spawn/);
         assert.equal(session.process.state, PROCESS_STATE.failed);
         assert.match(session.process.error, /ENOENT/);
+    });
+
+    it('applies the session PATH and relative Node preload only to the Windows worker', { skip: process.platform !== 'win32' }, async t => {
+        const cwd = fs.mkdtempSync(join(tmpdir(), 'simplex worker env '));
+        t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+        const bin = join(cwd, 'worker bin');
+        mkdirSync(bin);
+        const executable = join(bin, 'session-worker.exe');
+        fs.copyFileSync(process.execPath, executable, fs.constants.COPYFILE_FICLONE);
+        writeFileSync(join(cwd, 'worker-settings.cjs'), `
+            require('node:fs').writeFileSync('observed.json', JSON.stringify({
+                pid: process.pid, value: process.env.WORKER_VALUE, empty: process.env.EMPTY_VALUE
+            }));`);
+        const { ctx, session } = await setup({ launcher: { kind: 'command', cwd,
+            command: ['session-worker', FIXTURE, '--config', '{config}', '--session', '{session}'] } },
+        { env: { Path: bin, NODE_OPTIONS: '--require ./worker-settings.cjs', WORKER_VALUE: '猫=a b', EMPTY_VALUE: '' } });
+        const started = await ctx.hub.supervisor.start(session);
+        assert.equal(started.ok, true, started.error);
+        try {
+            await until(() => session.identity.state === 'live', { timeout: 15000, label: 'worker with relative preload' });
+            assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'observed.json'), 'utf8')),
+                { pid: started.pid, value: '猫=a b', empty: '' });
+        } finally { await ctx.hub.supervisor.stop(session); }
+    });
+
+    it('starts a bare executable found only in a Windows cwd containing a semicolon', { skip: process.platform !== 'win32' }, async t => {
+        const cwd = fs.mkdtempSync(join(tmpdir(), 'simplex work;archive '));
+        t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+        fs.copyFileSync(join(process.env.SystemRoot, 'System32', 'cmd.exe'), join(cwd, 'cwd-only.exe'));
+        const { ctx, session } = await setup({ launcher: { kind: 'command', cwd,
+            command: ['cwd-only', '/d', '/c', 'echo cwd-selected'] } }, { env: { PATH: join(cwd, 'unused') } });
+        const response = await fetch(ctx.base + '/api/sessions/' + session.id + '/start', { method: 'POST' });
+        const result = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.ok(result.ok);
+        await session.process.exited;
+        assert.equal(session.process.exitCode, 0);
+        await waitForWorkerLog(session.process.logPath, ['cwd-selected']);
     });
 
     it('runs a template launcher with expanded placeholders', async () => {
@@ -366,7 +560,7 @@ describe('worker supervisor', () => {
 });
 
 describe('process identity helpers', () => {
-    it('does not mistake a hidden procfs entry for termination', () => {
+    it('does not mistake a hidden procfs entry for termination', { skip: process.platform !== 'linux' }, () => {
         const startTime = readProcessStartTime(process.pid);
         const original = fs.readFileSync;
         fs.readFileSync = (path, ...args) => {

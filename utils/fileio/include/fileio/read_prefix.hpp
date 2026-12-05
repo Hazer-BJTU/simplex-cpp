@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -17,7 +19,7 @@ namespace fileio {
  * open, status, read and non-regular-file failures throw std::system_error.
  * Allocation errors propagate. max_bytes bounds both memory and bytes read.
  */
-[[nodiscard]] std::string read_prefix(
+[[nodiscard]] SIMPLEX_FILEIO_API std::string read_prefix(
     const std::filesystem::path& path,
     std::size_t max_bytes);
 

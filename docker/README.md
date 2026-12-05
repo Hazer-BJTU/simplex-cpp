@@ -230,11 +230,12 @@ Both CI stages consume exactly this tree. `portable-release` installs into
 unpacks the same build and stage on stock Ubuntu 22.04 and AlmaLinux 9 and runs
 the full suite there. CI also packages the untouched stage with
 `docker/package-worker-release.sh` and checks the downloadable archive on both
-target systems. A `v<VERSION>` tag on `main` runs `.github/workflows/release-worker.yml`:
-it repeats the portable Release build with LTO enabled, tests the archive on
-both targets, then publishes the archive and `SHA256SUMS` as a GitHub release.
-The Hub is not part of this worker archive. See `docker/WORKER_RELEASE.md` for
-the instructions included in each download.
+target systems. The tag release workflow repeats the portable Release build
+with LTO and tests the archive on both targets. It assembles the glibc, musl
+and Windows workers and the PTC source archive with one `SHA256SUMS`. The
+matching Hub npm tarball and Windows archive pass a clean Server Core install
+before draft preparation. See the [release CI guide](../.github/ci/README.md#windows-in-a-tagged-release)
+and the [standard Linux package instructions](WORKER_RELEASE.md).
 
 
 | Piece | Version | Where | Notes |

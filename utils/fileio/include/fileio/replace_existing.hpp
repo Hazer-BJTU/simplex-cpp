@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,12 +12,14 @@
 namespace fileio {
 
 /** The target changed during snapshot acquisition or before publication. */
-class ReplaceConflict : public std::runtime_error {
+class SIMPLEX_FILEIO_API ReplaceConflict : public std::runtime_error {
 public:
     explicit ReplaceConflict(const std::string& reason);
 };
 
-/** POSIX identity and mutation metadata observed on the opened file. */
+/** Identity and mutation metadata from the opened file. On Windows, device
+ * and inode/file_id_high identify the volume and file, mode holds Win32
+ * attributes, and the security descriptor is preserved directly by handle. */
 struct FileIdentity {
     std::uintmax_t device = 0;
     std::uintmax_t inode = 0;
@@ -28,6 +32,10 @@ struct FileIdentity {
     std::intmax_t changed_seconds = 0;
     long modified_nanoseconds = 0;
     long changed_nanoseconds = 0;
+
+#ifdef _WIN32
+    std::uint64_t file_id_high = 0; // upper half of the Windows 128-bit file ID
+#endif
 
     bool operator==(const FileIdentity&) const = default;
 };
@@ -45,7 +53,7 @@ struct EditableSnapshot {
  * max_bytes. The parent path may still contain symlinks. This synchronous
  * read is not an atomic filesystem snapshot.
  */
-[[nodiscard]] EditableSnapshot read_editable_file(
+[[nodiscard]] SIMPLEX_FILEIO_API EditableSnapshot read_editable_file(
     const std::filesystem::path& path, std::size_t max_bytes);
 
 /**
@@ -55,8 +63,9 @@ struct EditableSnapshot {
  * checks identity and metadata again immediately before rename. Rejects final
  * symlinks, files with multiple hard links, special mode bits, missing files
  * and conflicts.
- * Preserves owner, group and POSIX mode bits; other inode metadata, including
- * ACLs and extended attributes, is not preserved. An independent writer that
+ * On POSIX, preserves owner, group and mode bits. Windows preserves the owner,
+ * group and DACL and refuses encrypted files and named streams. Other metadata
+ * is filesystem-specific. An independent writer that
  * ignores this protocol may race after the final check; this is best-effort
  * conflict detection, not an atomic compare-and-swap transaction.
  *
@@ -65,7 +74,7 @@ struct EditableSnapshot {
  * new contents are visible but directory synchronization failed. Other errors
  * occur before publication. No parent directories are created.
  */
-void replace_existing_file(
+SIMPLEX_FILEIO_API void replace_existing_file(
     const std::filesystem::path& path,
     const EditableSnapshot& expected,
     std::string_view replacement);

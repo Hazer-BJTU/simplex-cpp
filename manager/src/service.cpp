@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "manager/service.hpp"
 #include "persistence/selection.hpp"
 
@@ -9,6 +10,10 @@
 #include <system_error>
 #include "fileio/atomic_write.hpp"
 #include "fileio/child_path.hpp"
+#include "fileio/path_links.hpp"
+#ifdef _WIN32
+#include "windows_directory.hpp"
+#endif
 #include "fileio/directory_tree_lock.hpp"
 #include "load/persistence.hpp"
 #include "yamlconfig/yaml_json.hpp"
@@ -34,19 +39,26 @@ std::string identifier(const Json& object, const char* key) {
 
 /** Reject links, including dangling links, rather than following managed paths. */
 void ordinary_path(const fs::path& path) {
-    fs::path current;
-    for (const auto& component : path) {
-        current /= component;
-        std::error_code error;
-        const auto status = fs::symlink_status(current, error);
-        if (error && error != std::errc::no_such_file_or_directory) {
-            throw std::system_error(error);
-        }
-        if (fs::is_symlink(status)) {
-            throw Error("unsafe_path", "managed paths must not contain symbolic links");
-        }
+    try {
+        if (fileio::has_link_component(path))
+            throw Error("unsafe_path", "managed paths must not contain links or reparse points");
+    } catch (const std::invalid_argument& error) {
+        throw Error("unsafe_path", error.what());
     }
 }
+
+void create_managed_directory(const fs::path& path) {
+#ifdef _WIN32
+    private_managed_directory(path, true);
+#else
+    fs::create_directory(path);
+    fs::permissions(path, fs::perms::owner_all);
+#endif
+}
+
+#ifndef _WIN32
+bool is_metadata_name(const fs::path& component) { return component == ".simplex-manager"; }
+#endif
 
 /** Stable sibling metadata survives root deletion, preventing lock-inode races. */
 struct Paths {
@@ -57,39 +69,71 @@ struct Paths {
     fs::path config;
 };
 
+// The manager has already checked every existing component for reparse points.
+// MSVC resolves the existing prefix by handle and keeps any missing suffix.
+fs::path ownership_path(const fs::path& path) {
+#ifdef _WIN32
+    return fs::weakly_canonical(path);
+#else
+    return path;
+#endif
+}
+
+bool same_managed_path(const fs::path& stored, const fs::path& requested) {
+    if (stored.native() == requested.native()) return true;
+#ifdef _WIN32
+    if (!stored.is_absolute() || stored != stored.lexically_normal()
+        || stored.native().find(L'\0') != std::wstring::npos) return false;
+    ordinary_path(stored);
+    ordinary_path(requested);
+    return ownership_path(stored) == ownership_path(requested);
+#else
+    return false;
+#endif
+}
+
 Paths paths(const Json& request) {
     if (!request.contains("directory") || !request.at("directory").is_string()) {
         throw Error("invalid_request", "directory must be an absolute target path");
     }
     const auto value = request.at("directory").get<std::string>();
-    fs::path root(value);
+    const auto root = textformat::path_from_utf8(value);
     if (value.find('\0') != std::string::npos || !root.is_absolute()
         || root != root.lexically_normal() || root.filename().empty()
-        || root.filename() == "." || root.filename() == ".."
-        || root.filename() == ".simplex-manager") {
+        || root.filename() == "." || root.filename() == "..") {
         throw Error("invalid_request", "directory must be a normalized absolute allocation path");
     }
     for (const auto& part : root) {
-        if (part == ".." || part == ".simplex-manager") {
+        if (part == ".." || is_metadata_name(part)) {
             throw Error("invalid_request", "parent traversal and manager metadata paths are not allowed");
         }
     }
     ordinary_path(root);
     // A parent removal must never erase another independently leased allocation.
     // Allocations are flat ownership units even when their parent is operator-selected.
-    for (auto parent = root.parent_path(); parent != parent.root_path(); parent = parent.parent_path()) {
-        const auto ancestor = parent.parent_path() / ".simplex-manager"
-            / (parent.filename().string() + ".json");
+    const auto key = ownership_path(root);
+    const auto volume = fileio::volume_root(key);
+    if (key == volume || key == volume.parent_path())
+        throw Error("invalid_request", "allocation must be below a filesystem root");
+    for (auto path = key; path != volume && path != volume.parent_path() && path.has_filename();
+         path = path.parent_path()) {
+        const auto metadata = path.parent_path() / ".simplex-manager";
+#ifdef _WIN32
+        if (is_metadata_name(path.filename()))
+            throw Error("unsafe_path", "allocation must be outside manager metadata");
+#endif
+        if (path == key) continue;
+        const auto ancestor = metadata / (path.filename() += ".json");
         ordinary_path(ancestor);
         if (fs::exists(ancestor)) {
             throw Error("unsafe_path", "allocations cannot be nested inside managed allocations");
         }
     }
-    const auto metadata = root.parent_path() / ".simplex-manager";
+    const auto metadata = key.parent_path() / ".simplex-manager";
     ordinary_path(metadata);
-    const auto stem = root.filename().string();
-    Paths result{root, metadata, metadata / (stem + ".json"),
-        metadata / (stem + ".lock"), root / "config" / "config.yaml"};
+    const auto stem = key.filename();
+    Paths result{root, metadata, metadata / (fs::path(stem) += ".json"),
+        metadata / (fs::path(stem) += ".lock"), root / "config" / "config.yaml"};
     ordinary_path(result.record);
     ordinary_path(result.lock);
     return result;
@@ -135,6 +179,13 @@ void publish(const fs::path& path, const Json& value) {
 }
 
 std::shared_ptr<fileio::SessionLock> lock(const Paths& p, bool exclusive) {
+#ifdef _WIN32
+    private_managed_directory(p.metadata, false);
+    if (fs::exists(p.record)) {
+        private_managed_directory(p.root, false);
+        private_managed_directory(p.config.parent_path(), false);
+    }
+#endif
     try {
         return std::make_shared<fileio::SessionLock>(p.lock,
             exclusive ? fileio::SessionLock::Mode::Exclusive : fileio::SessionLock::Mode::Shared);
@@ -146,16 +197,21 @@ std::shared_ptr<fileio::SessionLock> lock(const Paths& p, bool exclusive) {
     }
 }
 
-Json owned(const Paths& p, const std::string& id) {
+Json owned(Paths& p, const std::string& id) {
     if (!fs::exists(p.record)) {
         throw Error("not_found", "allocation has no manager ownership record");
     }
     auto record = read_json(p.record);
     if (!record.is_object() || record.value("version", 0) != 1
-        || record.value("directory", "") != p.root.string()
         || record.value("allocation_id", "") != id) {
         throw Error("ownership_mismatch", "allocation identity does not match");
     }
+    const auto stored = textformat::path_from_utf8(record.value("directory", ""));
+    if (!same_managed_path(stored, p.root))
+        throw Error("ownership_mismatch", "allocation directory does not match");
+    // Keep the published spelling stable for configuration, startup and replies.
+    p.root = stored;
+    p.config = stored / "config" / "config.yaml";
     const auto status = record.value("status", "");
     if ((status != "preparing" && status != "ready" && status != "removing" && status != "removed")
         || !record.contains("revision") || !record.at("revision").is_number_unsigned()
@@ -234,7 +290,7 @@ Json effective(const Paths& p, const Json& record) {
     if (storage.is_null()) {
         storage = Json::object();
     }
-    storage["directory"] = p.root.string();
+    storage["directory"] = textformat::diagnostic_path(p.root);
     child_path(p.root, storage, "state");
     child_path(p.root, storage, "memory");
     const auto refresh = record.find("refresh");
@@ -246,7 +302,7 @@ Json effective(const Paths& p, const Json& record) {
 }
 
 Json reference(const Paths& p, const std::string& id) {
-    return {{"_simplex_managed", {{"version", 1}, {"directory", p.root.string()},
+    return {{"_simplex_managed", {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)},
         {"allocation_id", id}}}};
 }
 
@@ -257,9 +313,9 @@ void verify_reference(const Paths& p, const std::string& id) {
 }
 
 Json description(const Paths& p, const Json& record) {
-    Json result = {{"directory", p.root.string()}, {"allocation_id", record.at("allocation_id")},
+    Json result = {{"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", record.at("allocation_id")},
         {"status", record.at("status")}, {"revision", record.at("revision")},
-        {"config_path", p.config.string()}};
+        {"config_path", textformat::diagnostic_path(p.config)}};
     if (record.at("status") == "ready") {
         result["configuration"] = record.at("configuration");
         result["effective_configuration"] = effective(p, record);
@@ -273,9 +329,9 @@ Json fork_configuration(const Paths& parent, const Json& startup) {
     auto document = startup.at("configuration");
     const auto rebase = [&](Json& value) {
         if (value.is_string() && !value.get_ref<const std::string&>().empty()) {
-            const fs::path path(value.get<std::string>());
+            const auto path = textformat::path_from_utf8(value.get_ref<const std::string&>());
             if (path.is_relative()) {
-                value = (parent.config.parent_path() / path).lexically_normal().string();
+                value = textformat::diagnostic_path((parent.config.parent_path() / path).lexically_normal());
             }
         }
     };
@@ -287,7 +343,7 @@ Json fork_configuration(const Paths& parent, const Json& startup) {
     // whereas a bare name must retain PATH lookup on the target host.
     const Json::json_pointer executable("/ptc/executable");
     if (document.contains(executable) && document[executable].is_string()
-        && fs::path(document[executable].get<std::string>()).has_parent_path()) {
+        && textformat::path_from_utf8(document[executable].get_ref<const std::string&>()).has_parent_path()) {
         rebase(document[executable]);
     }
     for (const char* path : {"/plugins/providers", "/plugins/extensions/tools", "/plugins/extensions/loop_hooks"}) {
@@ -358,12 +414,13 @@ Json execute(const Json& input) {
         if (!preparing) {
             throw Error("not_found", "allocation has no manager metadata");
         }
-        fs::create_directories(p.metadata);
-        fs::permissions(p.metadata, fs::perms::owner_all);
+        fs::create_directories(p.metadata.parent_path());
+        create_managed_directory(p.metadata);
     }
     auto lease = lock(p, mutation);
     ordinary_path(p.root);
 
+    std::shared_ptr<fileio::SessionLock> parent_lease;
     if (operation == "clean_fork") {
         if (!request.contains("source") || !request.at("source").is_object()) {
             throw Error("invalid_request", "clean_fork requires a captured source allocation");
@@ -371,14 +428,23 @@ Json execute(const Json& input) {
         const auto& source = request.at("source");
         const auto parent_id = identifier(source, "allocation_id");
         const auto lifecycle = identifier(source, "lifecycle_id");
-        const auto parent = paths(source);
-        if (parent.root == p.root || parent_id == id || !source.contains("revision")
+        auto parent = paths(source);
+        if (same_managed_path(parent.root, p.root) || parent_id == id || !source.contains("revision")
             || !source.at("revision").is_number_integer() || source.at("revision") <= 0) {
             throw Error("invalid_request", "clean_fork requires a distinct allocation and captured revision");
         }
         if (fs::exists(p.record)) {
             const auto previous = owned(p, id);
-            if (!previous.contains("fork_source") || previous.at("fork_source") != source) {
+            auto intent = source;
+            if (previous.contains("fork_source")) {
+                const auto& saved = previous.at("fork_source").at("directory").get_ref<const std::string&>();
+                const bool original_spelling = previous.contains("fork_request_directory")
+                    && previous.at("fork_request_directory") == source.at("directory");
+                if (original_spelling || same_managed_path(textformat::path_from_utf8(saved), parent.root)) {
+                    intent["directory"] = saved;
+                }
+            }
+            if (!previous.contains("fork_source") || previous.at("fork_source") != intent) {
                 throw Error("conflict", "allocation belongs to a different fork intent");
             }
             // A lost reply can be retried after the parent has stopped or retired.
@@ -389,7 +455,7 @@ Json execute(const Json& input) {
             request["configuration"] = previous.at("configuration");
         } else {
             if (!fs::exists(parent.record)) throw Error("not_found", "source allocation is missing");
-            auto parent_lease = lock(parent, false); // Compatible with a running worker.
+            parent_lease = lock(parent, false); // Hold through the child's first durable record.
             const auto parent_record = owned(parent, parent_id);
             require_ready(parent_record);
             verify_reference(parent, parent_id);
@@ -399,6 +465,7 @@ Json execute(const Json& input) {
                 throw Error("conflict", "source lifecycle or revision changed");
             }
             request["configuration"] = fork_configuration(parent, startup).dump();
+            request["source"]["directory"] = parent_record.at("directory");
         }
     }
 
@@ -409,13 +476,19 @@ Json execute(const Json& input) {
         if (!request.contains("configuration") || !request.at("configuration").is_string()) {
             throw Error("invalid_request", "prepare requires YAML configuration text");
         }
-        Json initial = {{"version", 1}, {"directory", p.root.string()}, {"allocation_id", id},
+        Json initial = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "preparing"}, {"revision", 1}, {"configuration", request.at("configuration")},
             {"refresh", request.value("refresh", Json::object())}};
-        if (operation == "clean_fork") initial["fork_source"] = request.at("source");
+        if (operation == "clean_fork") {
+            initial["fork_source"] = request.at("source");
+            const auto& submitted = input.at("source").at("directory");
+            if (submitted != request.at("source").at("directory"))
+                initial["fork_request_directory"] = submitted;
+        }
         effective(p, initial); // Validate before claiming or creating the allocation.
         publish(p.record, initial);
     }
+    parent_lease.reset();
 
     auto record = owned(p, id);
     if (preparing) {
@@ -428,9 +501,8 @@ Json execute(const Json& input) {
         if (record.at("status") == "preparing") {
             // The durable ownership record permits retry after interrupted creation.
             ordinary_path(p.config);
-            fs::create_directories(p.config.parent_path());
-            fs::permissions(p.root, fs::perms::owner_all);
-            fs::permissions(p.config.parent_path(), fs::perms::owner_all);
+            create_managed_directory(p.root);
+            create_managed_directory(p.config.parent_path());
             if (fs::exists(p.config)) {
                 verify_reference(p, id);
             } else {
@@ -501,12 +573,13 @@ Json execute(const Json& input) {
         publish(p.record, record);
         fs::remove_all(p.root); // Does not follow interior symlinks.
         // Retain only a small tombstone; retired allocations must not retain secrets.
-        const auto fork_source = record.value("fork_source", Json(nullptr));
-        record = {{"version", 1}, {"directory", p.root.string()}, {"allocation_id", id},
+        Json tombstone = {{"version", 1}, {"directory", textformat::diagnostic_path(p.root)}, {"allocation_id", id},
             {"status", "removed"}, {"revision", record.at("revision")}};
-        if (!fork_source.is_null()) record["fork_source"] = fork_source;
-        publish(p.record, record);
-        return description(p, record);
+        for (const auto* field : {"fork_source", "fork_request_directory"}) {
+            if (record.contains(field)) tombstone[field] = record.at(field);
+        }
+        publish(p.record, tombstone);
+        return description(p, tombstone);
     }
     require_ready(record);
     verify_reference(p, id);
@@ -605,8 +678,8 @@ std::optional<Configuration> resolve_configuration(const fs::path& file, const J
         throw Error("invalid_configuration", "unsupported managed configuration reference");
     }
     const auto id = identifier(ref, "allocation_id");
-    const auto p = paths(ref);
-    if (fs::absolute(file).lexically_normal() != p.config) {
+    auto p = paths(ref);
+    if (!same_managed_path(fs::absolute(file).lexically_normal(), p.config)) {
         throw Error("ownership_mismatch", "managed reference was moved outside its allocation");
     }
     if (!fs::exists(p.record)) {

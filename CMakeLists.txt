@@ -65,19 +65,7 @@ if(SIMPLEX_ENABLE_LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
-if(MSVC)
-    # UTF-8 literals and the standard __cplusplus value are used in our headers.
-    add_compile_options(/utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
-else()
-    set(SIMPLEX_RELEASE_OPTIMIZATION "-Os" CACHE STRING
-        "Release optimization level (-O3 or -Os)")
-    set_property(CACHE SIMPLEX_RELEASE_OPTIMIZATION PROPERTY STRINGS "-O3" "-Os")
-    if(NOT SIMPLEX_RELEASE_OPTIMIZATION MATCHES "^-O(3|s)$")
-        message(FATAL_ERROR "SIMPLEX_RELEASE_OPTIMIZATION must be -O3 or -Os")
-    endif()
-    # Override CMake's default -O3 for all Release targets.
-    add_compile_options($<$<CONFIG:Release>:${SIMPLEX_RELEASE_OPTIMIZATION}>)
-endif()
+include(cmake/SimplexCompilerOptions.cmake)
 
 # ---- Language standard (shared) --------------------------------------------
 set(CMAKE_CXX_STANDARD 20)
@@ -98,6 +86,55 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+# Plugin DLLs live in scanned directories; their runtime imports belong beside
+# the host executable, including imports used exclusively by a plugin.
+function(simplex_add_plugin target)
+    if(WIN32 AND VCPKG_APPLOCAL_DEPS)
+        set(VCPKG_APPLOCAL_DEPS OFF)
+        add_library(${target} MODULE ${ARGN})
+        set(host_bin "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        if(CMAKE_CONFIGURATION_TYPES AND NOT host_bin MATCHES "\\$<")
+            string(APPEND host_bin "/$<CONFIG>")
+        endif()
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}"
+                "-DPLUGIN=$<TARGET_FILE:${target}>"
+                "-DHOST_BIN=${host_bin}"
+                "-DVCPKG=${Z_VCPKG_EXECUTABLE}"
+                "-DINSTALLED_BIN=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}$<$<CONFIG:Debug>:/debug>/bin"
+                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/windows/deploy-plugin-deps.cmake"
+            VERBATIM)
+    else()
+        add_library(${target} MODULE ${ARGN})
+    endif()
+endfunction()
+
+# configure_file needs a concrete output path for every configuration.
+function(simplex_configure_runtime_file source relative)
+    if(WIN32 AND CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            configure_file("${source}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${config}/${relative}" COPYONLY)
+        endforeach()
+    else()
+        configure_file("${source}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${relative}" COPYONLY)
+    endif()
+endfunction()
+
+# Windows has no exec-style process replacement. Link each command body once
+# into its standalone executable and into the public in-process command router.
+function(simplex_add_command target entry source)
+    if(WIN32)
+        add_library(${entry} STATIC ${source})
+        target_link_libraries(${entry} PRIVATE ${ARGN})
+        add_executable(${target} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/core/src/windows/entry.cpp")
+        target_compile_definitions(${target} PRIVATE SIMPLEX_COMMAND=${entry})
+        target_link_libraries(${target} PRIVATE ${entry})
+    else()
+        add_executable(${target} ${source})
+        target_link_libraries(${target} PRIVATE ${ARGN})
+    endif()
+endfunction()
 
 # ---- Bundled third-party tree ----------------------------------------------
 # Single source of truth for the vendored headers/static libs shared across
@@ -199,7 +236,7 @@ add_subdirectory(versioning)
 add_subdirectory(utils)
 add_subdirectory(textedit)
 # extensions after utils' logging + the top-level interface targets:
-# it is a header-only module (extensions_iface) that links
+# its public interface target (extensions_iface) links
 # boost_dll_iface, logging_lib, and simplex_thirdparty_iface.
 add_subdirectory(extensions)
 # endpoint after utils: endpoint_lib links logging_lib (the public

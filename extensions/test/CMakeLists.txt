@@ -27,16 +27,12 @@
 # filesystem + dl), logging_lib, and simplex_thirdparty_iface, so the tests and
 # the toy module need no extra dependency wiring.
 
-set(_ext_test_opts
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
-
 # --- toy DSO for the dynamic-loading test ------------------------------------
 # A separate domain (its own ExtensionContext subclass, ABI, factory alias)
 # proving the framework is not coupled to any concrete product type.
-add_library(toyextension MODULE toy_extension.cpp)
+simplex_add_plugin(toyextension toy_extension.cpp)
 target_include_directories(toyextension PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(toyextension PRIVATE ${_ext_test_opts})
+target_compile_options(toyextension PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(toyextension PRIVATE extensions_iface)
 set_target_properties(toyextension PROPERTIES
     PREFIX "lib"
@@ -50,9 +46,9 @@ set_target_properties(toyextension PROPERTIES
 foreach(_fixture bad_magic legacy)
     set(_fixture_target toyextension_${_fixture})
     set(_fixture_source toy_extension_${_fixture}.cpp)
-    add_library(${_fixture_target} MODULE ${_fixture_source})
+    simplex_add_plugin(${_fixture_target} ${_fixture_source})
     target_include_directories(${_fixture_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_options(${_fixture_target} PRIVATE ${_ext_test_opts})
+    target_compile_options(${_fixture_target} PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
     target_link_libraries(${_fixture_target} PRIVATE extensions_iface)
     set_target_properties(${_fixture_target} PROPERTIES
         PREFIX "lib"
@@ -64,18 +60,20 @@ endforeach()
 # --- pure-logic tests --------------------------------------------------------
 add_executable(test_extensions test_extensions.cpp)
 target_include_directories(test_extensions PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(test_extensions PRIVATE ${_ext_test_opts})
+target_compile_options(test_extensions PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_extensions PRIVATE extensions_iface Boost::unit_test_framework)
 add_test(NAME test_extensions COMMAND test_extensions)
 
 # --- dynamic-loading tests ---------------------------------------------------
 add_executable(test_extensions_dynamic test_extensions_dynamic.cpp)
 target_include_directories(test_extensions_dynamic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(test_extensions_dynamic PRIVATE ${_ext_test_opts})
+target_compile_options(test_extensions_dynamic PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 target_link_libraries(test_extensions_dynamic PRIVATE extensions_iface Boost::unit_test_framework)
 target_compile_definitions(test_extensions_dynamic PRIVATE
-    "TOY_EXTENSION_DIR=\"${CMAKE_BINARY_DIR}/bin/extension_test_modules\""
-    "TOY_BAD_MAGIC_DIR=\"${CMAKE_BINARY_DIR}/bin/extension_test_modules_bad\"")
+    TOY_EXTENSION_DIR="$<TARGET_FILE_DIR:toyextension>"
+    TOY_EXTENSION_PATH="$<TARGET_FILE:toyextension>"
+    TOY_BAD_MAGIC_PATH="$<TARGET_FILE:toyextension_bad_magic>"
+    TOY_LEGACY_PATH="$<TARGET_FILE:toyextension_legacy>")
 # ENABLE_EXPORTS (-rdynamic): exports the executable's symbols into the
 # process-wide lookup scope, so the dlopened toy module binds the exe's
 # authoritative copies of the header-only ExtensionContext typeinfo/vtable

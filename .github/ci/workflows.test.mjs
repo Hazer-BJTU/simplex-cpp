@@ -6,7 +6,7 @@ const directory = new URL('../workflows/', import.meta.url);
 const workflows = readdirSync(directory)
     .filter((name) => /\.ya?ml$/.test(name))
     .sort()
-    .map((name) => ({ name, text: readFileSync(new URL(name, directory), 'utf8') }));
+    .map((name) => ({ name, text: readFileSync(new URL(name, directory), 'utf8').replaceAll('\r\n', '\n') }));
 
 for (const action of ['actions/checkout', 'actions/setup-node']) {
     test(`${action} uses one reference across all workflows`, () => {
@@ -78,12 +78,24 @@ test('the version bypass is confined to ordinary CI, not release or documentatio
     }
 });
 
-test('Windows dependency validation runs only on manual dispatch', () => {
+test('the Windows development baseline runs only on manual dispatch', () => {
     const windows = workflows.find(({ name }) => name === 'windows-baseline.yml').text;
     const triggers = windows.split(/^on:\s*$/m)[1].split(/^\S/m)[0];
     const events = [...triggers.matchAll(/^  ([\w_]+):/gm)].map(match => match[1]);
     assert.deepEqual(events, ['workflow_dispatch']);
-    assert.match(windows, /prepare\.ps1 .* -Configuration Debug,Release/);
+    assert.match(windows, /if: inputs\.runtime_from == ''/);
+    assert.match(windows, /needs\.baseline\.result == 'success'/);
+    const checker = 'node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA';
+    const paths = windows.indexOf(checker + ' --paths-only\n');
+    const dependencies = windows.indexOf('npm.cmd ci --prefix hub');
+    const definition = windows.indexOf(checker + '\n');
+    assert.ok(paths > 0 && paths < dependencies && dependencies < definition &&
+        definition < windows.indexOf('uses: ./.github/actions/windows-installed-runtime'));
+    assert.match(windows, /source-run: \$\{\{ inputs\.runtime_from \|\| github\.run_id \}\}/);
+    assert.match(windows, /source-revision: \$\{\{ steps\.producer\.outputs\.revision \|\| github\.sha \}\}/);
+    assert.match(windows, /hub-artifact: windows-hub-npm/);
+    assert.match(windows, /configurations: Debug,Release/);
+    assert.match(windows, /node --test .*test\/e2e\/hub-recovery\.test\.js/);
 });
 
 test('musl validation stays manual for development and is reusable for releases', () => {

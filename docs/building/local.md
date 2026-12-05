@@ -1,7 +1,7 @@
 # Build in a local environment
 
 Use a consistent C++ execution context for the worker and its native plugins.
-The supported reference toolchain is GCC 14.3.0 with C++20. A binary built against
+The Linux reference toolchain is GCC 14.3.0 with C++20. A binary built against
 a newer host glibc is not automatically portable to older machines; use the
 [portable build image](docker.md#portable-release-build) for release artifacts.
 
@@ -10,7 +10,7 @@ a newer host glibc is not automatically portable to older machines; use the
 ### Windows x64 dependency build
 
 From PowerShell in the checkout, run the following with Git, CMake 3.20+,
-Ninja, MSVC x64 Build Tools and the Windows SDK installed:
+Ninja, Python 3, MSVC x64 Build Tools and the Windows SDK installed:
 
 ```powershell
 .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp')
@@ -37,12 +37,47 @@ Windows CI workflow with the same dependency root, run:
 .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:LOCALAPPDATA 'simplex-cpp') -Configuration Debug,Release
 ```
 
-Each configuration builds and tests the SQLite and YAML wrappers and runs a
-dependency linkage test. Subsequent runs reuse installed packages. Project
-binaries and CTest logs live in `build-windows-msvc/` for Debug and
-`build-windows-msvc-release/` for Release. Use a fresh
-CMake build tree when changing compilers or dependency roots. The full worker,
-native plugins and Hub lifecycle still require Windows platform work.
+Each configuration tests the SQLite and YAML wrappers, native dependency
+linkage, file publication, streaming I/O, cross-process locks and native plugin
+loading. Plugin hosts and modules are built in the same configuration. Their
+shared runtime DLLs live in the build's `bin/` directory, alongside the test
+executables. Bundled plugin DLLs live under `bin/plugins/{llm,tools,loop}/`.
+The same baseline exercises pipe-backed child processes, confirmed Windows
+PowerShell scripts and interactive ConPTY sessions through the process tool.
+The terminal suite requires Windows 11 24H2 / Server 2025 (build 26100) or later.
+The baseline builds the native CLI, both executables and all bundled plugins.
+It relocates a CMake installation and checks both command routes, protocol
+inspection, executable-relative assets and orderly console shutdown. Subsequent
+runs reuse installed packages. Build products and CTest logs live in
+`build-windows-msvc/` for Debug and `build-windows-msvc-release/` for Release.
+Use a fresh CMake build tree when changing compilers or dependency roots.
+
+To stage a Release build and inspect its compiled protocol from PowerShell:
+
+```powershell
+$stage = Join-Path $PWD 'stage-windows'
+cmake --install build-windows-msvc-release --config Release --prefix $stage
+& (Join-Path $stage 'bin/simplex.exe') protocol --hash
+```
+
+Move the whole installation together. Its `bin/` directory contains the
+runtime DLLs, and the worker finds prompts, schemas and plugins beside the
+executable. An explicit relative `run --config` path resolves from the caller's
+working directory. To check the local Hub against this installation with Node 24,
+run the following from the repository root:
+
+```powershell
+$env:SIMPLEX_WORKER_BIN = Join-Path $stage 'bin/simplex_worker.exe'
+$env:SIMPLEX_E2E_REQUIRED = '1'
+npm.cmd --prefix hub ci
+npm.cmd --prefix hub run typecheck
+npm.cmd --prefix hub run build
+node --test hub/test/e2e/local-managed-lifecycle.test.js
+```
+
+The test uses loopback services and temporary managed allocations. For a
+deployment, provision a private Hub data directory and select the
+[local launch profile](../reference/launch-profiles.md#local-worker).
 
 ### Linux reference environment
 

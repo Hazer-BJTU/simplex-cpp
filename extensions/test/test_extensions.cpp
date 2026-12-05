@@ -23,6 +23,7 @@
 #include "extensions/extensions.hpp"
 
 #include <boost/dll/shared_library.hpp>
+#include <boost/filesystem/operations.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -34,20 +35,29 @@
 #include <system_error>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
-/// RAII temporary directory, removed on destruction. A fixed name is safe because
-/// only this binary uses it and Boost.Test cases within a binary run sequentially.
+/// Separate scratch space for simultaneous test hosts and build configurations.
 struct scoped_temp_dir {
     std::filesystem::path p;
     scoped_temp_dir() {
-        p = std::filesystem::temp_directory_path() / "simplex_ext_test_dir";
-        std::filesystem::remove_all(p);
-        std::filesystem::create_directories(p);
+        do {
+            p = std::filesystem::temp_directory_path() /
+                boost::filesystem::unique_path("simplex-ext-%%%%-%%%%-%%%%").native();
+        } while (!std::filesystem::create_directory(p));
     }
     ~scoped_temp_dir() {
         std::error_code ec;
         std::filesystem::remove_all(p, ec);
+    }
+    void write_invalid_library() const {
+        auto path = p / "broken";
+        path += boost::dll::shared_library::suffix();
+        std::ofstream(path, std::ios::binary) << "not a shared library";
     }
 };
 
@@ -97,6 +107,7 @@ BOOST_AUTO_TEST_CASE(dynamic_library_predicate_recognizes_extensions) {
     BOOST_CHECK(!is_likely_dynamic_library(fs::path("foo.txt")));
 #elif defined(_WIN32)
     BOOST_CHECK(is_likely_dynamic_library(fs::path("foo.dll")));
+    BOOST_CHECK(is_likely_dynamic_library(fs::path(L"\u6269\u5c55.DlL")));
     BOOST_CHECK(is_likely_dynamic_library(fs::path("foo.ocx")));
     BOOST_CHECK(!is_likely_dynamic_library(fs::path("foo.txt")));
 #endif
@@ -251,15 +262,20 @@ BOOST_AUTO_TEST_CASE(load_directory_records_failure_for_bogus_so) {
 
     // A non-library file is filtered out and never attempted.
     { std::ofstream(dir.p / "readme.txt") << "ignore me"; }
-    // A .so-named file with garbage content passes the filter but fails to load.
-    { std::ofstream(dir.p / "broken.so", std::ios::binary) << "not a real ELF"; }
+    dir.write_invalid_library();
+#ifdef _WIN32
+    const auto previous_mode = GetThreadErrorMode();
+#endif
 
     std::vector<std::optional<std::string>> errors;
     auto loaded = extension::load_modules_directory(
         dir.p, extension::is_likely_dynamic_library,
         extension::same_tag_always{"create_toy_extension"}, errors);
 
-    // Exactly one candidate (broken.so) was attempted; it failed.
+#ifdef _WIN32
+    BOOST_CHECK_EQUAL(GetThreadErrorMode(), previous_mode);
+#endif
+    // The scanner reports the invalid image and continues.
     BOOST_REQUIRE_EQUAL(loaded.size(), 1u);
     BOOST_CHECK(loaded[0] == nullptr);
     BOOST_REQUIRE_EQUAL(errors.size(), 1u);
@@ -307,8 +323,7 @@ BOOST_AUTO_TEST_CASE(load_and_verify_directory_drops_bogus_so_and_records_error)
 
     // Filtered out (wrong extension): never attempted.
     { std::ofstream(dir.p / "notes.txt") << "ignore me"; }
-    // Passes the filter but is not a real ELF: load fails.
-    { std::ofstream(dir.p / "broken.so", std::ios::binary) << "not a real ELF"; }
+    dir.write_invalid_library();
 
     std::vector<std::optional<std::string>> errors;
     auto verified = extension::load_and_verify_directory(

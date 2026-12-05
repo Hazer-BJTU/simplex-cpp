@@ -27,9 +27,14 @@ launcher fills managed endpoints when it starts the worker. [Worker settings](wo
 
 ## Manage worker storage
 
-The Hub normally invokes `simplex manage --request BASE64` on the target.
-Each invocation accepts one UTF-8 JSON object encoded as standard padded
-Base64 in the command-line argument. All operations require `version: 1`,
+The target accepts one UTF-8 JSON object per invocation. With
+`simplex manage --request-stdin`, write the JSON bytes to stdin and close it.
+`simplex manage --request BASE64` accepts the same object encoded as standard
+padded Base64. The Hub uses the argument form within the host's transport
+limit (32,767 UTF-16 characters on Windows, 128 KiB per argument on Linux
+x64). For larger requests it checks `simplex manage --help` on the selected
+target before sending JSON on stdin. Upgrade an older target manager if this
+check reports missing stdin support. All operations require `version: 1`,
 `request_id`, `operation`, `allocation_id` and the absolute, normalized
 allocation `directory` on that target. Use the allocation ID and path from the
 managed session record. The directory belongs to one allocation beneath the configured root.
@@ -86,10 +91,21 @@ loading a configuration or starting a session. [Worker protocol](../core/worker-
 
 ## Hub and worker installer
 
+Select a platform available in the release. This Linux example uses the glibc package.
+
 ```sh
 simplex-hub --version
 simplex-hub install-worker --platform linux-amd64-standard --update-path
 simplex-hub --data-dir ./hub-data --listen 127.0.0.1:8900
+```
+
+For a release containing the Windows x64 archive, use PowerShell.
+
+```powershell
+simplex-hub.cmd install-worker --platform windows-amd64 --update-path
+# In a new PowerShell window
+simplex.exe --version
+simplex-hub.cmd --data-dir .\hub-data --listen 127.0.0.1:8900
 ```
 
 Use `--config FILE` for an explicit Hub startup file, `--panel-token TOKEN`

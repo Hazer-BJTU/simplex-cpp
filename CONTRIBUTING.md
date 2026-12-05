@@ -35,6 +35,10 @@ cmake -S . -B build \
 cmake --build build -j2
 ```
 
+When adding a native target, select its private compiler options from
+`cmake/SimplexCompilerOptions.cmake`. This keeps toolchain-specific flags in
+one place and lets each module choose which targets and tests use them.
+
 Tests are enabled by default. Run native binaries and tests in the environment
 that built them. For installation, runtime library paths and portable packaging,
 use the build guides above rather than copying only the worker executable.

@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "tools/intrinsic/ptc/toolset.hpp"
 #include "tools/intrinsic/tool_result.hpp"
 #include <boost/asio/this_coro.hpp>
@@ -133,7 +134,7 @@ asio::awaitable<PtcRuntime::Reply> PtcRuntime::call(std::vector<std::string> tai
     // A dedicated transport budget, not model output capture. Both streams
     // remain drained; any capture loss makes the envelope unusable.
     spec.max_output_bytes = 256 * 1024;
-    if (!options_.workspace.empty()) spec.working_directory = options_.workspace.string();
+    if (!options_.workspace.empty()) spec.working_directory = textformat::diagnostic_path(options_.workspace);
     const auto child = co_await processes_->spawn(std::move(spec));
     std::exception_ptr failure;
     Reply reply;
@@ -210,7 +211,7 @@ asio::awaitable<void> PtcRuntime::initialize()
     // Do not stop an already-running, incompatible daemon merely because a
     // changed operator configuration fails inspection. A newly started daemon
     // remains ours to clean up even when its initial inspection fails.
-    std::vector<std::string> status_args{"daemon", "status", "--state-directory", options_.directory.string()};
+    std::vector<std::string> status_args{"daemon", "status", "--state-directory", textformat::diagnostic_path(options_.directory)};
     auto previous = co_await call(std::move(status_args));
     require(previous.code == 0, "PTC daemon status probe failed");
     touched_ = previous.data.contains("running") && previous.data["running"] == false;
@@ -220,7 +221,7 @@ asio::awaitable<void> PtcRuntime::initialize()
 
 asio::awaitable<void> PtcRuntime::inspect_session()
 {
-    std::vector<std::string> inspect_args{"session", "inspect", "--state-directory", options_.directory.string()};
+    std::vector<std::string> inspect_args{"session", "inspect", "--state-directory", textformat::diagnostic_path(options_.directory)};
     auto state = co_await call(std::move(inspect_args));
     if (state.code != 0) {
         throw std::runtime_error("PTC session inspection failed: "
@@ -248,7 +249,7 @@ asio::awaitable<model_io::Content> PtcRuntime::execute(std::string source)
         if (!epoch_.empty()) request["epoch"] = epoch_;
         auto input = request.dump(-1, ' ', true);
         require(input.size() <= 1024 * 1024, "PTC request exceeds byte budget");
-        std::vector<std::string> execute_args{"execute", "--state-directory", options_.directory.string()};
+        std::vector<std::string> execute_args{"execute", "--state-directory", textformat::diagnostic_path(options_.directory)};
         auto reply = co_await call(std::move(execute_args),
             std::move(input), stop, true);
         auto result = render_ptc_response(reply.data, reply.code, id, epoch_);
@@ -288,7 +289,7 @@ asio::awaitable<void> PtcRuntime::shutdown()
     std::exception_ptr failure;
     if (touched_) {
         try {
-            std::vector<std::string> stop_args{"daemon", "stop", "--state-directory", options_.directory.string()};
+            std::vector<std::string> stop_args{"daemon", "stop", "--state-directory", textformat::diagnostic_path(options_.directory)};
             auto reply = co_await call(std::move(stop_args));
             require(reply.code == 0 && (reply.data.value("stopped", false)
                 || (reply.data.contains("running") && reply.data["running"] == false)),

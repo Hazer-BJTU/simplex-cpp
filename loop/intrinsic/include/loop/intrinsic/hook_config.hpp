@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loop/intrinsic/export.hpp"
+
 #include "loop/hook_interface.hpp"
 
 #include <filesystem>
@@ -29,7 +31,7 @@ struct HookConfig {
 };
 
 /** Invalid or unreadable hook YAML, with the file and field in what(). */
-class HookConfigError : public std::runtime_error {
+class SIMPLEX_INTRINSIC_LOOP_API HookConfigError : public std::runtime_error {
 public:
     explicit HookConfigError(const std::string& message);
     ~HookConfigError() override;
@@ -43,12 +45,12 @@ public:
  * entry or make a package impersonate another hook. The config object remains
  * available for the concrete hook's own strict, typed validation.
  */
-[[nodiscard]] HookConfig load_hook_config(
+[[nodiscard]] SIMPLEX_INTRINSIC_LOOP_API HookConfig load_hook_config(
     const std::filesystem::path& file,
     std::string_view expected_name);
 
 /** Log a rejected document and return nullopt, leaving the hook unregistered. */
-[[nodiscard]] std::optional<HookConfig> try_load_hook_config(
+[[nodiscard]] SIMPLEX_INTRINSIC_LOOP_API std::optional<HookConfig> try_load_hook_config(
     const std::filesystem::path& file,
     std::string_view expected_name);
 
@@ -62,7 +64,7 @@ public:
  */
 using HookFactory = std::function<std::shared_ptr<LoopHookInterface>(HookConfig)>;
 
-[[nodiscard]] std::shared_ptr<LoopHookInterface> try_create_hook(
+[[nodiscard]] SIMPLEX_INTRINSIC_LOOP_API std::shared_ptr<LoopHookInterface> try_create_hook(
     const std::filesystem::path& file,
     std::string_view expected_name,
     const HookFactory& factory);
@@ -79,7 +81,7 @@ using HookFactory = std::function<std::shared_ptr<LoopHookInterface>(HookConfig)
  * hook_name must be one portable path segment (ASCII letters, digits, '_' or
  * '-'); anything else is rejected before constructing a filesystem path.
  */
-[[nodiscard]] std::filesystem::path hook_config_file(
+[[nodiscard]] SIMPLEX_INTRINSIC_LOOP_API std::filesystem::path hook_config_file(
     std::string_view hook_name);
 
 /**
@@ -91,7 +93,7 @@ using HookFactory = std::function<std::shared_ptr<LoopHookInterface>(HookConfig)
  * Runtime config changes take effect when a new instance is constructed; no
  * hot reload or mutation of a live callback's state is implied.
  */
-class IntrinsicLoopHook : public LoopHookInterface {
+class SIMPLEX_INTRINSIC_LOOP_API IntrinsicLoopHook : public LoopHookInterface {
 public:
     explicit IntrinsicLoopHook(HookConfig config);
     ~IntrinsicLoopHook() override;

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { it } from 'node:test';
 import { tmpdir } from 'node:os';
-import { WORKER_BIN, e2eSkip, startE2eHub } from '../helpers/e2e.js';
+import { api, WORKER_BIN, e2eSkip, installedWorkerEnv, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { ConfigurationStore } from '../../src/configurations/store.ts';
 import { snapshotConfigs } from '../../src/configurations/session.ts';
@@ -14,6 +14,77 @@ import { readManagedSession } from '../../src/launch/managed-sessions.ts';
 import { loadConfig, hubRoot, parseConfigText } from '../../src/config.ts';
 import { createHub } from '../../src/hub.ts';
 import { createLogger } from '../../src/log.ts';
+
+it('keeps a SQLite worker running after cancelling a pending tool confirmation',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const scratch = mkdtempSync(join(tmpdir(), 'simplex cancel '));
+        const marker = join(scratch, 'command-ran');
+        const toolCommand = process.platform === 'win32'
+            ? 'Set-Content -LiteralPath $env:SIMPLEX_TEST_MARKER -Value ran'
+            : 'printf ran > "$SIMPLEX_TEST_MARKER"';
+        const ctx = await startE2eHub({ dataDir: join(scratch, 'hub'),
+            worker: { persistence: { backend: 'sqlite' } }, mock: { toolCommand } });
+        t.after(async () => {
+            await ctx.hub.stop();
+            rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        });
+        const id = 'cancel-confirmation';
+        const route = '/api/sessions/' + id;
+        const spec = { provider: 'mock', model: 'mock-auto', modalityAssistProvider: null,
+            env: { ...installedWorkerEnv, SIMPLEX_TEST_MARKER: marker } };
+        const created = await api(ctx.base, '/api/sessions', { method: 'POST', body: { session: id, spec } });
+        assert.equal(created.status, 201, JSON.stringify(created.body));
+        const start = await api(ctx.base, route + '/start', { method: 'POST' });
+        assert.equal(start.body.ok, true, start.body.error);
+        const session = ctx.hub.registry.require(id);
+        await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        t.after(() => panel.close());
+        panel.send({ v: 1, type: 'subscribe', session: id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        const input = requestId => panel.send({ v: 1, type: 'input', session: id, request_id: requestId,
+            content: [{ type: 'text', modality: 'text', raw: requestId }] });
+        const finished = async requestId => {
+            const { envelope } = await panel.waitFor(
+                m => m.type === 'event' && m.envelope.request_id === requestId
+                    && (m.envelope.event === 'run_finished' || (m.envelope.event === 'error' && m.envelope.data.durable === false)),
+                { timeout: 15000, label: 'terminal outcome for ' + requestId });
+            assert.equal(envelope.event, 'run_finished', JSON.stringify(envelope.data));
+            assert.equal(envelope.data.durable, true);
+            return envelope;
+        };
+
+        input('cancel-me');
+        const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open && m.confirmation.verified,
+            { timeout: 15000 });
+        assert.equal(confirmation.call.name, 'run_command');
+        panel.send({ v: 1, type: 'signal', session: id, operation: 'cancel', run_id: confirmation.run_id });
+        const cancelled = await finished('cancel-me');
+        assert.equal(cancelled.data.status, 'cancelled');
+        await panel.waitFor(m => m.type === 'confirmation' && !m.open
+            && m.confirmation.confirmation_id === confirmation.confirmation_id);
+        const snapshot = await api(ctx.base, route + '/snapshot');
+        assert.equal(snapshot.body.backend, 'sqlite');
+        const { state } = snapshot.body;
+        assert.equal(state.loop.status, 'cancelled');
+        const results = state.turns[0].agent_loop_step.flatMap(step => step.invoke_returns ?? []);
+        assert.equal(results.length, 1);
+        const denied = results[0].invoke_return;
+        assert.equal(denied.query.id, confirmation.call.id);
+        assert.equal(denied.extras.error.stage, 'security_check');
+        assert.match(denied.output.raw, /run cancelled during confirmation/);
+        assert.equal(existsSync(marker), false);
+
+        input('continue');
+        const next = await finished('continue');
+        assert.equal(next.data.status, 'completed');
+        assert.equal(next.worker_id, confirmation.worker_id);
+        assert.equal(session.process.pid, start.body.pid);
+        const history = ctx.hub.mock.requests.at(-1).messages;
+        const result = history.find(m => m.role === 'tool' && m.tool_call_id === confirmation.call.id);
+        assert.equal(result?.content, denied.output.raw);
+        assert.equal(existsSync(marker), false);
+    });
 
 it('managed SQLite state survives compact and restart without JSON side copies',
     { skip: e2eSkip, timeout: 90000 }, async t => {

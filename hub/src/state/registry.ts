@@ -106,6 +106,8 @@ export interface AttachedConnection {
  * this side does not care about.
  */
 export interface AttachedProcess {
+    readonly lifecycleId?: string;
+    windowsJob?: string | null;
     pid: number | null;
     pidStartTime: string | null;
     startedAt: string;
@@ -471,6 +473,7 @@ export class Session {
         };
         return {
             session_id: this.id,
+            ...(this.lifecycleId ? { lifecycle_id: this.lifecycleId } : {}),
             kind: this.kind,
             ...(this.subagent ? { subagent: { ...this.subagent } } : {}),
             created_at: this.createdAt,

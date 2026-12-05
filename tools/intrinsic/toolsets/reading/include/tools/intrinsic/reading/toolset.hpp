@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/reading/export.hpp"
 
 #include "tools/intrinsic/toolset_base.hpp"
 #include "tools/intrinsic/file_work.hpp"
@@ -11,7 +12,7 @@ namespace tools::intrinsic {
  * sessions, registers declarations at construction, and carries YAML guidance
  * consumed by ToolRegistry::inject_skills().
  */
-class ReadingToolSet final : public IntrinsicToolSet {
+class SIMPLEX_READING_TOOLS_API ReadingToolSet final : public IntrinsicToolSet {
 public:
     /// Build the tool catalogue and load the optional model-facing skill.
     explicit ReadingToolSet(std::shared_ptr<FileWork> work = std::make_shared<FileWork>());

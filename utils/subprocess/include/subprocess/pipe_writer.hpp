@@ -1,5 +1,7 @@
 #pragma once
 
+#include "subprocess/export.hpp"
+
 #include <memory>
 #include <string_view>
 
@@ -16,7 +18,7 @@ namespace subprocess {
  * All operations require the owner's serialization discipline. The caller must
  * join pending writes before destruction and keep the executor context alive.
  */
-class PipeWriter {
+class SIMPLEX_SUBPROCESS_API PipeWriter {
 public:
     explicit PipeWriter(boost::asio::any_io_executor executor);
     ~PipeWriter();

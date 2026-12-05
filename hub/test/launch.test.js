@@ -210,7 +210,7 @@ describe('renderSessionConfig', () => {
                     worker: { connectHost, hubRemoteCall: true },
                     // A launcher that does nothing: this test is about the
                     // configuration the supervisor writes before it spawns.
-                    launcher: { kind: 'command', command: ['/bin/true'] },
+                    launcher: { kind: 'command', command: [process.execPath, '-e', 'process.exit(0)'] },
                 },
             });
             const hub = createHub({ config, log, hubRoot, version: 'test' });
@@ -329,7 +329,7 @@ describe('command launcher', () => {
         // Without this a container writes root-owned files into whatever host
         // directory it is given, and the operator needs help to delete them.
         const spec = normalizeSpec(config, {});
-        const invocation = buildCommandInvocation({
+        const build = () => buildCommandInvocation({
             config: {
                 ...config,
                 launcher: { ...config.launcher, command: ['docker', 'run', '--user', '{uid}:{gid}'] },
@@ -341,7 +341,11 @@ describe('command launcher', () => {
             endpoints,
             token: 'sekret',
         });
-        assert.deepEqual(invocation.args.slice(0, 3),
+        if (!process.getuid || !process.getgid) {
+            assert.throws(build, /this platform does not report/);
+            return;
+        }
+        assert.deepEqual(build().args.slice(0, 3),
             ['run', '--user', `${process.getuid()}:${process.getgid()}`]);
     });
 

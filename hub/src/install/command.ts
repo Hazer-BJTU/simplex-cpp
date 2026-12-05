@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { prepareArchive } from './archive.ts';
 import { pathCommand, bashQuote, updateBashrc } from './bashrc.ts';
-import { atomicWrite, exists } from './files.ts';
+import { acquireLock, atomicWrite, exists } from './files.ts';
 import { smokeCheck, validateHost } from './host.ts';
 import { resolveRelease } from './source.ts';
 import type { Fetch, WorkerRelease } from './source.ts';
@@ -14,20 +14,21 @@ import { WORKER_PLATFORMS, parseWorkerPlatform } from './platform.ts';
 import type { WorkerPlatform } from './platform.ts';
 import { destinationPath, InstallationTransaction } from './transaction.ts';
 import { METADATA, installationAction, normalizeVersion, readInstalled, validateTree } from './version.ts';
+import { powershellQuote, windowsInstall, windowsPathCommand } from './windows.ts';
 
 export const INSTALL_USAGE = `Usage: simplex-hub install-worker --platform <tag> [options]
 
 Download and install a worker on this host without starting the Hub.
 
-Worker archives must ship bin/simplex_manager; pre-1.0 archives are rejected.
+Worker archives must ship the adjacent manager executable.
 
 Options:
   --platform <tag>        required package platform (see supported tags below)
   --source <source>       release source (default: github; only github is supported)
   --version <vX.Y.Z>      published stable version (default: latest stable release)
   --directory <dir>       installation root (default: ~/.simplex/worker)
-  --update-path           update the managed PATH block in ~/.bashrc
-  --no-update-path        leave ~/.bashrc unchanged
+  --update-path           add worker bin to the Windows user PATH or the managed Bash PATH block
+  --no-update-path        skip persistent PATH changes
   --reinstall             replace a current installation after validating the release
   --allow-downgrade       authorize an older known version
   --overwrite             authorize replacement of an unknown non-empty directory
@@ -37,7 +38,7 @@ Supported GitHub platforms:
 ${Object.entries(WORKER_PLATFORMS).map(([name, entry]) => `  ${name}
     ${entry.description}`).join('\n')}
 
-Both platforms require Bash and util-linux flock. Bundled also requires the coreutils dirname and readlink utilities.
+The Linux platforms require Bash and util-linux flock. Bundled also requires the coreutils dirname and readlink utilities.
 Standard requires the glibc ldd utility; bundled uses its own loader for validation.
 Downloads honor HTTP_PROXY/HTTPS_PROXY/NO_PROXY (lowercase variants take precedence).
 Replacement removes custom/stale files inside the installation root.
@@ -100,7 +101,7 @@ export function parseInstallArguments(argv: string[], home = homedir()): Install
 }
 
 /** EOF and cancellation resolve as a declined prompt, without waiting indefinitely. */
-export function confirmPath(input: Readable, output: Writable, signal?: AbortSignal): Promise<boolean> {
+export function confirmPath(input: Readable, output: Writable, signal?: AbortSignal, windows = false): Promise<boolean> {
     return new Promise(resolve => {
         const reader = createInterface({ input, output, terminal: false });
         let settled = false;
@@ -116,7 +117,8 @@ export function confirmPath(input: Readable, output: Writable, signal?: AbortSig
         reader.once('SIGINT', abort);
         reader.once('line', answer => finish(/^(y|yes)$/i.test(answer.trim())));
         signal?.addEventListener('abort', abort, { once: true });
-        output.write('Update the managed worker PATH block in ~/.bashrc? [y/N] ');
+        output.write(windows ? 'Add the worker bin directory to your Windows user PATH? [y/N] '
+            : 'Update the managed worker PATH block in ~/.bashrc? [y/N] ');
         if (signal?.aborted || input.readableEnded || input.destroyed) finish(false);
     });
 }
@@ -144,6 +146,7 @@ export async function installWorker(argv: string[], dependencies: InstallDepende
     const options = parseInstallArguments(argv, home);
     if (options.help) { output.write(INSTALL_USAGE); return 0; }
     const platform = options.platform!; // parseInstallArguments requires it unless help was requested.
+    const windows = platform === 'windows-amd64';
     await (dependencies.checkHost ?? validateHost)(platform);
     dependencies.signal?.throwIfAborted();
     const destination = await destinationPath(options.directory, home);
@@ -168,44 +171,57 @@ export async function installWorker(argv: string[], dependencies: InstallDepende
         }
         dependencies.signal?.throwIfAborted();
         if (action === 'current') {
-            try { await validateTree(destination, platform); }
+            try { await validateTree(destination, platform, release.version); }
             catch (error) { throw new Error(`Current installation is incomplete; use --reinstall: ${(error as Error).message}`); }
             print(`Worker ${release.version} is already current; no replacement needed.`);
         } else {
             print('Preparing the complete release; stop workers using this installation before replacement.');
             await mkdir(transaction.preparation, { mode: 0o700 });
             const tree = await prepareArchive(release, transaction.preparation, dependencies.fetcher, dependencies.signal);
-            await (dependencies.checkStartup ?? smokeCheck)(tree, platform);
+            const verifyStartup = (directory: string) => (dependencies.checkStartup ?? smokeCheck)(directory, platform);
+            if (!windows) await verifyStartup(tree);
             await atomicWrite(join(tree, METADATA), `${JSON.stringify({ source: 'github', platform, version: release.version,
                 installedAt: new Date().toISOString() }, null, 2)}\n`);
             dependencies.signal?.throwIfAborted();
             // Once publication begins, finish it or roll it back before honoring cancellation.
-            await transaction.replace(tree);
+            // The Windows loader resolves implicit DLL imports next to the
+            // executable. Probe the real path while rollback is still possible;
+            // the much deeper extraction path can exceed the loader's limit.
+            await transaction.replace(tree, undefined, windows ? verifyStartup : undefined);
             print(`Installed worker ${release.version} successfully.`);
         }
     } finally {
         await transaction.close();
     }
     const interactive = dependencies.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
-    const update = dependencies.signal?.aborted ? false : options.updatePath ?? (interactive && !destination.includes(':')
-        ? await confirmPath(dependencies.input ?? process.stdin, output, dependencies.signal) : false);
+    const update = dependencies.signal?.aborted ? false : options.updatePath ?? (interactive && !destination.includes(windows ? ';' : ':')
+        ? await confirmPath(dependencies.input ?? process.stdin, output, dependencies.signal, windows) : false);
     let code = dependencies.signal?.aborted ? 130 : 0;
     if (update) {
         try {
-            await updateBashrc(home, destination);
-            print('PATH block updated in ~/.bashrc. Open a new Bash shell (or source ~/.bashrc), then restart the Hub.');
+            if (windows) {
+                windowsPathCommand(destination);
+                const unlock = await acquireLock(join(home, '.simplex-hub-path.lock'));
+                try { await windowsInstall('UpdatePath', join(destination, 'bin')); }
+                finally { await unlock(); }
+                print('Worker bin is on your Windows user PATH. Open a new terminal, then restart the Hub.');
+            } else {
+                await updateBashrc(home, destination);
+                print('PATH block updated in ~/.bashrc. Open a new Bash shell (or source ~/.bashrc), then restart the Hub.');
+            }
         } catch (error) {
             print(`Worker is installed, but PATH update failed: ${(error as Error).message}`);
             code = 1;
         }
-    } else print('~/.bashrc was not changed. Existing shells and running Hubs keep their current PATH.');
+    } else print(windows ? 'Windows user PATH update skipped.' : '~/.bashrc was not changed. Existing shells and running Hubs keep their current PATH.');
     try {
-        print(`Manual PATH: ${pathCommand(destination)}`);
+        print(`Manual PATH: ${windows ? windowsPathCommand(destination) : pathCommand(destination)}`);
     } catch (error) {
         print(`PATH not available for this directory: ${(error as Error).message}`);
     }
-    print(`Verify: ${bashQuote(join(destination, 'bin/simplex'))} run --help`);
-    print(`Without PATH changes, use ${join(destination, 'bin/simplex')} as management.executable in your saved local launch configuration (launcher.command[0] for a legacy command profile).`);
+    const router = join(destination, windows ? 'bin/simplex.exe' : 'bin/simplex');
+    print(`Verify: ${windows ? '& ' + powershellQuote(router) : bashQuote(router)} run --help`);
+    print(`Without PATH changes, use ${router} as management.executable in your saved local launch configuration (launcher.command[0] for a legacy command profile).`);
     return code;
 }
 

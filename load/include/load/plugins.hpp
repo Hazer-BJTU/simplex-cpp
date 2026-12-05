@@ -1,4 +1,5 @@
 #pragma once
+#include "load/load_export.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -14,7 +15,7 @@
 namespace load {
 
 /** Invalid startup plugin configuration or an unavailable requested extension. */
-class PluginLoadError : public std::runtime_error {
+class SIMPLEX_LOAD_API PluginLoadError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
     ~PluginLoadError() override;
@@ -55,7 +56,7 @@ struct LoadedPlugins {
  * No model is constructed and no credentials or network services are accessed.
  * Call during serialized startup, before sharing the returned dispatcher.
  */
-[[nodiscard]] llm::LLMDispatcher load_providers(
+[[nodiscard]] SIMPLEX_LOAD_API llm::LLMDispatcher load_providers(
     const nlohmann::json& configuration,
     const std::filesystem::path& configuration_directory);
 
@@ -78,7 +79,7 @@ struct LoadedPlugins {
  * rolled back. Filesystem enumeration failures propagate. No registry or event
  * bus is mutated. Returned instances pin their modules through destruction.
  */
-[[nodiscard]] LoadedExtensions load_extensions(
+[[nodiscard]] SIMPLEX_LOAD_API LoadedExtensions load_extensions(
     const nlohmann::json& configuration,
     const std::filesystem::path& configuration_directory);
 
@@ -88,7 +89,7 @@ struct LoadedPlugins {
  * base directory and ownership rules match the individual domain loaders.
  * File/discovery exceptions propagate without a synthetic source filename.
  */
-[[nodiscard]] LoadedPlugins load_plugins(
+[[nodiscard]] SIMPLEX_LOAD_API LoadedPlugins load_plugins(
     const nlohmann::json& configuration,
     const std::filesystem::path& configuration_directory);
 
@@ -105,7 +106,7 @@ struct LoadedPlugins {
  * The source file and the process environment are never modified. This function
  * does not initialize intrinsic components, registries, models, IO, or storage.
  */
-[[nodiscard]] LoadedPlugins load_plugins(
+[[nodiscard]] SIMPLEX_LOAD_API LoadedPlugins load_plugins(
     const std::filesystem::path& configuration_file);
 
 } // namespace load

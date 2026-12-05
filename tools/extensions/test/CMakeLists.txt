@@ -1,4 +1,5 @@
 add_executable(test_tool_extensions test_plugin.cpp)
+target_include_directories(test_tool_extensions PRIVATE "${PROJECT_SOURCE_DIR}/extensions/test")
 target_link_libraries(test_tool_extensions PRIVATE
     tools_extensions Boost::unit_test_framework)
 add_dependencies(test_tool_extensions tools_extension_noop)
@@ -6,7 +7,7 @@ add_test(NAME test_tool_extensions COMMAND test_tool_extensions)
 
 foreach(kind bad_abi wrong_context missing_factory no_magic
         null_product throw_product nonstandard_product wrong_product)
-    add_library(tool_fixture_${kind} MODULE fixture.cpp)
+    simplex_add_plugin(tool_fixture_${kind} fixture.cpp)
     target_link_libraries(tool_fixture_${kind} PRIVATE tools_extensions boost_dll_iface)
     set_target_properties(tool_fixture_${kind} PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures/${kind}")
@@ -32,7 +33,7 @@ add_dependencies(test_tool_extensions tool_fixture_nonstandard_product)
 
 add_dependencies(test_tool_extensions tool_fixture_wrong_product)
 
-add_library(tool_fixture_ownership MODULE ownership_fixture.cpp)
+simplex_add_plugin(tool_fixture_ownership ownership_fixture.cpp)
 target_link_libraries(tool_fixture_ownership PRIVATE tools_extensions boost_dll_iface)
 set_target_properties(tool_fixture_ownership PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures/ownership")

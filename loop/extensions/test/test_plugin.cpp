@@ -6,7 +6,7 @@
 #include "loop/events.hpp"
 
 #include <cstdlib>
-#include <unistd.h>
+#include "schema_scratch.hpp"
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -15,25 +15,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-struct Scratch {
-    fs::path root = fs::temp_directory_path() / ("simplex_loop_extension_test_" + std::to_string(::getpid()));
-    std::string old;
-    bool had_old = false;
-    Scratch() {
-        if (const char* value = std::getenv("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR")) {
-            old = value;
-            had_old = true;
-        }
-        fs::remove_all(root);
-        fs::create_directories(root / "noop_hook");
-        BOOST_REQUIRE(::setenv("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR", root.c_str(), 1) == 0);
-    }
-    ~Scratch() {
-        if (had_old) ::setenv("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR", old.c_str(), 1);
-        else ::unsetenv("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR");
-        std::error_code ignored;
-        fs::remove_all(root, ignored);
-    }
+struct Scratch : extension_test::SchemaScratch {
+    Scratch() : SchemaScratch("SIMPLEX_LOOP_EXTENSION_SCHEMA_DIR", "noop_hook") {}
     void write(std::string_view contents) {
         std::ofstream out(root / "noop_hook" / "config.yaml");
         out << contents;
@@ -84,7 +67,8 @@ BOOST_AUTO_TEST_CASE(config_override_and_validation) {
     const auto path = loop::extensions::config_file("noop_hook");
     BOOST_TEST(path == scratch.root / "noop_hook" / "config.yaml");
     BOOST_CHECK_THROW((void)loop::extensions::config_file("../escape"), std::invalid_argument);
-    BOOST_CHECK_THROW((void)loop::extensions::load_config(path, "noop_hook"), std::exception);
+    BOOST_CHECK_EXCEPTION((void)loop::extensions::load_config(path, "noop_hook"),
+        std::exception, [&](const auto& error) { return scratch.named_in(error); });
     scratch.write(valid_config);
     BOOST_TEST(loop::extensions::load_config(path, "noop_hook").name == "noop_hook");
 
@@ -115,12 +99,23 @@ BOOST_AUTO_TEST_CASE(directory_status_errors_are_visible) {
     loop::extensions::LoopHookExtensionLoader loader;
     BOOST_TEST(loader.load(scratch.root / "absent") == 0u);
     const auto cycle = scratch.root / "cycle";
-    fs::create_symlink(cycle.filename(), cycle);
+    std::error_code link_error;
+    fs::create_symlink(cycle.filename(), cycle, link_error);
+#ifdef _WIN32
+    if (link_error.value() == ERROR_PRIVILEGE_NOT_HELD) {
+        BOOST_TEST_MESSAGE("Creating a symlink cycle requires Developer Mode or the symlink privilege");
+        return;
+    }
+#endif
+    BOOST_REQUIRE_MESSAGE(!link_error, link_error.message());
+    std::error_code status_error;
+    (void)fs::status(cycle, status_error);
+    BOOST_REQUIRE(status_error);
     BOOST_CHECK_EXCEPTION(
         loader.load(cycle), fs::filesystem_error,
         [&](const fs::filesystem_error& failure) {
             return failure.path1() == cycle
-                && failure.code() == std::errc::too_many_symbolic_link_levels;
+                && failure.code() == status_error;
         });
     BOOST_TEST(loader.size() == 0u);
 }

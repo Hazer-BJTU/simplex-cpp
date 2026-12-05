@@ -1,15 +1,18 @@
 #pragma once
 
+#include "process_io/export.hpp"
+
 #include <memory>
 
 #include "process_io/environment.hpp"
 
 namespace process_io {
 
-/** Linux PTY with merged raw output and independently cancellable input.
+/** Native terminal with merged raw output and independently cancellable input.
  * Uses the host strand and owns no child. Launch with prepare_attachment(),
  * then start(); stop/reap the child separately and always cancel_and_join().
- * Queued EOF checks current terminal settings when it reaches the writer;
+ * On Windows, ConPTY rejects input-end and keeps accepting input.
+ * On Linux, queued EOF checks current terminal settings when it reaches the writer;
  * unsupported mode becomes InputPhase::Unsupported, without closing output.
  * Ended means the EOF request was written, not a physical half-close. Programs
  * can change termios or ignore EOF. Closing the master at the final fence can
@@ -17,9 +20,9 @@ namespace process_io {
  * Host defaults are 80x24, canonical/signals enabled, echo disabled, TERM=dumb.
  * resize() is host-only. No escape stripping or terminal emulation is provided.
  */
-class PosixPtyIo final : public ProcessIoEnvironment {
+class SIMPLEX_PROCESS_IO_API PosixPtyIo final : public ProcessIoEnvironment {
 public:
-    /// Allocate the terminal immediately; Linux/devpts allocation errors propagate.
+    /// Allocate the terminal immediately; platform capability/allocation errors propagate.
     /// The limit counts raw bytes in the single merged terminal capture.
     explicit PosixPtyIo(Executor executor, std::size_t max_output_bytes = 64 * 1024);
     /// Defensive cancellation only; cancel_and_join() remains the lifetime fence.

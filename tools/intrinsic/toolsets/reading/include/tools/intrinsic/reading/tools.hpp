@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/reading/export.hpp"
 
 #include "tools/intrinsic/tool_base.hpp"
 #include "tools/intrinsic/file_work.hpp"
@@ -15,7 +16,7 @@ namespace tools::intrinsic {
  * file writes or shared cursors are involved. Concurrent invocations are safe
  * but do not promise a snapshot of files modified by other actors.
  */
-class ReadTextTool final : public DeclaredTool {
+class SIMPLEX_READING_TOOLS_API ReadTextTool final : public DeclaredTool {
 public:
     /// Default host limits. The file ceiling is the largest configurable value:
     /// scanning is bounded memory, so a large file is a latency cost, not a

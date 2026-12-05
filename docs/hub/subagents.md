@@ -320,6 +320,14 @@ down the Hub freezes all descendant admission synchronously and attempts every
 cleanup. Sibling failures do not skip later siblings. A mere WebSocket disconnect
 does not stop children. A worker incarnation change invalidates its old family.
 
+On Windows, an operator's explicit **Force kill** on the parent drains the
+verified local jobs of its headless descendants, deepest first. The Hub checks
+each parent link's launch ID and validates job membership and process creation
+time before termination. An explicit request arriving during graceful cleanup
+gets a follow-up cleanup pass under the same admission reservation. A parent
+whose root has already exited can still clean up its family after a Hub restart.
+Direct panel requests to force-kill a headless worker return 403.
+
 Deletion waits for confirmed actual process termination and owned output
 pipes/log writer closure. Managed families additionally require target-side
 removal before deleting local bookkeeping. A managed Docker child uses the same

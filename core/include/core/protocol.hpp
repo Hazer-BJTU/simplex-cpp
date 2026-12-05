@@ -1,4 +1,5 @@
 #pragma once
+#include "core/export.hpp"
 
 /**
  * @file core/protocol.hpp
@@ -25,9 +26,9 @@
 
 namespace core {
 /** Reject unsafe session path components before any filesystem access. */
-void validate_session_id(const std::string& id);
+SIMPLEX_CORE_PROTOCOL_API void validate_session_id(const std::string& id);
 /** Payload option validation failure, distinguishable from other input errors. */
-class InputOptionsError : public std::invalid_argument {
+class SIMPLEX_CORE_PROTOCOL_API InputOptionsError : public std::invalid_argument {
 public:
     using std::invalid_argument::invalid_argument;
 };
@@ -36,7 +37,7 @@ public:
 enum class InputOperation { Message, Continue, Compact };
 
 /** Stable wire spelling for a validated operation. */
-const char* operation_name(InputOperation operation);
+SIMPLEX_CORE_PROTOCOL_API const char* operation_name(InputOperation operation);
 
 /** A validated payload; compact's internal user message is supplied by core. */
 struct Input {
@@ -67,7 +68,7 @@ struct Input {
  * Continue and compact requests must not carry content or legacy text. Parsing never
  * mutates payload.
  */
-Input parse_input(const nlohmann::json& payload);
+SIMPLEX_CORE_PROTOCOL_API Input parse_input(const nlohmann::json& payload);
 /** Validated, read-only history page request. It never starts an agent run. */
 struct HistoryRequest {
     std::string request_id;
@@ -75,7 +76,7 @@ struct HistoryRequest {
     std::size_t step = 0;
     std::size_t limit = 10;
 };
-HistoryRequest parse_history_request(const nlohmann::json& payload);
+SIMPLEX_CORE_PROTOCOL_API HistoryRequest parse_history_request(const nlohmann::json& payload);
 /** The worker message for a query the transport refused before validation. */
 struct QueryRejection {
     protocol::EventName event = protocol::EventName::history_error;
@@ -88,7 +89,7 @@ struct QueryRejection {
  * rejection from an oversized query. Validation failures use QueryErrorData
  * directly and carry no code: they name no transport-level refusal.
  */
-QueryRejection query_rejection(const nlohmann::json& request_id,
+SIMPLEX_CORE_PROTOCOL_API QueryRejection query_rejection(const nlohmann::json& request_id,
                                const std::string& operation, const std::string& code);
 /** Complete UTF-8 JSON history event budget, excluding WebSocket framing. */
 inline constexpr std::size_t history_event_max_bytes = 256 * 1024;
@@ -107,7 +108,7 @@ inline constexpr std::size_t history_page_max_bytes =
  * explicit preview. Whole turns/steps preserve the existing history cursor.
  * It does not copy the entire AgentInputState or mutate the source state.
  */
-nlohmann::json history_page(const model_io::AgentInputState& state,
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json history_page(const model_io::AgentInputState& state,
                             const HistoryRequest& request,
                             std::uint64_t revision = 0,
                             const std::string& worker_id = "");
@@ -120,7 +121,7 @@ inline constexpr std::size_t compact_summary_max_bytes = 32 * 1024;
  * execution arguments or provider replay metadata. Answers receive a larger
  * aggregate budget than reasoning; omitted native extras are not forwarded.
  */
-nlohmann::json display_value(const nlohmann::json& value);
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json display_value(const nlohmann::json& value);
 /**
  * Preserve a compact summary within compact_summary_max_bytes verbatim while
  * bounding its other metadata as diagnostics. An oversized summary becomes an
@@ -128,7 +129,7 @@ nlohmann::json display_value(const nlohmann::json& value);
  * Taking ownership lets the emitter move the summary without copying it.
  * The complete encoded event still passes through the transport byte budget.
  */
-nlohmann::json display_compact(nlohmann::json value);
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json display_compact(nlohmann::json value);
 /**
  * Tool display batches keep correlation/classification outside diagnostic
  * traversal. Each represented entry has independent argument, output and
@@ -136,15 +137,15 @@ nlohmann::json display_compact(nlohmann::json value);
  * Batches expose at most 64 entries and explicitly count an omitted suffix.
  * These copies are never used for dispatch or confirmation authorization.
  */
-nlohmann::json display_calls(const std::vector<model_io::InvokeQuery>& calls);
-nlohmann::json display_results(const std::vector<model_io::MessageItem>& results);
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json display_calls(const std::vector<model_io::InvokeQuery>& calls);
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json display_results(const std::vector<model_io::MessageItem>& results);
 /** Bounded, answer-first JSON; live and history use separate encoded budgets. */
-nlohmann::json response_preview(const model_io::MessageItem& response,
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json response_preview(const model_io::MessageItem& response,
     std::size_t step, std::size_t answer_budget);
 /** Canonical content fingerprint also invalidates sources after writable-hook edits. */
-nlohmann::json answer_source(const model_io::AgentLoopStep& response,
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json answer_source(const model_io::AgentLoopStep& response,
     std::size_t turn, std::size_t step, const std::string& worker_id);
-nlohmann::json project_response(const model_io::AgentInputState& state,
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json project_response(const model_io::AgentInputState& state,
     std::size_t turn, std::size_t step, const std::string& worker_id);
 /**
  * Read one UTF-8 answer segment from a committed response. The caller supplies
@@ -153,8 +154,8 @@ nlohmann::json project_response(const model_io::AgentInputState& state,
  * size limit; each reply contains at most 32 KiB of original bytes. No reasoning,
  * extras, filesystem path or executable operation is exposed by this query.
  */
-nlohmann::json answer_page(const model_io::AgentInputState& state,
+SIMPLEX_CORE_PROTOCOL_API nlohmann::json answer_page(const model_io::AgentInputState& state,
     const nlohmann::json& request, const std::string& worker_id);
 /** Generate a process-independent correlation identity; never reuse tool IDs. */
-std::string new_identity();
+SIMPLEX_CORE_PROTOCOL_API std::string new_identity();
 } // namespace core

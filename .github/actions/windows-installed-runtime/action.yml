@@ -1,0 +1,43 @@
+name: Test the installed Windows worker and Hub
+description: Install the selected run's two packages on clean Server Core and record their digests
+inputs:
+  hub-artifact:
+    description: Artifact containing the Hub npm tarball
+    required: true
+  source-run:
+    description: Run that produced both packages
+    required: true
+  source-revision:
+    description: Git commit of the package producer
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: windows-x64-worker
+        path: ${{ runner.temp }}/accept-worker
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.source-run }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.hub-artifact }}
+        path: ${{ runner.temp }}/accept-hub
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.source-run }}
+    - name: Install both packages and exercise TLS, pipes, ConPTY and SQLite recovery
+      shell: powershell
+      env:
+        SIMPLEX_RUNTIME_SOURCE_RUN: ${{ inputs.source-run }}
+        SIMPLEX_RUNTIME_SOURCE_REVISION: ${{ inputs.source-revision }}
+      run: |
+        $archives = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-worker') -File -Filter '*.tar.gz')
+        $packages = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'accept-hub') -File -Filter '*.tgz')
+        if ($archives.Count -ne 1 -or $packages.Count -ne 1) { throw 'Expected one Windows worker archive and one Hub npm tarball' }
+        .\cmake\windows\test\check_clean_runtime.ps1 -WorkerArchive $archives[0].FullName -HubTarball $packages[0].FullName -ScratchRoot $env:RUNNER_TEMP -ExpectedRevision $env:SIMPLEX_RUNTIME_SOURCE_REVISION -ReportFile (Join-Path $env:RUNNER_TEMP 'windows-runtime.json')
+    - uses: actions/upload-artifact@v4
+      with:
+        name: windows-installed-runtime-evidence
+        path: ${{ runner.temp }}/windows-runtime.json
+        if-no-files-found: error
+        retention-days: 14

@@ -1,4 +1,5 @@
 #pragma once
+#include "textedit/export.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -56,7 +57,7 @@ struct Utf8ProbeResult {
  * throw. Zero or more than 1 MiB sample_bytes throws std::invalid_argument.
  * Callers decide whether and how to display a warning; no IO policy is enforced.
  */
-[[nodiscard]] Utf8ProbeResult probe_utf8_file(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API Utf8ProbeResult probe_utf8_file(
     const std::filesystem::path& path,
     std::size_t sample_bytes = 8192);
 

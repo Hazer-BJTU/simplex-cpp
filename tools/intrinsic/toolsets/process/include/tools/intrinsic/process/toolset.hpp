@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/process/export.hpp"
+
 //
 // toolset.hpp — the process tools as one routable set
 // ===================================================
@@ -55,7 +57,7 @@ namespace tools::intrinsic {
  * Registered with a ToolRegistry by the host that owns it
  * (`registry.add(std::make_shared<ProcessToolSet>(store))`).
  */
-class ProcessToolSet final : public IntrinsicToolSet {
+class SIMPLEX_PROCESS_TOOLS_API ProcessToolSet final : public IntrinsicToolSet {
 public:
     /// The set's name, as failure records and logs spell it.
     static constexpr std::string_view kSetName = "process";

@@ -1,17 +1,31 @@
-foreach(name configuration confirmation application protocol wire_records compact compact_budget auto_compact event_outbox congestion)
+add_executable(test_core_archive_retention test_archive_retention.cpp)
+target_link_libraries(test_core_archive_retention PRIVATE core_lib persistence_lib textformat_iface Boost::unit_test_framework)
+add_test(NAME test_core_archive_retention COMMAND test_core_archive_retention)
+
+set(core_tests confirmation protocol wire_records compact compact_budget auto_compact event_outbox congestion)
+if(NOT WIN32)
+    list(APPEND core_tests configuration application)
+endif()
+foreach(name IN LISTS core_tests)
     add_executable(test_core_${name} test_${name}.cpp)
     target_link_libraries(test_core_${name} PRIVATE core_lib Boost::unit_test_framework)
     add_test(NAME test_core_${name} COMMAND test_core_${name})
     set_tests_properties(test_core_${name} PROPERTIES TIMEOUT 30)
 endforeach()
-set_tests_properties(test_core_congestion PROPERTIES TIMEOUT 60)
+# Auto-compact runs over thirty worker lifecycles serially, each with its own
+# ten-second watchdog. Allow for their cumulative runtime on hosted runners.
+set_tests_properties(test_core_auto_compact PROPERTIES TIMEOUT 120)
+# Two persistence fixtures have separate two-minute watchdogs, followed by
+# the polling fixture. CTest must allow each scenario to report its own failure.
+set_tests_properties(test_core_congestion PROPERTIES TIMEOUT 300)
 target_link_libraries(test_core_protocol PRIVATE llm_chat_completions)
-target_link_libraries(test_core_application PRIVATE fileio_lib persistence_lib)
-set_target_properties(test_core_application PROPERTIES ENABLE_EXPORTS ON)
-# The published-snapshot scenario asserts the store's recovery outcome directly.
-target_link_libraries(test_core_compact PRIVATE persistence_lib)
+target_link_libraries(test_core_compact PRIVATE persistence_lib textformat_iface)
 target_link_libraries(test_core_auto_compact PRIVATE persistence_lib)
-add_dependencies(test_core_application llm_deepseek llm_qwen)
+if(NOT WIN32)
+    target_link_libraries(test_core_application PRIVATE fileio_lib persistence_lib)
+    set_target_properties(test_core_application PROPERTIES ENABLE_EXPORTS ON)
+    add_dependencies(test_core_application llm_deepseek llm_qwen)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Inject a single snapshot-directory fsync failure after its successful rename.
@@ -27,6 +41,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(test_core_dns PRIVATE core_lib ${CMAKE_DL_LIBS} Boost::unit_test_framework)
     add_test(NAME test_core_dns COMMAND test_core_dns)
     set_tests_properties(test_core_dns PROPERTIES TIMEOUT 15)
+endif()
+
+add_executable(test_core_sqlite_compact test_sqlite_compact.cpp)
+target_link_libraries(test_core_sqlite_compact PRIVATE core_lib persistence_lib Boost::unit_test_framework)
+add_test(NAME test_core_sqlite_compact COMMAND test_core_sqlite_compact)
+set_tests_properties(test_core_sqlite_compact PROPERTIES TIMEOUT 30)
+
+target_link_libraries(test_core_congestion PRIVATE persistence_lib)
+
+add_executable(test_core_archive_memory test_archive_memory.cpp)
+target_link_libraries(test_core_archive_memory PRIVATE core_lib persistence_lib Boost::unit_test_framework)
+add_test(NAME test_core_archive_memory COMMAND test_core_archive_memory)
+set_tests_properties(test_core_archive_memory PROPERTIES TIMEOUT 60)
+
+if(WIN32)
+    return() # windows_native_cli exercises the native entry points and shutdown.
 endif()
 
 add_test(NAME core_lifecycle_container
@@ -51,18 +81,6 @@ add_test(NAME core_simplex_launcher
         ${CMAKE_CURRENT_SOURCE_DIR}/test_simplex_launcher.py
         ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/simplex)
 set_tests_properties(core_simplex_launcher PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
-
-add_executable(test_core_sqlite_compact test_sqlite_compact.cpp)
-target_link_libraries(test_core_sqlite_compact PRIVATE core_lib persistence_lib Boost::unit_test_framework)
-add_test(NAME test_core_sqlite_compact COMMAND test_core_sqlite_compact)
-set_tests_properties(test_core_sqlite_compact PROPERTIES TIMEOUT 30)
-
-target_link_libraries(test_core_congestion PRIVATE persistence_lib)
-
-add_executable(test_core_archive_memory test_archive_memory.cpp)
-target_link_libraries(test_core_archive_memory PRIVATE core_lib persistence_lib Boost::unit_test_framework)
-add_test(NAME test_core_archive_memory COMMAND test_core_archive_memory)
-set_tests_properties(test_core_archive_memory PROPERTIES TIMEOUT 60)
 
 add_test(NAME core_protocol_cli
     COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/run_python_test.sh

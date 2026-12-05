@@ -1,4 +1,5 @@
 #pragma once
+#include "protocol/manifest_export.hpp"
 
 /**
  * @file protocol/manifest.hpp
@@ -39,23 +40,23 @@ inline constexpr std::string_view manifest_format = "simplex.worker-protocol/1";
 inline constexpr std::string_view protocol_name = "simplex-worker";
 
 /** Every record the contract describes, ordered by name. */
-std::span<const RecordDescriptor* const> record_registry();
+SIMPLEX_MANIFEST_API std::span<const RecordDescriptor* const> record_registry();
 
 /** Every closed vocabulary the contract publishes, ordered by name. */
-std::span<const EnumDescriptor* const> enum_registry();
+SIMPLEX_MANIFEST_API std::span<const EnumDescriptor* const> enum_registry();
 
 /** Structural document; an explicit registry permits isolated descriptor audits. */
-Json canonical_contract(
+SIMPLEX_MANIFEST_API Json canonical_contract(
     std::span<const RecordDescriptor* const> descriptors = record_registry());
 
 /** Published manifest: canonical structure plus prose, schema and fingerprint. */
-Json manifest();
+SIMPLEX_MANIFEST_API Json manifest();
 
 /** JSON Schema 2020-12 view over the same definitions. */
-Json json_schema();
+SIMPLEX_MANIFEST_API Json json_schema();
 
 /** Lowercase hex SHA-256 of `canonical_contract()`. */
-std::string fingerprint(
+SIMPLEX_MANIFEST_API std::string fingerprint(
     std::span<const RecordDescriptor* const> descriptors = record_registry());
 
 } // namespace protocol

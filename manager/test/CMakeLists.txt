@@ -1,3 +1,10 @@
+if(WIN32)
+    add_test(NAME windows_manager_directories COMMAND powershell -NoProfile -NonInteractive
+        -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/windows_directories.ps1"
+        "$<TARGET_FILE:simplex_manager>")
+    return() # The other fixtures use mkdtemp, fork and /bin/sh.
+endif()
+
 add_executable(test_manager test_manager.cpp)
 target_link_libraries(test_manager PRIVATE manager_lib load_persistence persistence_lib Boost::unit_test_framework)
 add_test(NAME test_manager COMMAND test_manager)

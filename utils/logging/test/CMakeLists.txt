@@ -12,9 +12,7 @@ foreach(TEST_SRC ${TEST_SOURCES})
 
     add_executable(${TEST_EXE} ${TEST_SRC})
 
-    target_compile_options(${TEST_EXE} PRIVATE
-        $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-    )
+    target_compile_options(${TEST_EXE} PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
     target_link_libraries(${TEST_EXE} PRIVATE
         logging_lib

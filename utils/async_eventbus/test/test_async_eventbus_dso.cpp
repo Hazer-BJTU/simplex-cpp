@@ -19,7 +19,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <boost/asio.hpp>
-#include <dlfcn.h>
+#include "extensions/extensions.hpp"
 
 #include <exception>
 #include <functional>
@@ -36,32 +36,6 @@ namespace asio = boost::asio;
 #endif
 
 namespace {
-
-/// Load the plugin .so once (dlopen refcounts; both cases share the handle).
-/// Uses RTLD_LOCAL (the production loader's visibility semantics, NOT the more
-/// permissive RTLD_GLOBAL) plus RTLD_NODELETE where supported, so a
-/// symbol-resolution problem that the real loader would hit is not hidden here.
-void* load_plugin() {
-    int flags = RTLD_NOW | RTLD_LOCAL;
-#ifdef RTLD_NODELETE
-    flags |= RTLD_NODELETE;
-#endif
-    void* handle = dlopen(ASYNC_EVENTBUS_PLUGIN_PATH, flags);
-    const char* err = dlerror();  // capture once; dlerror() clears on each call
-    BOOST_REQUIRE_MESSAGE(handle,
-                          "dlopen failed: " << (err ? err : "unknown"));
-    return handle;
-}
-
-template <typename Fn>
-Fn* load_symbol(void* handle, const char* name) {
-    dlerror();  // clear any stale error
-    auto* sym = reinterpret_cast<Fn*>(dlsym(handle, name));
-    const char* err = dlerror();
-    BOOST_REQUIRE_MESSAGE(sym,
-                          "dlsym(" << name << ") failed: " << (err ? err : "unknown"));
-    return sym;
-}
 
 /// Drive a body returning awaitable<R> to completion on a fresh io_context.
 template <typename R>
@@ -89,9 +63,8 @@ BOOST_AUTO_TEST_SUITE(AsyncEventBusDsoSuite)
 
 BOOST_AUTO_TEST_CASE(host_subscriber_receives_plugin_publish)
 {
-    void* handle = load_plugin();
-    using PublishFn = void(int);
-    auto* plugin_publish = load_symbol<PublishFn>(handle, "ab_plugin_publish");
+    auto library = extension::get_library_ref(ASYNC_EVENTBUS_PLUGIN_PATH);
+    auto& plugin_publish = library->get<void(int)>("ab_plugin_publish");
 
     std::vector<int> received;
     eventbus::AsyncEventBus::ScopedSubscription sub =
@@ -110,11 +83,9 @@ BOOST_AUTO_TEST_CASE(host_subscriber_receives_plugin_publish)
 
 BOOST_AUTO_TEST_CASE(plugin_subscriber_receives_host_publish)
 {
-    void* handle = load_plugin();
-    using SubscribeFn = void();
-    using CallsFn = int();
-    auto* plugin_subscribe = load_symbol<SubscribeFn>(handle, "ab_plugin_subscribe");
-    auto* plugin_calls = load_symbol<CallsFn>(handle, "ab_plugin_calls");
+    auto library = extension::get_library_ref(ASYNC_EVENTBUS_PLUGIN_PATH);
+    auto& plugin_subscribe = library->get<void()>("ab_plugin_subscribe");
+    auto& plugin_calls = library->get<int()>("ab_plugin_calls");
 
     plugin_subscribe();
     BOOST_CHECK_EQUAL(plugin_calls(), 0);

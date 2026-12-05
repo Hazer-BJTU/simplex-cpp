@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loop/extensions/export.hpp"
+
 #include "extensions/extensions.hpp"
 #include "versioning/version.hpp"
 #include "loop/hook_interface.hpp"
@@ -18,13 +20,13 @@ inline constexpr std::string_view kContextFactory = "create_loop_hook_plugin";
 inline constexpr std::string_view kHookFactory = "create_loop_hook";
 
 /** Domain descriptor exported through create_loop_hook_plugin(). */
-class LoopHookExtensionContext : public extension::ExtensionContext {
+class SIMPLEX_LOOP_EXTENSIONS_API LoopHookExtensionContext : public extension::ExtensionContext {
 public:
     ~LoopHookExtensionContext() override;
 };
 
 /** Locate YAML independently of the intrinsic hook source-tree fallback. */
-[[nodiscard]] std::filesystem::path config_file(std::string_view name);
+[[nodiscard]] SIMPLEX_LOOP_EXTENSIONS_API std::filesystem::path config_file(std::string_view name);
 
 /** Reuse the intrinsic document contract and require the descriptor's name. */
 [[nodiscard]] inline intrinsic::HookConfig load_config(
@@ -33,7 +35,7 @@ public:
 }
 
 /** Load descriptors, then construct DSO-pinned hooks for explicit registry use. */
-class LoopHookExtensionLoader {
+class SIMPLEX_LOOP_EXTENSIONS_API LoopHookExtensionLoader {
 public:
     /**
      * Scan one directory, logging and skipping malformed modules.

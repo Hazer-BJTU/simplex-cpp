@@ -4,12 +4,10 @@ add_library(loop_intrinsic SHARED src/hook_config.cpp)
 target_include_directories(loop_intrinsic PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(loop_intrinsic PUBLIC loop_lib)
-target_link_libraries(loop_intrinsic PRIVATE yamlconfig_iface logging_lib executable_iface)
+target_link_libraries(loop_intrinsic PRIVATE extensions_iface yamlconfig_iface logging_lib executable_iface textformat_iface)
 target_compile_definitions(loop_intrinsic PRIVATE
     SIMPLEX_LOOP_HOOK_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/hooks")
-target_compile_options(loop_intrinsic PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(loop_intrinsic PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 set_target_properties(loop_intrinsic PROPERTIES OUTPUT_NAME intrinsic_loop_hooks)
 
 # One call in each concrete hook package's CMakeLists. As with process tools,
@@ -31,6 +29,7 @@ endfunction()
 
 add_subdirectory(hooks)
 
-if(BUILD_TESTS)
+# The hook configuration fixture uses POSIX environment overrides.
+if(BUILD_TESTS AND NOT WIN32)
     add_subdirectory(test)
 endif()

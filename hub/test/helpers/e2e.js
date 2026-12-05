@@ -11,19 +11,21 @@
  * file is not configurable separately: the worker reads it from its own
  * installation directory.
  */
-import { dirname, join } from 'node:path';
-import { hubRoot } from '../../src/config.ts';
+import { dirname, join, resolve } from 'node:path';
+import { defaultConfig, hubRoot } from '../../src/config.ts';
 import { startTestHub } from './hub.js';
 import { workerUnavailableReason } from './worker-preconditions.js';
 
-const repoRoot = join(hubRoot, '..');
-
 /** Worker executable under test. */
 export const WORKER_BIN = process.env.SIMPLEX_WORKER_BIN
-    ?? join(repoRoot, 'build', 'bin', 'simplex_worker');
+    ?? resolve(hubRoot, defaultConfig().worker.bin);
 
 /** The default role prompt, which the worker reads beside its own executable. */
 export const PROMPT_FILE = join(dirname(WORKER_BIN), 'prompts', 'default.yaml');
+
+/** Use the staged worker's declarations even when the host sets custom schema roots. */
+export const installedWorkerEnv = Object.fromEntries(Object.keys(process.env)
+    .filter(name => /^SIMPLEX_.*_SCHEMA_DIR$/i.test(name)).map(name => [name, '']));
 
 const required = process.env.SIMPLEX_E2E_REQUIRED === '1';
 const unavailable = workerUnavailableReason(WORKER_BIN, { required });
@@ -60,4 +62,15 @@ export async function startE2eHub(overrides = {}) {
         },
         mock: { enabled: true, ...mock },
     });
+}
+
+/** Fetch JSON from a hub base URL. */
+export async function api(base, path, options = {}) {
+    const response = await fetch(`${base}${path}`, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
 }

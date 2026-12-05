@@ -13,9 +13,23 @@ and project interfaces. The extension loader checks a generated toolchain
 fingerprint and the domain's ABI version before construction. A passing gate is
 an admission check, not a promise that arbitrary third-party binaries are safe.
 Rebuild affected modules when any shared interface or ABI input changes. The
-fingerprint check runs after `dlopen`, so module initialization and relocations
+fingerprint check runs after the OS loads the module, so initialization and relocations
 have already executed. It blocks incompatible factory calls, not untrusted code
 execution during loading.
+
+On Windows x64, build the host, plugins and runtime libraries from the same
+source revision and configuration, with identical MSVC tools, Windows SDK,
+vcpkg baseline and triplet. Use the shared CRT throughout (`/MDd` in Debug
+and `/MD` in Release). The MSVC fingerprint includes the full compiler version,
+STL update, iterator debug level and CRT settings. To reproduce a Windows
+release, use that release's workflow revision and recorded tool versions.
+
+The Windows loader opens the discovered plugin DLL by path. It resolves shared
+runtime dependencies from the executable's directory and Windows system directory.
+Place project and vcpkg runtime DLLs beside the executable in `bin/`, and place
+only plugin DLLs in the scanned domain directories. Once a DLL passes the
+fingerprint check it stays mapped until process exit. Objects and coroutine
+frames still follow their ordinary destruction and cancellation contracts.
 
 The installed worker archive contains runtime resources, not a standalone plugin
 SDK. Start with the [plugin development workflow](plugins/development.md) and
@@ -49,7 +63,7 @@ thread safe by itself.
 The installed worker and `simplex` launcher live in `bin/`; providers, toolsets
 and hooks live under `bin/plugins/{llm,tools,loop}/`. Editable declarations live
 under `bin/schemas/`, role and operation prompts under `bin/prompts/`, and the
-startup template at `bin/config.example.yaml`. Project shared libraries live
+startup template at `bin/config.example.yaml`. On Linux, project shared libraries live
 under `lib/`. `$ORIGIN`-relative runtime paths let executables and modules find
 the installed project libraries without a build-tree dependency.
 

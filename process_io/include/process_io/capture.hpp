@@ -1,5 +1,7 @@
 #pragma once
 
+#include "process_io/export.hpp"
+
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -49,7 +51,7 @@ struct StreamView {
  * split or reconstructed stdout/stderr interleaving is promised.
  * Mutation and observation require the owning environment's serialization.
  */
-class CaptureBuffer {
+class SIMPLEX_PROCESS_IO_API CaptureBuffer {
 public:
     /// Allocate only the streams named by topology; a zero limit retains all bytes.
     explicit CaptureBuffer(OutputTopology topology, std::size_t max_output_bytes);

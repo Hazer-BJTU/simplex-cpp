@@ -1,4 +1,5 @@
 #pragma once
+#include "protocol/export.hpp"
 
 /**
  * @file protocol/wire.hpp
@@ -811,8 +812,8 @@ struct PayloadRequest {
                 .default_value("0"),
         };
     }
-    friend std::span<const Rule> wire_rules(const PayloadRequest&);
-    friend std::span<const std::string_view> wire_forbidden_fields(const PayloadRequest&);
+    friend SIMPLEX_PROTOCOL_API std::span<const Rule> wire_rules(const PayloadRequest&);
+    friend SIMPLEX_PROTOCOL_API std::span<const std::string_view> wire_forbidden_fields(const PayloadRequest&);
 };
 
 /** One control signal. Signals have no request ID of their own. */
@@ -832,7 +833,7 @@ struct SignalRequest {
                  "Required for cancel and rejected otherwise; a stale ID changes nothing."),
         };
     }
-    friend std::span<const Rule> wire_rules(const SignalRequest&);
+    friend SIMPLEX_PROTOCOL_API std::span<const Rule> wire_rules(const SignalRequest&);
 };
 
 // ---- Confirmation -----------------------------------------------------------
@@ -968,7 +969,7 @@ struct ToolResponse {
                    "Opaque result object; interpreted by the consuming tool, not the protocol.").object_only(),
         };
     }
-    friend std::span<const Rule> wire_rules(const ToolResponse&);
+    friend SIMPLEX_PROTOCOL_API std::span<const Rule> wire_rules(const ToolResponse&);
 };
 
 // ---- History and answer pages ----------------------------------------------
@@ -1479,7 +1480,7 @@ struct EventEnvelope {
             opaque("data", &EventEnvelope::data, "Event data; its shape is registered per event name."),
         };
     }
-    friend void wire_validate(const EventEnvelope& envelope);
+    friend SIMPLEX_PROTOCOL_API void wire_validate(const EventEnvelope& envelope);
 };
 
 struct PayloadEnvelope {
@@ -1496,7 +1497,7 @@ struct PayloadEnvelope {
             record<PayloadRequest>("data", &PayloadEnvelope::data, "The request."),
         };
     }
-    friend void wire_validate(const PayloadEnvelope& envelope);
+    friend SIMPLEX_PROTOCOL_API void wire_validate(const PayloadEnvelope& envelope);
 };
 
 struct SignalEnvelope {
@@ -1513,7 +1514,7 @@ struct SignalEnvelope {
             record<SignalRequest>("data", &SignalEnvelope::data, "The signal."),
         };
     }
-    friend void wire_validate(const SignalEnvelope& envelope);
+    friend SIMPLEX_PROTOCOL_API void wire_validate(const SignalEnvelope& envelope);
 };
 
 struct ConfirmationRequestEnvelope {
@@ -1629,7 +1630,7 @@ Batch<R> parse_batch(const Json& value, const std::string& path = "data") {
  * Batches (`tool_calls`, `tool_results`) are arrays whose last element may be an
  * omission marker; every other element must be the registered record.
  */
-void validate_event_data(const EventEnvelope& envelope);
+SIMPLEX_PROTOCOL_API void validate_event_data(const EventEnvelope& envelope);
 
 /** One published message family. */
 struct MessageSpec {
@@ -1637,7 +1638,7 @@ struct MessageSpec {
     const RecordDescriptor* record = nullptr;
 };
 
-std::span<const MessageSpec> message_registry();
+SIMPLEX_PROTOCOL_API std::span<const MessageSpec> message_registry();
 
 /** The registry view shared by the manifest and by focused tests. */
 struct EventDataSpec {
@@ -1647,6 +1648,6 @@ struct EventDataSpec {
     bool array = false;
 };
 
-std::span<const EventDataSpec> event_data_registry();
+SIMPLEX_PROTOCOL_API std::span<const EventDataSpec> event_data_registry();
 
 } // namespace protocol

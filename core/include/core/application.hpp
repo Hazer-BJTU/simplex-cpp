@@ -1,4 +1,5 @@
 #pragma once
+#include "core/core_export.hpp"
 #include <memory>
 #include <stop_token>
 #include "load/configuration.hpp"
@@ -17,7 +18,7 @@ namespace core {
  * reference is exposed across executors. Production hosts use discovered model
  * plugins; an injected model permits offline integration tests.
  */
-class Application {
+class SIMPLEX_CORE_API Application {
 public:
     /**
      * executor supplies the runtime; state is owned by a private strand.

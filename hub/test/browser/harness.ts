@@ -109,6 +109,7 @@ export function toolResult(id: string, name: string, text: string, extras?: unkn
 export function runningSession(id: string) {
     return {
         session_id: id,
+        lifecycle_id: 'fixture-launch',
         created_at: '2026-01-01T00:00:00.000Z',
         spec: {},
         connected: true,

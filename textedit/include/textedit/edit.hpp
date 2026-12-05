@@ -1,4 +1,5 @@
 #pragma once
+#include "textedit/export.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -21,7 +22,7 @@ enum class EditStatus {
     PublishedSyncFailed
 };
 
-[[nodiscard]] std::string_view edit_status_name(EditStatus status) noexcept;
+[[nodiscard]] SIMPLEX_TEXTEDIT_API std::string_view edit_status_name(EditStatus status) noexcept;
 
 /** Outcome and bounded, model-safe context around a precise byte replacement. */
 struct EditResult {
@@ -65,7 +66,7 @@ struct PreparedEdit {
  * edited content remain raw byte-based. No full-file line index is allocated.
  * This in-memory variant is the reference for str_replace_file's previews.
  */
-[[nodiscard]] PreparedEdit prepare_str_replace(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API PreparedEdit prepare_str_replace(
     std::string_view original,
     std::string_view old_text,
     std::string_view new_text,
@@ -102,7 +103,7 @@ struct PreparedEdit {
  * Previews are collected from the verification re-read of the source, so they
  * cost no extra pass and follow the final match offset exactly.
  */
-[[nodiscard]] EditResult str_replace_file(
+[[nodiscard]] SIMPLEX_TEXTEDIT_API EditResult str_replace_file(
     const std::filesystem::path& path,
     std::string_view old_text,
     std::string_view new_text,

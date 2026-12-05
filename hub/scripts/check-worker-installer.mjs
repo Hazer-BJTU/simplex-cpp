@@ -25,7 +25,8 @@ try {
     assert.match(result, /linux-amd64-bundled/);
     const { WORKER_PLATFORMS } = await import(pathToFileURL(join(installed, 'dist/src/install/platform.js')));
     const { smokeCheck } = await import(pathToFileURL(join(installed, 'dist/src/install/host.js')));
-    for (const platform of Object.keys(WORKER_PLATFORMS)) {
+    // This packed test runs in a Linux runtime. Windows uses its actual PE archive.
+    for (const platform of Object.keys(WORKER_PLATFORMS).filter(name => name.startsWith('linux-'))) {
         const version = '0.2.0';
         const name = `simplex-worker-v${version}-${WORKER_PLATFORMS[platform].suffix}`;
         const tree = join(root, name);
@@ -83,7 +84,7 @@ try {
         assert.equal(await installWorker(['--platform', platform, '--directory', destination, '--update-path'], dependencies), 0);
         assert.match(readFileSync(join(home, '.bashrc'), 'utf8'), /simplex-hub managed worker PATH/);
     }
-    process.stdout.write('Validated both packed installer platform paths, help, fixture installation, current-version PATH updates, and production dependencies\n');
+    process.stdout.write('Validated both Linux installer platforms, help, fixture installation, current-version PATH updates, and production dependencies\n');
 } finally {
     rmSync(root, { recursive: true, force: true });
 }

@@ -39,6 +39,6 @@ BOOST_AUTO_TEST_CASE(started_resolution_is_joined_after_timeout_or_stop) {
         const auto result = answer.get();
         BOOST_CHECK(result.decision == tools::ConfirmDecision::Denied);
         // Even a successful late resolver result cannot authorize a tool.
-        BOOST_TEST(result.reason.find(cancel ? "Operation canceled" : "timed out") != std::string::npos);
+        BOOST_TEST(result.reason.find(cancel ? "run cancelled during confirmation" : "timed out") != std::string::npos);
     }
 }

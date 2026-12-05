@@ -44,6 +44,10 @@ per module; the fix is the same medicine `eventbus_lib` applies.
   the shared library, and the `BOOST_ASIO_SEPARATE_COMPILATION` definition —
   all as usage requirements, so a consumer cannot forget the switch.
 
+On Windows the runtime target also propagates `_WIN32_WINNT=0x0A00` to
+consumers. Asio uses this macro to select its strand synchronization primitives.
+All modules that allocate or use a strand need the same object layout.
+
 ## Rule
 
 **Link `asio_iface` — never raw `Boost::headers` — in any target that

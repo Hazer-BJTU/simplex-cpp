@@ -1,5 +1,7 @@
 #pragma once
 
+#include "logging/export.hpp"
+
 /**
  * @file logger.hpp
  * @brief Thread-safe formatted console logger for the simplex-cpp project.
@@ -99,7 +101,7 @@ inline constexpr bool kDebugBuild =
  * (default: LogLevel::info in release builds, LogLevel::debug in debug
  * builds).
  */
-class Logger {
+class SIMPLEX_LOGGING_API Logger {
 public:
     Logger()  = delete;
     ~Logger() = delete;

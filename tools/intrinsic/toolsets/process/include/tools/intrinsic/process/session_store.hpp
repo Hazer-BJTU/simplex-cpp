@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/process/export.hpp"
+
 //
 // process/session_store.hpp — many children, addressed by name
 // =============================================================
@@ -207,7 +209,7 @@ struct WaitOutcome {
  * second table over the same children, each minting ids the other does not
  * know about (the same reason ToolRegistry refuses to be copied).
  */
-class ProcessSessionStore : public std::enable_shared_from_this<ProcessSessionStore> {
+class SIMPLEX_PROCESS_TOOLS_API ProcessSessionStore : public std::enable_shared_from_this<ProcessSessionStore> {
 public:
     using SessionId = std::string;
     using HandlePtr = std::shared_ptr<process::ProcessHandle>;

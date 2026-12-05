@@ -1,29 +1,32 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { workerUnavailableReason } from './helpers/worker-preconditions.js';
 
-const helper = fileURLToPath(new URL('./helpers/e2e.js', import.meta.url));
+const helper = new URL('./helpers/e2e.js', import.meta.url).href;
+const windows = process.platform === 'win32';
 
 function fixture(t) {
     const bin = mkdtempSync(join(tmpdir(), 'simplex-e2e-preconditions-'));
     t.after(() => rmSync(bin, { recursive: true, force: true }));
-    const worker = join(bin, 'simplex_worker');
+    const worker = join(bin, windows ? 'simplex_worker.exe' : 'simplex_worker');
     const write = (path, content = 'fixture') => {
         const file = join(bin, path);
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, content);
     };
-    write('simplex_worker', '#!/bin/sh\nexit 0\n');
-    chmodSync(worker, 0o755);
+    if (windows) copyFileSync(process.execPath, worker);
+    else {
+        write('simplex_worker', '#!/bin/sh\nexit 0\n');
+        chmodSync(worker, 0o755);
+    }
     write('prompts/default.yaml');
     const runtime = [
         'prompts/operations/compact.yaml', 'prompts/operations/auto_compact.yaml',
-        'prompts/operations/auto_compact_continue.yaml', 'plugins/llm/libllm_deepseek.so',
+        'prompts/operations/auto_compact_continue.yaml', `plugins/llm/libllm_deepseek.${windows ? 'dll' : 'so'}`,
         ...['poll_process', 'read_process', 'run_command', 'send_process', 'spawn_process', 'skill']
             .map((name) => `schemas/process/${name}.yaml`),
     ];
@@ -36,8 +39,10 @@ function fixture(t) {
 test('missing and non-executable workers are unavailable even in local mode', (t) => {
     const f = fixture(t);
     assert.equal(workerUnavailableReason(f.worker), null);
-    chmodSync(f.worker, 0o644);
-    assert.match(workerUnavailableReason(f.worker), /prerequisite/);
+    if (!windows) {
+        chmodSync(f.worker, 0o644);
+        assert.match(workerUnavailableReason(f.worker), /prerequisite/);
+    }
     assert.match(workerUnavailableReason(join(f.bin, 'missing')), /prerequisite/);
 });
 
@@ -56,6 +61,20 @@ test('strict CI validates every required runtime input; local mode can still ski
 
 test('strict CI fails when the executable cannot load/start', (t) => {
     const f = fixture(t);
+    if (windows) {
+        // Exercise a real failing executable without provoking a Windows
+        // loader-error dialog for a damaged image.
+        const previous = process.env.NODE_OPTIONS;
+        process.env.NODE_OPTIONS = '--invalid-worker-fixture-option';
+        try {
+            assert.match(workerUnavailableReason(f.worker, { required: true }), /worker cannot start/);
+            assert.equal(workerUnavailableReason(f.worker), null);
+        } finally {
+            if (previous === undefined) delete process.env.NODE_OPTIONS;
+            else process.env.NODE_OPTIONS = previous;
+        }
+        return;
+    }
     f.write('simplex_worker', '#!/bin/sh\necho "missing shared library" >&2\nexit 127\n');
     assert.match(workerUnavailableReason(f.worker, { required: true }), /missing shared library/);
     assert.equal(workerUnavailableReason(f.worker), null);

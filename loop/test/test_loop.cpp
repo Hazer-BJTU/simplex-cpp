@@ -1,6 +1,7 @@
 #include "persistence/store.hpp"
 #include <filesystem>
-#include <unistd.h>
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #define BOOST_TEST_MODULE AgentLoop
 
 #include <boost/test/unit_test.hpp>
@@ -1111,7 +1112,7 @@ BOOST_AUTO_TEST_CASE(awaited_results_failure_keeps_projection_without_replaying_
 
 BOOST_AUTO_TEST_CASE(sqlite_recovery_projects_saved_results_without_reexecuting_tools) {
     const auto root = std::filesystem::temp_directory_path()
-        / ("simplex_loop_sqlite_" + std::to_string(getpid()));
+        / ("simplex_loop_sqlite_" + boost::uuids::to_string(boost::uuids::random_generator()()));
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() { std::filesystem::remove_all(path); }

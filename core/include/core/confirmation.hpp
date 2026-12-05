@@ -1,4 +1,5 @@
 #pragma once
+#include "core/core_export.hpp"
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -16,7 +17,7 @@ enum class ConfirmationMode { Ask, Approve, Deny };
  * applying a multi-category update; handle_options validates before mutation.
  * No endpoint/timeout configuration or durable conversation state is modified.
  */
-class ConfirmationOptions {
+class SIMPLEX_CORE_API ConfirmationOptions {
 public:
     /** Owned descriptors, not current selections; no IO or state mutation. */
     nlohmann::json get_options() const;
@@ -40,7 +41,7 @@ private:
  * Stop cannot revoke an approval that won this boundary. The loop may still
  * cancel before dispatch; approval alone is not a promise of tool execution.
  */
-class ConfirmationScope {
+class SIMPLEX_CORE_API ConfirmationScope {
 public:
     /** Freeze the selected policy for this run, including all parallel tool calls. */
     explicit ConfirmationScope(ConfirmationMode mode = ConfirmationMode::Ask)
@@ -67,7 +68,7 @@ private:
  * In Ask mode, worker_id, session_id, run_id and the generated confirmation ID
  * must all be echoed by the peer. They are correlation labels, not credentials.
  */
-boost::asio::awaitable<tools::InvokeConfirmEvent> confirm(
+SIMPLEX_CORE_API boost::asio::awaitable<tools::InvokeConfirmEvent> confirm(
     tools::InvokeConfirmEvent event,
     std::shared_ptr<ConfirmationScope> scope,
     boost::asio::any_io_executor executor,

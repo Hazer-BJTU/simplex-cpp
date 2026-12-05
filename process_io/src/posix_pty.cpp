@@ -18,6 +18,12 @@
 namespace process_io {
 namespace asio = boost::asio;
 
+#ifdef _WIN32
+constexpr auto terminal_input_end = InputEndMode::Unsupported;
+#else
+constexpr auto terminal_input_end = InputEndMode::TerminalEof;
+#endif
+
 /// One strand owns terminal state, capture and both supervised pumps.
 /// Completion handlers retain this state independently of the public facade.
 struct PosixPtyIo::State : std::enable_shared_from_this<State> {
@@ -322,7 +328,7 @@ Executor PosixPtyIo::executor() const
 
 Capabilities PosixPtyIo::capabilities() const noexcept
 {
-    return {OutputTopology::Terminal, true, InputEndMode::TerminalEof, true};
+    return {OutputTopology::Terminal, true, terminal_input_end, true};
 }
 
 subprocess::IoAttachment PosixPtyIo::prepare_attachment()
@@ -367,6 +373,9 @@ asio::awaitable<InputResult> PosixPtyIo::request_input_end()
         [state = _state]() -> asio::awaitable<InputResult> {
             if (state->input_phase != InputPhase::Open || state->stopping) {
                 co_return InputResult::Closed;
+            }
+            if (terminal_input_end == InputEndMode::Unsupported) {
+                co_return InputResult::Unsupported;
             }
             state->accepting = false;
             state->end_requested = true;

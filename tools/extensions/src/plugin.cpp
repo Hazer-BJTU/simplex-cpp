@@ -1,11 +1,12 @@
 #include "tools/extensions/plugin.hpp"
 
+#include "textformat/path.hpp"
 #include "executable/location.hpp"
+#include "extensions/schema_root.hpp"
 #include "logging/logger.hpp"
 #include "yamlconfig/yaml_json.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -104,9 +105,8 @@ std::filesystem::path schema_directory(std::string_view name) {
     if (!portable(name)) {
         throw std::invalid_argument("invalid tool plugin name");
     }
-    if (const char* root = std::getenv("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR");
-        root && *root) {
-        return std::filesystem::path(root) / name;
+    if (auto root = extension::schema_root_override("SIMPLEX_TOOL_EXTENSION_SCHEMA_DIR"); !root.empty()) {
+        return root / name;
     }
     return executable_directory() / "schemas" / "tools" / "extensions" / name;
 }
@@ -122,7 +122,7 @@ ToolSetConfig load_config(const std::filesystem::path& directory,
         || !document.contains("name") || !document.contains("description")
         || !document.contains("config") || !document["name"].is_string()
         || !document["description"].is_string() || !document["config"].is_object()) {
-        throw std::runtime_error("invalid tool plugin config: " + file.string());
+        throw std::runtime_error("invalid tool plugin config: " + textformat::diagnostic_path(file));
     }
     for (auto it = document.begin(); it != document.end(); ++it) {
         if (it.key() != "name" && it.key() != "description" && it.key() != "config") {
@@ -132,7 +132,7 @@ ToolSetConfig load_config(const std::filesystem::path& directory,
     const std::string name = document["name"].get<std::string>();
     const std::string description = document["description"].get<std::string>();
     if (name != expected_name || description.find_first_not_of(" \t\r\n") == std::string::npos) {
-        throw std::runtime_error("tool plugin config identity mismatch or empty description: " + file.string());
+        throw std::runtime_error("tool plugin config identity mismatch or empty description: " + textformat::diagnostic_path(file));
     }
     return {name, description, document["config"], directory};
 }
@@ -141,14 +141,14 @@ model_io::Invocable load_tool(const ToolSetConfig& config, std::string_view tool
     if (!portable(tool_name)) {
         throw std::invalid_argument("invalid tool name");
     }
-    const auto declaration = intrinsic::load_tool_declaration(
-        config.schema_directory / (std::string(tool_name) + ".yaml"));
+    const auto file = config.schema_directory / (std::string(tool_name) + ".yaml");
+    const auto declaration = intrinsic::load_tool_declaration(file);
     if (declaration.name != tool_name) {
         throw std::runtime_error("tool declaration name does not match its filename");
     }
     if (!declaration.config.empty()) {
         throw intrinsic::ToolDeclarationError(
-            "in " + (config.schema_directory / (std::string(tool_name) + ".yaml")).string()
+            "in " + textformat::diagnostic_path(file)
             + ": at /config: load_tool cannot consume host settings; use load_tool_declaration");
     }
     return {declaration.name, declaration.description, declaration.argument_schema, {}, {}};

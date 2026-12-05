@@ -3,6 +3,7 @@
 #include "tools/intrinsic/tool_result.hpp"
 #include "fileio/base64.hpp"
 #include "fileio/read_prefix.hpp"
+#include "textformat/path.hpp"
 
 #include <boost/asio/this_coro.hpp>
 #include <format>
@@ -42,7 +43,7 @@ std::string_view suffix_media_type(std::string extension)
 std::string_view select_media_type(const std::filesystem::path& path, std::string_view bytes,
                                    std::size_t index, std::vector<std::string>& hints)
 {
-    const auto extension = path.extension().string();
+    const auto extension = textformat::diagnostic_path(path.extension());
     const auto suffix = suffix_media_type(extension);
     const auto header = header_media_type(bytes);
     if (!header.empty()) {
@@ -148,13 +149,14 @@ boost::asio::awaitable<model_io::Content> ModalityAssistTool::invoke(
                 // Bound the whole request, reading one extra byte to detect overflow.
                 // Every file must be ready before any model request is submitted.
                 const auto remaining = kMaxInputBytes - file_bytes;
-                const auto bytes = fileio::read_prefix(paths[index], remaining + 1);
+                const auto file = textformat::path_from_utf8(paths[index]);
+                const auto bytes = fileio::read_prefix(file, remaining + 1);
                 if (bytes.empty()) throw std::runtime_error("image file is empty");
                 if (bytes.size() > remaining) {
                     throw std::runtime_error("combined image size exceeds 16 MiB");
                 }
                 file_bytes += bytes.size();
-                media_types.emplace_back(select_media_type(paths[index], bytes, index, hints));
+                media_types.emplace_back(select_media_type(file, bytes, index, hints));
                 model_io::Content image;
                 image.type = model_io::ContentType::ExternalRef;
                 image.modality = model_io::Modality::Image;

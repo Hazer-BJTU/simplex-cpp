@@ -1,4 +1,5 @@
 #pragma once
+#include "logging/export.hpp"
 
 #include <iosfwd>
 #include <string_view>
@@ -15,6 +16,6 @@ namespace logging {
  * Callers must serialize access to the stream. Use this for synchronous console
  * output only, never across coroutine suspension. Logger provides its own lock.
  */
-bool write_console(std::ostream& stream, std::string_view text);
+SIMPLEX_LOGGING_API bool write_console(std::ostream& stream, std::string_view text);
 
 } // namespace logging

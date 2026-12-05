@@ -15,14 +15,14 @@ const parent = { session_id: 'recovery-parent', lifecycle_id: 'parent-lifecycle'
 const ids = [1, 2, 3].map(index => `subagent-12345678-1234-4123-8123-123456789ab${index}`);
 
 /** Seed an ordinary parent's durable stop intent without starting any process. */
-function recoveryHub(t) {
+function recoveryHub(t, processFields = {}) {
     const config = testConfig();
     writePrivate(join(config.dataDir, 'hub.json'), {
         version: 1,
         sessions: [{ id: parent.session_id, token: 'parent-token', spec: {},
             lifecycle_id: parent.lifecycle_id,
             process: { pid: 2147483647, pid_start_time: '123', command: '/bin/true',
-                args: [], cwd: config.dataDir, state: 'stopping' } }],
+                args: [], cwd: config.dataDir, state: 'stopping', ...processFields } }],
     }, 512 * 1024);
     const hub = createHub({ config, hubRoot, log: createLogger({ level: 'silent' }), version: 'test' });
     const stopProcess = hub.supervisor.stopProcess.bind(hub.supervisor);
@@ -45,6 +45,12 @@ function seedChild(config, id, owner = parent, overrides = {}) {
     }, 512 * 1024);
     return path;
 }
+
+it('ignores parent stop intent belonging to an earlier process lifecycle', async t => {
+    const { hub } = recoveryHub(t, { lifecycle_id: 'prior-launch' });
+    await hub.start();
+    assert.equal(hub.registry.require(parent.session_id).closing, false);
+});
 
 it('does not bypass an exhausted descendant budget when restoring an ordinary parent stop', async t => {
     const { hub, config } = recoveryHub(t);

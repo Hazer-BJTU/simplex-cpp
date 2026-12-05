@@ -1,3 +1,10 @@
+if(WIN32)
+    add_executable(test_windows_sqlite_store test_windows_sqlite_store.cpp)
+    target_link_libraries(test_windows_sqlite_store PRIVATE persistence_lib Boost::unit_test_framework advapi32)
+    add_test(NAME windows_sqlite_store COMMAND test_windows_sqlite_store)
+    return() # The remaining fixtures use POSIX descriptors, modes or process APIs.
+endif()
+
 add_executable(test_persistence_store test_store.cpp)
 target_link_libraries(test_persistence_store PRIVATE
     persistence_lib load_persistence Boost::unit_test_framework)

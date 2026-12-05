@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE CoreConfirmation
 #include <boost/test/unit_test.hpp>
 #include "core/confirmation.hpp"
+#include "../src/confirmation_error.hpp"
 #include "intercom/cancellable_exchange.hpp"
 #include <boost/beast.hpp>
 #include <boost/asio/use_future.hpp>
@@ -93,15 +94,35 @@ BOOST_AUTO_TEST_CASE(only_matching_explicit_approval_can_authorize) {
     BOOST_CHECK(exercise(Mode::Approve).decision == tools::ConfirmDecision::Approved);
     for (auto mode : {Mode::Deny, Mode::Mismatch, Mode::WorkerMismatch,
                       Mode::WorkerMissing, Mode::Binary, Mode::Disconnect,
-                      Mode::LateApprove})
-        BOOST_CHECK(exercise(mode).decision == tools::ConfirmDecision::Denied);
+                      Mode::LateApprove}) {
+        const auto result = exercise(mode);
+        BOOST_CHECK(result.decision == tools::ConfirmDecision::Denied);
+        BOOST_CHECK_NO_THROW(Json(result.reason).dump());
+    }
 }
 
 BOOST_AUTO_TEST_CASE(deadline_and_cancellation_join_upgrade_read_and_close) {
     for (auto mode : {Mode::UpgradeWait, Mode::ReadWait, Mode::CloseWait}) {
-        BOOST_CHECK(exercise(mode).decision == tools::ConfirmDecision::Denied);
+        const auto expired = exercise(mode);
+        BOOST_CHECK(expired.decision == tools::ConfirmDecision::Denied);
+        BOOST_TEST(expired.reason.find("timed out") != std::string::npos);
         BOOST_CHECK(exercise(mode, true).decision == tools::ConfirmDecision::Denied);
     }
+}
+
+BOOST_AUTO_TEST_CASE(transport_denials_keep_the_code_without_copying_native_message_bytes) {
+    class LocalizedCategory : public boost::system::error_category {
+        const char* name() const noexcept override { return "fixture"; }
+        std::string message(int) const override { return "\xC9\xCF"; } // CP936
+    };
+    static const LocalizedCategory category;
+    const boost::system::error_code error(1234, category);
+    BOOST_CHECK_THROW(Json(error.message()).dump(), Json::type_error);
+    std::stop_source stop;
+    stop.request_stop(); // An independent transport failure still has its own cause.
+    const auto reason = core::detail::confirmation_transport_reason(error, stop.get_token(), "transport error");
+    BOOST_CHECK_EQUAL(reason, "confirmation failed: transport error (fixture:1234)");
+    BOOST_CHECK_NO_THROW(Json(reason).dump());
 }
 
 BOOST_AUTO_TEST_CASE(pre_cancelled_and_missing_endpoint_never_connect) {
@@ -161,8 +182,11 @@ BOOST_AUTO_TEST_CASE(parallel_pending_confirmations_cancel_together) {
     server.get();
     for (auto& peer : peers) peer.get();
     BOOST_TEST(received == 4);
-    for (auto& answer : answers)
-        BOOST_CHECK(answer.get().decision == tools::ConfirmDecision::Denied);
+    for (auto& answer : answers) {
+        const auto result = answer.get();
+        BOOST_CHECK(result.decision == tools::ConfirmDecision::Denied);
+        BOOST_CHECK_EQUAL(result.reason, "run cancelled during confirmation");
+    }
 }
 
 BOOST_AUTO_TEST_CASE(cancellation_aborts_a_backpressured_write) {

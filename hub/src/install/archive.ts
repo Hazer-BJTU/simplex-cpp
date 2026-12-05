@@ -11,6 +11,8 @@ import { withDownloadFetch } from './network.ts';
 import { fetchResponse, readBounded } from './source.ts';
 import type { Fetch, WorkerRelease } from './source.ts';
 import { METADATA, validateTree } from './version.ts';
+import type { WorkerPlatform } from './platform.ts';
+import { windowsPathComponent } from './windows.ts';
 
 const MAX_DOWNLOAD = 256 * 1024 * 1024;
 const MAX_EXPANDED = 2 * 1024 * 1024 * 1024;
@@ -33,7 +35,7 @@ interface Member { type: string; target?: string }
  * root, overwrite another entry, or write through a link. Library symlink chains
  * are allowed only when they resolve to an archived regular file inside the root.
  */
-export async function validateArchive(file: string, root: string): Promise<void> {
+export async function validateArchive(file: string, root: string, platform?: WorkerPlatform): Promise<void> {
     const size = (await stat(file)).size;
     if (size < 1024 || size % 512 !== 0) throw new Error('Truncated or malformed tar archive');
     const handle = await open(file, 'r');
@@ -45,6 +47,7 @@ export async function validateArchive(file: string, root: string): Promise<void>
         await handle.close();
     }
     const members = new Map<string, Member>();
+    const windowsNames = new Map<string, string>();
     let failure: Error | undefined;
     await tar.t({ file, strict: true, onReadEntry(entry) {
         try {
@@ -53,6 +56,22 @@ export async function validateArchive(file: string, root: string): Promise<void>
             if (!path || segments[0] !== root || segments.some(part => !part || part === '.' || part === '..')
                 || /[\\\x00-\x1f\x7f]/.test(path)) throw new Error(`Unsafe archive path: ${entry.path}`);
             if (members.has(path) || members.size >= 100_000) throw new Error('Duplicate or excessive archive entries');
+            if (platform === 'windows-amd64') {
+                if (entry.type !== 'File' && entry.type !== 'Directory')
+                    throw new Error(`Windows packages require ordinary files and directories: ${path}`);
+                let prefix = '';
+                for (const segment of segments) {
+                    if (!windowsPathComponent(segment) || /~\d+(?:\.|$)/.test(segment))
+                        throw new Error(`Invalid or aliased Windows archive name: ${path}`);
+                    prefix = prefix ? prefix + '/' + segment : segment;
+                    const key = prefix.toUpperCase();
+                    if (windowsNames.has(key) && windowsNames.get(key) !== prefix)
+                        throw new Error(`Conflicting Windows archive names: ${prefix}`);
+                    windowsNames.set(key, prefix);
+                }
+                if (segments[1]?.toUpperCase() === METADATA.toUpperCase())
+                    throw new Error('Archive contains reserved installer metadata');
+            }
             if (!['File', 'Directory', 'SymbolicLink', 'Link'].includes(entry.type)
                 || ((entry.mode ?? 0) & 0o7000) !== 0) throw new Error(`Unsafe archive entry type/mode: ${path}`);
             if (path === `${root}/${METADATA}`) throw new Error('Archive contains reserved installer metadata');
@@ -116,14 +135,14 @@ export async function prepareArchive(release: WorkerRelease, work: string,
         const uncompressed = join(work, 'download.tar');
         await pipeline(createReadStream(compressed), createGunzip(), byteLimit(MAX_EXPANDED),
             createWriteStream(uncompressed, { flags: 'wx', mode: 0o600 }), { signal: operation });
-        await validateArchive(uncompressed, release.root);
+        await validateArchive(uncompressed, release.root, release.platform);
         const unpack = join(work, 'unpack');
         await mkdir(unpack, { mode: 0o700 });
         await tar.x({ file: uncompressed, cwd: unpack, strict: true, preserveOwner: false,
             chmod: true, noMtime: true });
         operation.throwIfAborted();
         const tree = join(unpack, release.root);
-        await validateTree(tree, release.platform);
+        await validateTree(tree, release.platform, release.version);
         return tree;
     });
 }

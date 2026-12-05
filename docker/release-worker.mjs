@@ -1,24 +1,31 @@
 #!/usr/bin/env node
 /** Prepare/recover a draft GitHub release, then finalize it after npm succeeds. */
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
-import { validateWorkerAssets } from './worker-release-assets.mjs';
+import { validateWorkerAssets, verifyWindowsRuntime } from './worker-release-assets.mjs';
 
-const [mode, assetDirectory] = process.argv.slice(2);
+const [mode, assetDirectory, hubDirectory, reportFile] = process.argv.slice(2);
 const tag = process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME;
 const repo = process.env.GITHUB_REPOSITORY;
 const token = process.env.GH_TOKEN;
-if (!['prepare', 'finalize'].includes(mode) || !assetDirectory || !tag || !repo || !token) {
-    throw new Error('Usage: GITHUB_REF_NAME=... GITHUB_REPOSITORY=... GH_TOKEN=... node docker/release-worker.mjs prepare|finalize ASSET_DIR');
+if (!['prepare', 'finalize'].includes(mode) || !assetDirectory || !tag || !repo || !token ||
+    (mode === 'prepare' && (!hubDirectory || !reportFile))) {
+    throw new Error('Usage: release-worker.mjs prepare ASSET_DIR HUB_DIR WINDOWS_REPORT | finalize ASSET_DIR');
 }
 
 const directory = resolve(assetDirectory);
-// Both runtime variants and PTC source must be intact before any GitHub mutation.
-// Recovery verifies the same combined artifact without rebuilding any package.
 const names = await validateWorkerAssets(directory, tag);
+if (mode === 'prepare') {
+    const revision = process.env.RELEASE_TAG
+        ? execFileSync('git', ['rev-list', '-n', '1', tag], { encoding: 'utf8' }).trim()
+        : process.env.GITHUB_SHA;
+    const runId = process.env.RELEASE_TAG ? process.env.SOURCE_RUN_ID : process.env.GITHUB_RUN_ID;
+    const digest = await verifyWindowsRuntime(directory, hubDirectory, reportFile, tag, revision, runId);
+    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `hub_sha256=${digest}\n`);
+}
 
 function gh(args) {
     execFileSync('gh', args, { stdio: 'inherit' });
@@ -81,7 +88,12 @@ async function verifyAssets(current, allowMissing) {
 let current = await release();
 if (mode === 'prepare') {
     if (!current) {
-        const notes = `Source snapshots are attached automatically by GitHub. Worker archives target Linux x86_64: glibc2.34 requires glibc 2.34+ and host OpenSSL 3; musl bundles its loader and OpenSSL. Select linux-amd64-standard or linux-amd64-bundled with the Hub installer --platform option, or download manually. Both need Bash; keep the extracted directory intact. The separate simplex-ptc source archive includes locked Python dependencies metadata and INSTALL.md; install its dependencies locally with uv. It does not bundle Python or Monty binaries. SHA256SUMS covers all three archives. See README.md inside each archive. The Hub is available separately from npm as @hazer-bjtu/simplex-hub@${tag.slice(1)}.`;
+        const notes = [
+            `Install the Hub from npm with \`npm install -g @hazer-bjtu/simplex-hub@${tag.slice(1)}\`. Use \`simplex-hub install-worker --platform PLATFORM --version ${tag}\` to install the matching worker.`,
+            'On Linux x86_64, choose `linux-amd64-standard` for glibc 2.34+ and host OpenSSL 3, or `linux-amd64-bundled` for the bundled musl loader and runtime. Both require Bash and util-linux flock.',
+            'On Windows x64, choose `windows-amd64` and install the x64 Visual C++ v14 Redistributable for the MSVC tools listed in `BUILD-INFO.json`. Interactive terminals require the ConPTY functions in Windows 11 24H2 or Server 2025 or later.',
+            'For a manual install, verify the archive against `SHA256SUMS` and keep the extracted directory intact. The manifest covers all three worker archives and the separate `simplex-ptc` source archive. Follow its `INSTALL.md` to install the locked Python dependencies locally with uv. GitHub also provides source snapshots of the tag.',
+        ].join('\n\n');
         try {
             gh(['release', 'create', tag, '--repo', repo, '--verify-tag', '--draft',
                 '--title', `Simplex ${tag}`, '--notes', notes]);

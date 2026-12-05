@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/intrinsic/export.hpp"
+
 //
 // skill_declaration.hpp — a toolset's skill, declared in YAML
 // ===========================================================
@@ -95,7 +97,7 @@ namespace tools::intrinsic {
  * It carries the file (and, for a shape problem, the in-document path) so a
  * packaging mistake names the file it is in.
  */
-class SkillDeclarationError : public std::runtime_error {
+class SIMPLEX_INTRINSIC_TOOLS_API SkillDeclarationError : public std::runtime_error {
 public:
     explicit SkillDeclarationError(const std::string& what_arg)
         : std::runtime_error(what_arg) {}
@@ -115,7 +117,7 @@ public:
  *         string or a `keywords` entry that is not a non-empty, unique string.
  *         Keys other than those five are not read at all (see the file header).
  */
-[[nodiscard]] tools::ToolSetSkill load_skill_declaration(
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API tools::ToolSetSkill load_skill_declaration(
     const std::filesystem::path& file);
 
 /**
@@ -129,7 +131,7 @@ public:
  * inject, which is a state a model works in — it is told what each tool does,
  * and it can still call all of them.
  */
-[[nodiscard]] std::optional<tools::ToolSetSkill> try_load_skill_declaration(
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API std::optional<tools::ToolSetSkill> try_load_skill_declaration(
     const std::filesystem::path& file);
 
 } // namespace tools::intrinsic

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "eventbus/async_export.hpp"
+
 /**
  * @file eventbus/async_event_bus.hpp
  * @brief Type-dispatched serial-async publish/subscribe bus (coroutine fold).
@@ -517,6 +519,6 @@ private:
  * medicine eventbus_lib applies to default_bus(). Prefer constructing your own
  * AsyncEventBus when the bus's lifetime should follow a component.
  */
-AsyncEventBus& default_async_bus();
+SIMPLEX_ASYNC_EVENTBUS_API AsyncEventBus& default_async_bus();
 
 } // namespace eventbus

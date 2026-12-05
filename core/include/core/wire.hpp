@@ -1,4 +1,5 @@
 #pragma once
+#include "core/export.hpp"
 
 /**
  * @file core/wire.hpp
@@ -16,19 +17,19 @@
 
 namespace core {
 
-protocol::ContentType wire_type(model_io::ContentType type);
-protocol::Modality wire_modality(model_io::Modality modality);
-protocol::MessageType wire_type(model_io::MessageItemType type);
-protocol::CallScheduling wire_scheduling(model_io::InvokeType type);
-protocol::CallSecurity wire_security(model_io::InvokeSecurity security);
+SIMPLEX_CORE_PROTOCOL_API protocol::ContentType wire_type(model_io::ContentType type);
+SIMPLEX_CORE_PROTOCOL_API protocol::Modality wire_modality(model_io::Modality modality);
+SIMPLEX_CORE_PROTOCOL_API protocol::MessageType wire_type(model_io::MessageItemType type);
+SIMPLEX_CORE_PROTOCOL_API protocol::CallScheduling wire_scheduling(model_io::InvokeType type);
+SIMPLEX_CORE_PROTOCOL_API protocol::CallSecurity wire_security(model_io::InvokeSecurity security);
 
 /** Plain projection of a stored part; budgets belong to the display algorithms. */
-protocol::Content wire_content(const model_io::Content& part);
+SIMPLEX_CORE_PROTOCOL_API protocol::Content wire_content(const model_io::Content& part);
 
 /** The stored form of an admitted part; the codec has already checked the labels. */
-model_io::Content model_content(const protocol::RequestContent& part);
+SIMPLEX_CORE_PROTOCOL_API model_io::Content model_content(const protocol::RequestContent& part);
 
 /** One full invocation for a confirmation request: arguments are never shortened. */
-protocol::Call wire_call(const model_io::InvokeQuery& query);
+SIMPLEX_CORE_PROTOCOL_API protocol::Call wire_call(const model_io::InvokeQuery& query);
 
 } // namespace core

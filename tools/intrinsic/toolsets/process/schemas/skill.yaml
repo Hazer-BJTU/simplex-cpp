@@ -10,11 +10,12 @@ keywords: [process, subprocess, command, shell, session, stdout, stdin, wait, po
 text: |
   ## Choose and launch
 
-  - `run_command`: shell syntax (bash if available, otherwise /bin/sh). Only
+  - `run_command`: Windows uses system Windows PowerShell with confirmation for
+    each script. Linux uses bash if available, otherwise /bin/sh. Only
     `command`, `working_directory`, and `expected_runtime_milliseconds` are
-    exposed. It inherits the host environment; use assignments, `export`, or
-    `env -i` inside the command to change it. Complete initial results always
-    auto-release. Startup policy may bypass approval for selected commands;
+    exposed. It inherits the host environment. Use PowerShell environment
+    assignments on Windows or `export` on Linux. Complete initial results always
+    auto-release. Linux startup policy may bypass approval for selected commands;
     otherwise await approval and respect denials. Bypass is not a sandbox.
   - `spawn_process`: executable plus literal arguments; no shell quoting,
     expansion, or pipelines. Bare names use PATH; explicit paths never fall back
@@ -60,20 +61,25 @@ text: |
     one line can be huge. Do not rerun side-effecting commands just to recover output.
   - `send_process` queues `input`; include a newline for line-oriented programs
     and set `end_input: true` when EOF is needed. Queuing does not prove the
-    child read the bytes. Use `signal: "term"` for graceful stopping, then
-    `"kill"` if necessary; poll to confirm exit. Signals target only the direct
-    child, not descendants. Unknown IDs fail in read/send.
+    child read the bytes. Use `signal: "kill"` to force termination. Linux also
+    supports `"term"` for graceful stopping. Poll to confirm exit. Signals
+    target only the direct child. Unknown IDs fail in read/send.
   - Launch/send require the host's confirmation policy. Respect denials; do not
     retry unchanged to bypass them.
 
   ## Terminal use
 
+  On Windows 11 24H2 / Server 2025 or later, `tty: true` opens a ConPTY
+  console at 80x24. Send `"\r"` for the Enter key. A live Windows terminal
+  reports `end_input_admission: unsupported` and keeps accepting input.
+  Send the program's own exit command or use `signal: "kill"` to stop it.
+
   - With `spawn_process`, leave `tty: false` for ordinary commands, builds, tests,
     searches and structured output. Long-running work alone does not need a
     terminal. Use `spawn_process` with `tty: true` only for programs requiring a
     terminal or /dev/tty. It does not add shell flags.
-  - Terminal stdout/stderr merge. Initial defaults: canonical input, echo off,
-    80x24, TERM=dumb. Programs can change these and emit controls, redraws, prompts
+  - Terminal stdout/stderr merge. Linux starts with canonical input, echo off,
+    80x24 and TERM=dumb. Programs can change their settings and emit controls, redraws, prompts
     or echoed input. Output is a stream, not a reconstructed final screen.
   - `end_input` is a request, not guaranteed exit. Raw/unsupported terminal modes
     report `input_state: unsupported`; unexpected I/O errors are also visible.

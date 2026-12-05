@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "persistence/archive_query.hpp"
 
 #include "sqlite_schema.hpp"
@@ -395,7 +396,7 @@ private:
                 throw ArchiveQueryError(ArchiveQueryFailure::MissingStore, "SQLite archive store does not exist");
             }
             sqlite_schema::require_regular_store_file(path_);
-            sqlite::Database db(path_.string(), sqlite::OpenMode::ReadOnly);
+            sqlite::Database db(textformat::diagnostic_path(path_), sqlite::OpenMode::ReadOnly);
             sqlite::ExecutionBudget budget(db, options.timeout, options.stop);
             try {
                 sqlite::Transaction transaction(db);

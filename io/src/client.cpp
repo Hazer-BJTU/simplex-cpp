@@ -24,6 +24,15 @@ Client::Client(boost::asio::any_io_executor executor,
                ClientOptions options,
                intercom::StableWebSocketOptions transport_options,
                endpoint::ssl_context& tls_context)
+    : Client(std::move(executor), std::move(endpoint), events, options, transport_options,
+             endpoint::TlsContextRef{tls_context}) {}
+
+Client::Client(boost::asio::any_io_executor executor,
+               endpoint::ResolvedEndpoint endpoint,
+               eventbus::EventBus& events,
+               ClientOptions options,
+               intercom::StableWebSocketOptions transport_options,
+               endpoint::TlsContextRef tls_context)
     : StableWebSocketClient(executor, std::move(endpoint), transport_options,
                             tls_context),
       _executor(executor),

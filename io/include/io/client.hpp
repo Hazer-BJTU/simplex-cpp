@@ -1,4 +1,5 @@
 #pragma once
+#include "io/export.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -80,7 +81,7 @@ struct ClientOptions {
  * Actual signal-queue exhaustion remains fatal; query/rejection pressure cannot
  * consume those slots. No automatic replay is attempted.
  */
-class Client final : public intercom::StableWebSocketClient {
+class SIMPLEX_IO_API Client final : public intercom::StableWebSocketClient {
 private:
     using JsonChannel = boost::asio::experimental::concurrent_channel<
         void(boost::system::error_code, nlohmann::json)>;
@@ -110,7 +111,7 @@ private:
 
 public:
     /** One exclusive consumer of the payload queue. Move-only. */
-    class PayloadSubscription {
+    class SIMPLEX_IO_API PayloadSubscription {
     public:
         PayloadSubscription(PayloadSubscription&&) noexcept = default;
         PayloadSubscription& operator=(PayloadSubscription&&) noexcept = default;
@@ -137,8 +138,10 @@ public:
            eventbus::EventBus& events,
            ClientOptions options = {},
            intercom::StableWebSocketOptions transport_options = {},
-           endpoint::ssl_context& tls_context =
-               endpoint::get_global_ssl_context());
+           endpoint::TlsContextRef tls_context = {});
+    Client(boost::asio::any_io_executor executor, endpoint::ResolvedEndpoint endpoint,
+           eventbus::EventBus& events, ClientOptions options,
+           intercom::StableWebSocketOptions transport_options, endpoint::ssl_context& tls_context);
 
     ~Client() override;
     Client(const Client&) = delete;

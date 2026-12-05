@@ -1,3 +1,4 @@
+#include "textformat/path.hpp"
 #include "llm/tool_result_notice.hpp"
 #include "core/application.hpp"
 #include "persistence/selection.hpp"
@@ -165,7 +166,7 @@ void inject_environment(
 ) {
     std::string text;
     if (!environment.workspace.empty()) {
-        text = "Workspace: " + environment.workspace.string()
+        text = "Workspace: " + textformat::diagnostic_path(environment.workspace)
             + "\nThis is a working location hint, not an access restriction.";
     }
     if (!environment.platform.empty()) {
@@ -1416,7 +1417,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         completed.removed_turns = removed_turns;
         completed.revision = history_revision + 1;
         completed.durable = true;
-        if (!archive.payload.empty()) completed.memory_file = archive.payload.string();
+        if (!archive.payload.empty()) completed.memory_file = textformat::diagnostic_path(archive.payload);
         if (mode == CompactMode::Automatic) {
             completed.origin = "automatic";
             completed.cycle = compact_attempts;

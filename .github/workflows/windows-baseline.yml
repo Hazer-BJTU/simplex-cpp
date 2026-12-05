@@ -1,4 +1,5 @@
 name: Windows x64 baseline
+run-name: ${{ inputs.runtime_from && format('Windows installed-runtime recheck of run {0}', inputs.runtime_from) || 'Windows x64 baseline' }}
 
 on:
   workflow_dispatch:
@@ -7,13 +8,18 @@ on:
         description: Reuse and save compiled vcpkg packages
         type: boolean
         default: true
+      runtime_from:
+        description: Optional baseline run ID to recheck its two existing packages on clean Server Core
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   baseline:
-    name: MSVC dependencies (Debug and Release)
+    name: MSVC worker, native CLI and local Hub
+    if: inputs.runtime_from == ''
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -24,17 +30,112 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Identify the Windows runner image
-        if: inputs.use_cache
-        id: image
-        run: Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$env:ImageVersion" -Encoding utf8
-
-      - name: Restore and save vcpkg binary packages
-        if: inputs.use_cache
-        uses: actions/cache@v5
+      - uses: ./.github/actions/windows-worker-package
         with:
-          path: ${{ runner.temp }}/simplex/binary-cache
-          key: windows-2025-x64-vcpkg-${{ steps.image.outputs.version }}-${{ hashFiles('cmake/windows/vcpkg*.json', 'cmake/windows/triplets/**', 'cmake/windows/ports/**') }}
+          configurations: Debug,Release
+          use-cache: ${{ inputs.use_cache }}
 
-      - name: Configure, build and test both configurations
-        run: .\cmake\windows\prepare.ps1 -DependencyRoot (Join-Path $env:RUNNER_TEMP 'simplex') -Configuration Debug,Release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: hub/package-lock.json
+
+      - name: Build Hub and test local supervision with the staged Release worker
+        working-directory: hub
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'Simplex Hub worker'
+          cmake --install ../build-windows-msvc-release --config Release --prefix $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_WORKER_BIN = Join-Path $stage 'bin/simplex_worker.exe'
+          $env:SIMPLEX_E2E_REQUIRED = '1'
+          npm.cmd ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run build:release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
+          .\node_modules\.bin\playwright.cmd install --only-shell chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SIMPLEX_WINDOWS_BROWSER = 'chromium'
+          node --test --test-concurrency=1 test/persist.test.js test/e2e/hub-recovery.test.js
+
+      - name: Test the installer with the actual Windows archive and emitted Hub CLI
+        timeout-minutes: 10
+        working-directory: hub
+        run: |
+          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-worker-package') -Filter '*.tar.gz')
+          if ($archive.Count -ne 1) { throw 'Expected one Windows worker test archive' }
+          $env:SIMPLEX_WINDOWS_TEST_ARCHIVE = $archive[0].FullName
+          $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
+          node --test --test-concurrency=1 test/windows-worker-installer.test.js test/windows-package-producer.test.js
+
+      - name: Pack the tested npm Hub for runtime acceptance
+        working-directory: hub
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'windows-hub-package'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          npm.cmd pack --pack-destination $out --silent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-hub-npm
+          path: ${{ runner.temp }}/windows-hub-package/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  installed-runtime:
+    name: Installed Hub and worker on clean Windows Server Core
+    needs: baseline
+    if: ${{ !cancelled() && (needs.baseline.result == 'success' || (inputs.runtime_from != '' && needs.baseline.result == 'skipped')) }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the previous package producer
+        if: inputs.runtime_from != ''
+        id: producer
+        env:
+          SOURCE_RUN: ${{ inputs.runtime_from }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:SOURCE_RUN -notmatch '^[1-9][0-9]*$') { throw 'Expected a numeric workflow run ID' }
+          $api = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN"
+          $source = gh api $api | ConvertFrom-Json
+          if ($LASTEXITCODE -or $source.status -ne 'completed' -or $source.event -ne 'workflow_dispatch' -or
+              $source.path -cne '.github/workflows/windows-baseline.yml' -or $source.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or
+              $source.head_branch -cne $env:GITHUB_REF_NAME) { throw 'Select a completed Windows baseline on this branch' }
+          $jobs = gh api "$api/attempts/$($source.run_attempt)/jobs?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !($jobs.jobs | Where-Object { $_.name -ceq 'MSVC worker, native CLI and local Hub' -and $_.conclusion -eq 'success' })) {
+            throw 'The selected run did not successfully build and test both packages'
+          }
+          git merge-base --is-ancestor $source.head_sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'The producer must be an ancestor of the verifier' }
+          node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA --paths-only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd ci --prefix hub --omit=dev --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node hub/scripts/check-windows-package-producer.mjs $source.head_sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "revision=$($source.head_sha)" -Encoding utf8
+      - uses: ./.github/actions/windows-installed-runtime
+        with:
+          hub-artifact: windows-hub-npm
+          source-run: ${{ inputs.runtime_from || github.run_id }}
+          source-revision: ${{ steps.producer.outputs.revision || github.sha }}

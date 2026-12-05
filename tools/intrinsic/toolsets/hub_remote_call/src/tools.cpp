@@ -161,7 +161,7 @@ boost::asio::awaitable<Json> HubRemoteCallToolBase::request(
         wire = co_await intercom::cancellable_exchange(
             co_await boost::asio::this_coro::executor,
             std::move(target), encoded_request, budget, stop,
-            endpoint::get_global_ssl_context(), 256 * 1024);
+            {}, 256 * 1024);
     } catch (const boost::system::system_error& error) {
         throw InvokeException(InvokeException::Stage::Invoke,
             "hub remote call transport failed", query, error.code());

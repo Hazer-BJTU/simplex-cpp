@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/archive_memory/export.hpp"
 
 #include "tools/intrinsic/toolset_base.hpp"
 #include "persistence/archive_query.hpp"
@@ -16,7 +17,7 @@ namespace tools::intrinsic {
  * executor: each joined operation performs synchronous, timeout-bounded SQL.
  * Construction loads declarations/skill but does not open or migrate a database.
  */
-class ArchiveMemoryToolSet final : public IntrinsicToolSet {
+class SIMPLEX_ARCHIVE_MEMORY_TOOLS_API ArchiveMemoryToolSet final : public IntrinsicToolSet {
 public:
     ArchiveMemoryToolSet(
         std::shared_ptr<const persistence::ArchiveReader> reader,

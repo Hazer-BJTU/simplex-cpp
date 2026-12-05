@@ -1,17 +1,26 @@
 # Deploy the Hub and a worker
 
-Run the Hub on your Linux host and choose where the worker runs: on the same
-host or inside a Docker container. Both use the same panel and worker YAML.
+Run the Hub and a local worker on Linux x86_64 or Windows x64. The Linux
+Docker deployment below uses the same panel and worker YAML.
 
 ## Start the Hub
 
 Follow the [installation guide](../getting-started/installation.md) to install
 the Hub. For a local worker, also install the worker and put `simplex` on the
-Hub's PATH before startup. In a terminal on the host, run:
+Hub's PATH before startup. On Linux, start the Hub from the shell with your provider key.
 
 ```sh
 export MODEL_API_KEY='your-provider-key'
 simplex-hub
+```
+
+On Windows, use a Hub data directory with a private, inheritable ACL for the
+account running the Hub. Session tokens and startup settings inherit that
+directory's permissions. Start the Hub from a new PowerShell window with the worker on PATH.
+
+```powershell
+$env:MODEL_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Model API key' -AsSecureString)).Password
+simplex-hub.cmd
 ```
 
 The panel, worker events, and approval requests share the main listener, which
@@ -51,7 +60,8 @@ placeholders so the Hub fills them for each session. See the
 Run `simplex --version` in the Hub's shell environment to check the installation.
 Choose the `local` launch configuration when creating the session. If the
 executable is outside the Hub's PATH, set `management.executable` in the launch
-configuration to the absolute path of the installed `bin/simplex`.
+configuration to the absolute path of the installed `bin/simplex` on Linux
+or `bin\simplex.exe` on Windows.
 
 ## Run a Docker worker
 

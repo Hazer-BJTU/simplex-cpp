@@ -4,6 +4,9 @@
 // Regex is header-only in the supported toolchain; no new shared library ships.
 #define BOOST_REGEX_MAX_STATE_COUNT 10000
 #define BOOST_REGEX_MAX_BLOCKS 16
+#ifdef _WIN32
+#define BOOST_REGEX_USE_CPP_LOCALE
+#endif
 #include <boost/regex.hpp>
 
 #include <locale>
@@ -171,6 +174,12 @@ CommandPolicy::CommandPolicy(const nlohmann::json& config)
 
 CommandPolicy::Decision CommandPolicy::classify(std::string_view command) const noexcept
 {
+#ifdef _WIN32
+    // These rules describe POSIX shell grammar. Every PowerShell script goes
+    // through the existing confirmation path regardless of the configured mode.
+    (void)command;
+    return Decision::Confirm;
+#else
     if (impl_->mode == Impl::Mode::Strict || command.empty() || command.size() > kMaxCommandBytes) {
         return Decision::Confirm;
     }
@@ -195,6 +204,7 @@ CommandPolicy::Decision CommandPolicy::classify(std::string_view command) const 
         // fail closed for the WHOLE command, never just the offending segment.
         return Decision::Confirm;
     }
+#endif
 }
 
 } // namespace tools::intrinsic

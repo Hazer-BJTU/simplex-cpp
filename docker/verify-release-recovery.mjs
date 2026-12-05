@@ -30,8 +30,8 @@ const allowedChanges = new Set([
     'hub/test/publish-release.test.js',
     'docs/hub/npm-release.md',
 ]);
-const changes = git(['diff', '--name-only', tagCommit, 'HEAD']);
-for (const path of changes ? changes.split('\n') : []) {
+const changes = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', tagCommit, 'HEAD', '--'], { encoding: 'utf8' });
+for (const path of changes.split('\0').filter(Boolean)) {
     if (!allowedChanges.has(path)) {
         throw new Error(`Application changed since ${tag}: ${path}`);
     }
@@ -61,6 +61,8 @@ const required = new Set([
     'validate-tag',
     'build',
     'build-hub',
+    'windows-worker',
+    'windows-installed-runtime',
     // Assembly requires all musl jobs and extracted PTC source tests to pass.
     'assemble-worker-assets',
     'target-test (ubuntu:22.04)',

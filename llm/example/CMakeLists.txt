@@ -15,9 +15,7 @@
 # executable's plugins/llm directory, where load_default_models() looks.
 # =============================================================================
 add_executable(llm_deepseek_chat deepseek_chat.cpp)
-target_compile_options(llm_deepseek_chat PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(llm_deepseek_chat PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 # llm_chat_completions is named because this demo subscribes to the adapter's
 # reasoning-increment events (llm/compat/chat_completions/events.hpp). The adapter used
 # to be reachable through llm_iface's include directory; now that it lives in

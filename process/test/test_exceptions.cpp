@@ -4,6 +4,21 @@
 #include "process/process_exceptions.hpp"
 
 #include <boost/system/errc.hpp>
+#ifdef _WIN32
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#endif
+
+static std::string expected_generic_error(const boost::system::error_code& ec) {
+#ifdef _WIN32
+    wchar_t message[256]{};
+    BOOST_REQUIRE_EQUAL(_wcserror_s(message, ec.value()), 0);
+    const auto text = std::filesystem::path(message).u8string();
+    return "generic error " + std::to_string(ec.value()) + ": " + std::string(text.begin(), text.end());
+#else
+    return ec.message();
+#endif
+}
 
 BOOST_AUTO_TEST_CASE(retains_failure_context)
 {
@@ -25,6 +40,18 @@ BOOST_AUTO_TEST_CASE(retains_failure_context)
     BOOST_TEST(exception.executable() == "definitely-not-an-executable");
     BOOST_TEST(exception.description() == "count lines");
 }
+
+#ifdef _WIN32
+BOOST_AUTO_TEST_CASE(invalid_launch_context_is_reportable_as_utf8) {
+    const std::string malformed("tool\xff");
+    const process::ProcessException e(process::ProcessException::Stage::ResolveExecutable,
+        "invalid executable", {}, malformed, "查找程序");
+    BOOST_CHECK_EQUAL(e.executable(), malformed);
+    const auto text = e.to_string();
+    BOOST_CHECK_EQUAL(nlohmann::json::parse(nlohmann::json(text).dump()).get<std::string>(), text);
+    BOOST_CHECK(text.find("查找程序") != std::string::npos);
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(optional_context_defaults_to_empty)
 {
@@ -51,7 +78,7 @@ BOOST_AUTO_TEST_CASE(to_string_renders_failure_context)
     // The expected ec text comes from the same error_code, so the assertion
     // stays locale-independent.
     BOOST_TEST(exception.to_string() ==
-               "Failed while spawning the process: fork failed (" + ec.message() +
+               "Failed while spawning the process: fork failed (" + expected_generic_error(ec) +
                    "; executable /usr/bin/wc; count lines)");
 }
 
@@ -64,7 +91,7 @@ BOOST_AUTO_TEST_CASE(spawn_failure_shape_omits_absent_launch_context)
         process::ProcessException::Stage::Spawn, "child died", ec, "sleep");
 
     BOOST_TEST(exception.to_string() ==
-               "Failed while spawning the process: child died (" + ec.message() +
+               "Failed while spawning the process: child died (" + expected_generic_error(ec) +
                    "; executable sleep)");
 }
 

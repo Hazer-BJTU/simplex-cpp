@@ -1252,7 +1252,11 @@ export function createPanelStore() {
             if (typeof sessionId !== 'string') return;
             const session = get().sessions.get(sessionId);
             if (!session) return;
-            set({ sessions: upserted(get(), { ...session, process: process ?? null }) });
+            const next = { ...session, process: process ?? null };
+            if (message.lifecycle_id !== session.lifecycle_id) delete next.child_job_cleanup_pending;
+            if (message.lifecycle_id) next.lifecycle_id = message.lifecycle_id;
+            else delete next.lifecycle_id;
+            set({ sessions: upserted(get(), next) });
         },
 
         applyConnection(message) {

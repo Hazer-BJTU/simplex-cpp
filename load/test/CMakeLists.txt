@@ -14,7 +14,7 @@ add_dependencies(test_load_plugins
     tools_extension_noop loop_extension_noop)
 
 foreach(name first second unselected)
-    add_library(load_hook_fixture_${name} MODULE hook_fixture.cpp)
+    simplex_add_plugin(load_hook_fixture_${name} hook_fixture.cpp)
     target_link_libraries(load_hook_fixture_${name} PRIVATE
         loop_extensions boost_dll_iface)
     target_compile_definitions(load_hook_fixture_${name} PRIVATE

@@ -109,7 +109,7 @@ inline boost::asio::awaitable<std::string> fetch_once(
     endpoint::ResolvedEndpoint endpoint,
     std::string request,
     std::size_t idle_timeout_sec = DEFAULT_WS_IDLE_TIMEOUT_SEC,
-    endpoint::ssl_context& context = endpoint::get_global_ssl_context())
+    endpoint::TlsContextRef context = {})
 {
     namespace websocket = boost::beast::websocket;
 
@@ -182,26 +182,7 @@ inline boost::asio::awaitable<std::string> fetch_once(
  * certificate-verification failure, and upgrade rejection
  * (websocket::error::upgrade_declined, ...) do not.
  */
-inline bool is_transient_connect_error(
-    const boost::system::error_code& ec) noexcept
-{
-    namespace asio = boost::asio;
-    namespace ssl = asio::ssl;
-
-    if (ec.category() == asio::error::get_netdb_category()) {
-        return ec == asio::error::host_not_found_try_again;
-    }
-    if (ec == asio::error::connection_refused ||
-        ec == asio::error::connection_reset ||
-        ec == asio::error::timed_out ||
-        ec == boost::beast::error::timeout) {
-        return true;
-    }
-    if (ec.category() == ssl::error::get_stream_category()) {
-        return ec == ssl::error::stream_truncated;
-    }
-    return false;
-}
+using endpoint::is_transient_connect_error;
 
 /**
  * @brief A Write/Read error is an unambiguous transient transport failure.
@@ -330,7 +311,7 @@ public:
         endpoint::ResolvedEndpoint endpoint,
         std::string request,
         std::size_t idle_timeout_sec = DEFAULT_WS_IDLE_TIMEOUT_SEC,
-        endpoint::ssl_context& context = endpoint::get_global_ssl_context())
+        endpoint::TlsContextRef context = {})
     {
         // Per-call reset: the shared retry state must not leak a previous
         // call's exhausted backoff into this one.

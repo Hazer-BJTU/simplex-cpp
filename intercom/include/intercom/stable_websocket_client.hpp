@@ -65,7 +65,7 @@ public:
         boost::asio::any_io_executor executor,
         endpoint::ResolvedEndpoint endpoint,
         StableWebSocketOptions options = {},
-        endpoint::ssl_context& tls_context = endpoint::get_global_ssl_context())
+        endpoint::TlsContextRef tls_context = {})
         : _strand(boost::asio::make_strand(std::move(executor))),
           _endpoint(std::move(endpoint)),
           _options(options),
@@ -79,6 +79,9 @@ public:
             _options.idle_timeout.count() < 0) {
             throw std::invalid_argument("invalid stable WebSocket client configuration");
         }
+        // Validate the selected local WSS configuration before any worker tasks
+        // can report secondary channel shutdowns or start retrying peer errors.
+        if (_endpoint.tls) _tls_context = _tls_context.get();
     }
 
     virtual ~StableWebSocketClient() = default;
@@ -409,7 +412,7 @@ private:
     boost::asio::strand<boost::asio::any_io_executor> _strand;
     endpoint::ResolvedEndpoint _endpoint;
     StableWebSocketOptions _options;
-    endpoint::ssl_context& _tls_context;
+    endpoint::TlsContextRef _tls_context;
     std::shared_ptr<Control> _control;
 };
 

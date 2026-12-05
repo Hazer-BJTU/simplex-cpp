@@ -624,7 +624,11 @@ std::string current_time_utc() {
     const std::time_t seconds =
         std::chrono::system_clock::to_time_t(now);
     std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &seconds);
+#else
     gmtime_r(&seconds, &utc);
+#endif
     char formatted[32];
     std::strftime(formatted, sizeof formatted, "%Y-%m-%dT%H:%M:%SZ", &utc);
     return formatted;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fileio/export.hpp"
+
 #include <filesystem>
 #include <string_view>
 
@@ -11,7 +13,7 @@ namespace fileio {
  * validation only: callers requiring a symlink boundary must check separately.
  * The path uses the target platform's filesystem semantics.
  */
-std::filesystem::path child_path(
+SIMPLEX_FILEIO_API std::filesystem::path child_path(
     const std::filesystem::path& root, std::string_view relative);
 
 } // namespace fileio

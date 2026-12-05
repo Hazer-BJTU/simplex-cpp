@@ -11,8 +11,28 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/use_future.hpp>
 #include <type_traits>
+#ifdef _WIN32
+#include "../src/windows/conpty.hpp"
+#endif
 
 static_assert(std::is_same_v<process::ProcessId, std::uint64_t>);
+
+#ifdef _WIN32
+BOOST_AUTO_TEST_CASE(missing_conpty_capability_names_the_required_api) {
+    // Resolution never calls the returned functions. Supply an existing export
+    // for the others so each partial API table is testable on any Windows host.
+    const auto present = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetCurrentProcessId");
+    BOOST_REQUIRE(present);
+    for (std::string_view absent : {"CreatePseudoConsole", "ResizePseudoConsole", "ReleasePseudoConsole", "ClosePseudoConsole"}) {
+        auto lookup = [&](const char* name) { return name == absent ? nullptr : present; };
+        BOOST_CHECK_EXCEPTION(subprocess::win::resolve_conpty(lookup), std::runtime_error,
+            [&](const auto& e) {
+                std::string_view message(e.what());
+                return message.find("24H2") != message.npos && message.find(absent) != message.npos;
+            });
+    }
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(executable_location_identifies_host_not_shared_library)
 {
@@ -20,7 +40,7 @@ BOOST_AUTO_TEST_CASE(executable_location_identifies_host_not_shared_library)
     const auto executable = subprocess::executable_location(error);
     BOOST_REQUIRE(!error);
     BOOST_TEST(executable.is_absolute());
-    BOOST_TEST(executable.filename().string() == "test_subprocess_platform");
+    BOOST_TEST(executable.stem().string() == "test_subprocess_platform");
     BOOST_TEST(subprocess::executable_location() == executable);
 #if defined(__linux__)
     BOOST_TEST(
@@ -31,6 +51,11 @@ BOOST_AUTO_TEST_CASE(executable_location_identifies_host_not_shared_library)
 BOOST_AUTO_TEST_CASE(shell_uses_conventional_absolute_path_and_argument_prefix)
 {
     const auto shell = subprocess::platform_shell();
+#ifdef _WIN32
+    BOOST_CHECK(std::filesystem::path(shell.executable).is_absolute());
+    BOOST_CHECK(std::filesystem::path(shell.executable).filename() == L"powershell.exe");
+    BOOST_CHECK_EQUAL(shell.argument_prefix.back(), "-Command");
+#else
     std::string expected = "/bin/sh";
     for (const auto* candidate : {"/bin/bash", "/usr/bin/bash"}) {
         std::error_code ignored;
@@ -42,6 +67,7 @@ BOOST_AUTO_TEST_CASE(shell_uses_conventional_absolute_path_and_argument_prefix)
     BOOST_TEST(shell.executable == expected);
     BOOST_REQUIRE_EQUAL(shell.argument_prefix.size(), 1U);
     BOOST_TEST(shell.argument_prefix.front() == "-c");
+#endif
 }
 
 BOOST_AUTO_TEST_CASE(owned_child_emergency_cleanup_reaps_and_is_repeatable)
@@ -51,17 +77,26 @@ BOOST_AUTO_TEST_CASE(owned_child_emergency_cleanup_reaps_and_is_repeatable)
     boost::asio::readable_pipe output(context), error(context);
     const auto attachment = subprocess::IoAttachment::pipes(input, output, error);
     process::LaunchSpec spec;
-    spec.executable = "sleep";
-    spec.arguments = {"60"};
+    spec.executable = PROCESS_IO_CHILD;
+    spec.arguments = {"no-read"};
     subprocess::Child child(spec, context.get_executor(), attachment);
     BOOST_TEST(child.id() > 0U);
     boost::system::error_code failure;
     BOOST_REQUIRE(child.running(failure));
     BOOST_REQUIRE(!failure);
+#ifdef _WIN32
+    child.request_exit(failure);
+    BOOST_CHECK(failure == boost::system::errc::operation_not_supported);
+    BOOST_REQUIRE(child.running(failure));
+#endif
     BOOST_TEST(!child.emergency_cleanup());
     BOOST_TEST(!child.running(failure));
     BOOST_REQUIRE(!failure);
+#ifdef _WIN32
+    BOOST_TEST(child.exit_code() == 1);
+#else
     BOOST_TEST(child.exit_code() == 9);
+#endif
     BOOST_TEST(!child.emergency_cleanup());
 }
 
@@ -92,8 +127,8 @@ BOOST_AUTO_TEST_CASE(retaining_attachment_does_not_hold_child_pipe_ends_open)
     // must have been released at the end of construction, not at this scope's end.
     const auto attachment = subprocess::IoAttachment::pipes(input, output, error);
     process::LaunchSpec spec;
-    spec.executable = "echo";
-    spec.arguments = {"tail"};
+    spec.executable = PROCESS_IO_CHILD;
+    spec.arguments = {"exit"};
     subprocess::Child child(spec, context.get_executor(), attachment);
     std::string captured;
     boost::system::error_code read_error;
@@ -108,7 +143,12 @@ BOOST_AUTO_TEST_CASE(retaining_attachment_does_not_hold_child_pipe_ends_open)
         boost::asio::use_future);
     context.run();
     read.get();
+#ifdef _WIN32
+    BOOST_CHECK(read_error == boost::asio::error::broken_pipe || read_error == boost::asio::error::eof);
+#else
     BOOST_TEST(read_error == boost::asio::error::eof);
+#endif
     BOOST_TEST(captured == "tail\n");
-    BOOST_TEST(!child.emergency_cleanup());
+    const auto cleanup = child.emergency_cleanup();
+    BOOST_CHECK_MESSAGE(!cleanup, cleanup.message());
 }

@@ -1,5 +1,6 @@
 #include "tools/intrinsic/tool_base.hpp"
 
+#include "textformat/path.hpp"
 #include <format>
 #include <optional>
 #include <utility>
@@ -61,7 +62,7 @@ void DeclaredTool::configuration_error(
     const auto path = field.empty() ? std::string("/config")
         : std::string("/config/") + std::string(field);
     throw ToolDeclarationError(std::format(
-        "in {}: at {}: {}", declaration_file_.string(), path, reason));
+        "in {}: at {}: {}", textformat::diagnostic_path(declaration_file_), path, reason));
 }
 
 void DeclaredTool::initialize_configuration(
@@ -80,7 +81,7 @@ void DeclaredTool::initialize_configuration(
         // A conversion/initializer exception may contain raw configuration.
         reject_configuration(std::format(
             "in {}: at /config: configuration initialization failed",
-            declaration_file_.string()));
+            textformat::diagnostic_path(declaration_file_)));
     }
 }
 
@@ -92,7 +93,7 @@ bool DeclaredTool::build() noexcept
     if (!configuration_ready_) {
         reject_configuration(std::format(
             "in {}: at /config: this tool does not support configuration settings",
-            declaration_file_.string()));
+            textformat::diagnostic_path(declaration_file_)));
         return false;
     }
     return true;

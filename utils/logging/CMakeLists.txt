@@ -34,9 +34,7 @@ set_target_properties(logging_lib PROPERTIES OUTPUT_NAME logging)
 target_include_directories(logging_lib PUBLIC
     "${LOGGING_SOURCE_DIR}/include"
 )
-target_compile_options(logging_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(logging_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 # Expose the build's debug status as a PUBLIC compile definition so that
 # logger.hpp — included by consumers — can seed the compile-time constant
 # kDebugBuild without any macros at call sites.  LOGGING_DEBUG is treated as a

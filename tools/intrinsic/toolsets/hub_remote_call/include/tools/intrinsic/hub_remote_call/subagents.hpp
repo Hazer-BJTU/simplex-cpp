@@ -1,4 +1,5 @@
 #pragma once
+#include "tools/intrinsic/hub_remote_call/export.hpp"
 
 #include "tools/intrinsic/hub_remote_call/tools.hpp"
 
@@ -16,7 +17,7 @@ namespace tools::intrinsic {
  * Results retain dispatch/completion distinctions and bounded history metadata.
  * Child text is displayed as data; it never becomes parent instructions.
  */
-class SubagentToolBase : public HubRemoteCallToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API SubagentToolBase : public HubRemoteCallToolBase {
 public:
     /// Fork/send are trusted SerialWrite; receive overrides attributes for export.
     void write_attributes(model_io::InvokeQuery& query) const override;
@@ -44,7 +45,7 @@ protected:
  * startup or sending a task. Conversation and memory are fresh; configured
  * external workspaces can still be shared. Repeating the call creates a new RPC.
  */
-class SubagentForkTool final : public SubagentToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API SubagentForkTool final : public SubagentToolBase {
 public:
     SubagentForkTool(
         endpoint::ResolvedEndpoint endpoint,
@@ -64,7 +65,7 @@ public:
  * Stop terminates the process family and deletes persistence after cleanup;
  * obtain required output through receive before requesting it.
  */
-class SubagentSendTool final : public SubagentToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API SubagentSendTool final : public SubagentToolBase {
 public:
     SubagentSendTool(
         endpoint::ResolvedEndpoint endpoint,
@@ -78,7 +79,7 @@ public:
  * cursors never enter model arguments or rendered results. Each export owns one
  * temporary file and publishes only after every page has been validated.
  */
-class SubagentReceiveTool final : public SubagentToolBase {
+class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API SubagentReceiveTool final : public SubagentToolBase {
 public:
     SubagentReceiveTool(
         endpoint::ResolvedEndpoint endpoint,

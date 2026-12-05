@@ -1,11 +1,16 @@
 # Process I/O environments
 
 `process_io_lib` provides `ProcessIoEnvironment`, the shared `CaptureBuffer`,
-and the `AnonymousPipeIo` and Linux `PosixPtyIo` backends. `ProcessHandle`
+and the `AnonymousPipeIo` and `TerminalIo` backends. `ProcessHandle`
 selects pipes by default or PTY for `LaunchSpec::tty`, retaining child lifecycle policy. PTY is available to
 host code through `ProcessIoEnvironment` and `subprocess::Child`; the tools expose TTY selection and generic output through the same lifecycle.
 
 ## Ownership and execution
+
+On Windows, pipe sessions expose separate stdout and stderr, binary stdin,
+and ordered EOF after accepted input. Cancellation closes the overlapped
+host endpoint and joins the outstanding operations. A descendant that
+inherits an output handle can keep the stream open after direct-child exit.
 
 An environment owns input admission, queued writes, output pumps and retained
 bytes. It does not own a child process, reap it, apply runtime deadlines, assign
@@ -23,7 +28,7 @@ copy bytes explicitly when they must survive later capture mutations.
 
 The normal sequence is:
 
-1. Construct `AnonymousPipeIo` or `PosixPtyIo` and call `prepare_attachment()` once, either on
+1. Construct `AnonymousPipeIo` or `TerminalIo` and call `prepare_attachment()` once, either on
    its strand or during exclusive construction before publishing the object.
 2. Launch `subprocess::Child` with that attachment. The environment must outlive
    the borrowed attachment and the synchronous launch.
@@ -59,8 +64,9 @@ signal disposition or holding a thread signal mask across an await.
 
 Capabilities describe separate stdout/stderr versus one terminal stream,
 terminal identity, input-end semantics and resize support. Pipes expose separate
-streams, half-close and no resize. PTY exposes one terminal stream, conditional
-terminal EOF and host resize.
+streams, half-close and no resize. Both terminal transports expose one merged
+stream and host resize. Linux supports conditional terminal EOF. Windows
+reports input-end as unsupported.
 Absent streams are `nullopt`; an existing stream can contain an empty string.
 A terminal stream is not duplicated into stdout and stderr.
 
@@ -154,11 +160,23 @@ hang up surviving slave holders; it is not a process-tree termination guarantee.
 The PTY backend requires Linux with `TIOCGPTPEER` (kernel 4.13+) and a usable
 devpts mount. Other platforms fail explicitly instead of falling back to pipes.
 macOS/BSD allocation, controlling-terminal and hangup behavior need separate
-implementations; future ConPTY support belongs behind the same opaque attachment
-and capability boundaries, not POSIX descriptors in the public environment API.
+implementations.
 
 `process_io_pty` covers real terminal identity, deterministic defaults, prompts,
 ordered/custom/unsupported EOF, resize, merged retention, blocked writes,
 closed-standard-descriptor launch and failed-exec cleanup. `process_io_pty_failures`
 injects allocation, child setup and live-slave read/write failures and verifies
 resource cleanup and error reporting after the task fence.
+
+## Windows terminal behavior
+
+Use `TerminalIo` for a ConPTY session on Windows 11 24H2 / Server 2025 or
+later. The child starts with an 80×24 console. Host-side resize accepts 1 to
+32767 columns and rows. Capture retains the UTF-8 VT output stream, including
+redraws and console settings applied by the child.
+
+ConPTY has no general ordered EOF keystroke. An open session returns
+`InputResult::Unsupported` immediately for input-end and keeps accepting input.
+Cancelling input stops the writer while the reader continues to drain. Natural
+EOF follows the last attached client's exit. Forced shutdown can disconnect
+clients that still hold the terminal.

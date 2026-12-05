@@ -18,10 +18,13 @@
 add_library(asio_lib SHARED src/asio_runtime.cpp)
 set_target_properties(asio_lib PROPERTIES OUTPUT_NAME asio)
 target_link_libraries(asio_lib PRIVATE Boost::headers openssl_iface)
-target_compile_options(asio_lib PRIVATE
-    $<$<CONFIG:Debug>:-g -Wall -Wextra -O0>
-)
+target_compile_options(asio_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 
 add_library(asio_iface INTERFACE)
 target_compile_definitions(asio_iface INTERFACE BOOST_ASIO_SEPARATE_COMPILATION)
 target_link_libraries(asio_iface INTERFACE Boost::headers openssl_iface asio_lib)
+if(WIN32)
+    # Asio selects synchronization primitives (and their object layout) from
+    # _WIN32_WINNT. Windows.h and Asio default it differently when included first.
+    target_compile_definitions(asio_lib PUBLIC BOOST_ASIO_DYN_LINK _WIN32_WINNT=0x0A00)
+endif()

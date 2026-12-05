@@ -37,6 +37,14 @@ environment is disposable — in the build container, or anywhere with
 
 ## How the executable is resolved
 
+Windows pipe sessions use the same launch specification, snapshot and bounded
+shutdown operations. Arguments and environment values accept UTF-8. Bare
+Windows program names default to `.exe` and environment keys are
+case-insensitive. A running child supports stdin EOF and direct hard
+termination. With `tty: true`, Windows 11 24H2 / Server 2025 hosts use ConPTY
+and expose one merged terminal stream. Input-end on an open ConPTY session
+returns unsupported and leaves the session usable.
+
 `LaunchSpec::executable` distinguishes names from explicit paths:
 
 - **Bare names** such as `grep` are searched only through PATH. A same-named
