@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { defaultConfig, parseConfigText, validateConfig } from '../src/config.ts';
@@ -416,5 +416,69 @@ test('host editor settings reject invalid executable and argument specifications
         const config = defaultConfig();
         config.panel.editor = editor;
         assert.throws(() => validateConfig(config), /panel.editor/);
+    }
+});
+
+test('Windows host editor opens saved files through PATH and absolute batch launchers', {
+    skip: process.platform !== 'win32',
+}, async t => {
+    const scratch = mkdtempSync(join(tmpdir(), 'simplex editor 🐈 %TEMP% & (!) '));
+    const bin = join(scratch, 'VS Code; test', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const previousPath = process.env.PATH;
+    const previousExtensions = process.env.PATHEXT;
+    process.env.PATH = `"${bin}"`;
+    process.env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
+    t.after(() => {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+        if (previousExtensions === undefined) delete process.env.PATHEXT;
+        else process.env.PATHEXT = previousExtensions;
+        rmSync(scratch, { recursive: true, force: true });
+    });
+
+    // The VS Code distribution has both a POSIX script and a batch file that forwards %*.
+    writeFileSync(join(bin, 'code'), '#!/bin/sh\n');
+    const batch = `@echo off\r\n"${process.execPath.replaceAll('%', '%%')}" "%~dp0record.cjs" %*\r\n`;
+    writeFileSync(join(bin, 'code.cmd'), batch);
+    writeFileSync(join(bin, 'other.bat'), batch);
+    writeFileSync(join(bin, 'record.cjs'), `
+        const fs = require('node:fs');
+        const [output, ...args] = process.argv.slice(2);
+        fs.writeFileSync(output + '.tmp', JSON.stringify(args));
+        fs.renameSync(output + '.tmp', output);
+    `);
+    const output = join(scratch, 'argv.json');
+    const literals = ['--reuse-window', '', '%PATH% ! ^ & (example)', 'a"b', 'trailing\\'];
+    const ctx = await startTestHub({ dataDir: join(scratch, 'Hub data'), panel: {
+        token: 'test-secret', editor: { command: 'code', args: [output, ...literals, '{file}'] },
+    } });
+    const open = () => fetch(ctx.base + '/api/configurations/worker/default/open', {
+        method: 'POST', headers: { authorization: 'Bearer test-secret', 'content-type': 'application/json' },
+        body: '{}',
+    });
+    const previousCwd = process.cwd();
+    try {
+        // An unrelated script in the calling workspace must not shadow VS Code on PATH.
+        writeFileSync(join(scratch, 'code.cmd'), '@exit /b 1\r\n');
+        process.chdir(scratch);
+        for (const command of ['code', 'code.cmd', join(bin, 'code.cmd'), join(bin, 'other.bat')]) {
+            ctx.config.panel.editor.command = command;
+            assert.equal((await open()).status, 200, command);
+            await until(() => existsSync(output), { timeout: 5000, label: command });
+            assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')),
+                [...literals, join(ctx.config.dataDir, 'configs', 'worker', 'default.yaml')]);
+            rmSync(output);
+        }
+        ctx.config.panel.editor.command = join(bin, 'missing.cmd');
+        assert.equal((await open()).status, 503);
+        ctx.config.panel.editor.command = 'code.cmd';
+        for (const unsupported of ['two\nlines', 'x'.repeat(8192)]) {
+            ctx.config.panel.editor.args = [unsupported, '{file}'];
+            assert.equal((await open()).status, 503);
+        }
+    } finally {
+        process.chdir(previousCwd);
+        await ctx.hub.stop();
     }
 });
