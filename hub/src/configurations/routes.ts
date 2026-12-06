@@ -1,12 +1,12 @@
 import type { ConfigList, ConfigTemplateResponse, ConfigPreviewResponse, ConfigValidateResponse, ConfigRemoveResponse } from '../../ui/configurations.ts';
 /** Configuration APIs share the panel's authentication and authority. */
-import { spawn } from 'node:child_process';
 import { readJsonBody, sendJson } from '../http/server.ts';
 import type { IncomingMessage } from 'node:http';
 import type { RouteHandler } from '../http/router.ts';
 import { ConfigurationStore, launchDocument, configError } from './store.ts';
 import type { ConfigKind } from './store.ts';
 import type { WorkerSupervisor } from '../launch/supervisor.ts';
+import { launchEditor } from './editor.ts';
 import { launchEndpoints } from './session.ts';
 
 /** Require an object body before reading fields, including for malformed clients. */
@@ -78,12 +78,8 @@ export function configurationRoutes(store: ConfigurationStore, supervisor: Worke
             const file = store.read(params.kind as ConfigKind, params.id!);
             const path = store.path(file.kind, file.id);
             const args = (editor.args ?? ['{file}']).map(arg => arg === '{file}' ? path : arg);
-            // Report exec errors, but do not wait for a graphical editing session to finish.
-            await new Promise<void>((resolve, reject) => {
-                const child = spawn(editor.command, args, { stdio: 'ignore', detached: true, shell: false });
-                child.once('error', () => reject(configError('Could not launch the configured Hub editor', 503)));
-                child.once('spawn', () => { child.unref(); resolve(); });
-            });
+            try { await launchEditor(editor.command, args); }
+            catch (cause) { throw Object.assign(configError('Could not launch the configured Hub editor', 503), { cause }); }
             sendJson(res, 200, { opened: true });
         },
         'POST /api/configurations/:kind/:id/rename': async ({ req, res, params }) => {

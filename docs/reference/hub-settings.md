@@ -40,10 +40,17 @@ into `hub.config.jsonc` and restart the Hub:
 {"panel": {"editor": {"command": "code", "args": ["--reuse-window", "{file}"]}}}
 ```
 
-Choose a graphical editor executable available to the **Hub process**. The Hub
-passes arguments directly; one `{file}` argument holds the saved file's path.
+Choose a graphical editor available to the **Hub process**. Each entry in
+`args` is one argument. The Hub replaces `{file}` with the saved file's path.
 Omitting `args` passes just that path. The command runs on the Hub host under
-its account. With WSL, verify the editor command works in that environment.
+its account.
+
+On Windows, use `code` when VS Code's `bin` directory is on the Hub's `PATH`,
+or set `command` to the full path to `code.cmd` or `Code.exe`. Enter the path
+as one JSON string, including any spaces. The Hub supplies the quoting.
+It uses the system `cmd.exe` for `.cmd` and `.bat` launchers. Their arguments
+must fit on one command line of up to 8,191 characters after quoting.
+With WSL, verify the editor command works in that environment.
 Leaving `panel.editor` unset keeps downloads and uploads available for remote
 browsers or headless hosts.
 
