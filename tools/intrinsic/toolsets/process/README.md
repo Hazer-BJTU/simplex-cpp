@@ -133,6 +133,18 @@ Environment entries merge by key, or form the entire environment when
 `inherit_environment: false`. An explicit `working_directory` affects only the
 child. Invalid paths or unsupported TTY allocation fail visibly.
 
+On Windows, `run_command` executes Windows PowerShell 5.1. Its native
+argument handling can discard embedded quotes or empty arguments when calling
+another interpreter. To run Bash in WSL, use `spawn_process` and pass the
+script as one argument after `-c`. This example prints `[two words]`.
+
+```json
+{"executable":"wsl.exe","arguments":["--exec","/bin/bash","-c","printf '[%s]\\n' \"two words\""]}
+```
+
+To select a specific distribution, insert `"-d", "Ubuntu"` before `"--exec"`
+and substitute its installed name.
+
 `run_command` exposes `command`, `working_directory` and
 `expected_runtime_milliseconds` to the model. It uses the shell's `-c` mode,
 inherits the host environment, and always enables initial auto-release. Use shell

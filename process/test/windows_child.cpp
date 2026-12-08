@@ -24,7 +24,8 @@ int wmain(int argc, wchar_t** argv) {
     if (mode == L"inspect") {
         auto args = nlohmann::json::array();
         for (int i = 2; i < argc; ++i) args.push_back(utf8(argv[i]));
-        nlohmann::json result{{"arguments", args}, {"cwd", utf8(fs::current_path())}};
+        nlohmann::json result{{"arguments", args}, {"cwd", utf8(fs::current_path())},
+                              {"command_line", utf8(GetCommandLineW())}};
         for (auto key : {L"PATH", L"SIMPLEX_PIPE_PARENT", L"SIMPLEX_PIPE_ITEM"}) {
             const auto* value = _wgetenv(key);
             result[utf8(key)] = value ? nlohmann::json(utf8(value)) : nlohmann::json(nullptr);

@@ -26,6 +26,14 @@ text: |
     Expiration leaves the process running. Exit may add another wait window
     for output draining. These are wait limits, not execution limits.
 
+  To run Bash in WSL from a Windows worker, pass the script as one argument
+  to `spawn_process`. For a specific distribution, prepend `"-d", "Ubuntu"`
+  to the array, using the installed distribution name.
+
+  ```json
+  {"executable":"wsl.exe","arguments":["--exec","/bin/bash","-c","printf '[%s]\\n' \"two words\""]}
+  ```
+
   ## Inspect, wait, release
 
   - Metadata uses `[[key]]: value` before an `output` block. `finished`

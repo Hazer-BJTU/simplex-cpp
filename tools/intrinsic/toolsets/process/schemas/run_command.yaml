@@ -3,12 +3,14 @@
 
 name: run_command
 description: >-
-  Run a script using system Windows PowerShell on Windows, with confirmation
-  for each call. PowerShell returns UTF-8 text on stdout and stderr.
+  Run a script using Windows PowerShell 5.1 on Windows, with confirmation
+  for each call. PowerShell returns UTF-8 text on stdout and stderr. Its legacy
+  argument passing can change embedded quotes and empty arguments when calling
+  native programs. Use spawn_process for literal argv, including WSL Bash scripts.
   Linux uses bash at /bin/bash or /usr/bin/bash when available,
   otherwise /bin/sh, with -c. The shell interprets quoting,
   pipelines, redirections, variable expansion and globs; supported syntax depends
-  on the selected shell. Use spawn_process for a program with literal arguments.
+  on the selected shell.
   The shell inherits the host environment with no additional entries; use
   PowerShell environment assignments on Windows or export on Linux to customize it.
   Wait up to expected_runtime_milliseconds for exit; expiration leaves the
@@ -86,9 +88,9 @@ argument_schema:
       type: string
       minLength: 1
       description: >-
-        Nonempty command line interpreted by the selected shell, for example
-        "printf hello | wc -c". No separate arguments array is used. The command
-        line also becomes the session description.
+        Supply the entire script as one string in the selected shell's syntax.
+        For example, use Write-Output 'two words' on Windows or printf hello | wc -c
+        on Linux. The script also becomes the session description.
     working_directory:
       type: string
       minLength: 1

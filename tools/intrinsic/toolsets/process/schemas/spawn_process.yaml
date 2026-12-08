@@ -47,7 +47,9 @@ argument_schema:
       description: >-
         Arguments excluding the program name. Each array element is passed
         verbatim as one argument. Do not add shell quotes or shell escapes; use
-        normal JSON escaping when encoding the string.
+        normal JSON escaping when encoding the string. For Bash in WSL, use
+        executable "wsl.exe" and arguments ["--exec", "/bin/bash", "-c", "<Bash script>"],
+        with the entire script in the last string.
     description:
       type: string
       default: ""
