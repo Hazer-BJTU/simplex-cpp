@@ -48,7 +48,8 @@ BOOST_FIXTURE_TEST_CASE(unicode_lookup_literal_argv_cwd_environment_and_exit, Sc
     boost::scope::scope_exit restore([&] { SetEnvironmentVariableW(L"SIMPLEX_PIPE_PARENT", size ? previous.c_str() : nullptr); });
     auto s = spec("inspect");
     s.executable = "probe app";
-    const std::vector<std::string> arguments{"", "a b", "a\tb", "x\"y", "a \\\\", R"(a\\\"b)", "x\\", "&literal",
+    const std::vector<std::string> arguments{"-d", "Ubuntu", "--exec", "/bin/bash", "-c", R"(printf '%s\n' "$item")",
+                                              "", "a b", "a\tb", "x\"y", "a \\\\", R"(a\\\"b)", "x\\", "&literal",
                                               utf8(fs::path(u8"\U0001f408"))};
     s.arguments.insert(s.arguments.end(), arguments.begin(), arguments.end());
     const auto search = "\"" + utf8(root) + "\"";
@@ -61,6 +62,9 @@ BOOST_FIXTURE_TEST_CASE(unicode_lookup_literal_argv_cwd_environment_and_exit, Sc
         BOOST_CHECK_EQUAL(scenario.handle->standard_error(), "diagnostic");
         auto report = nlohmann::json::parse(scenario.handle->standard_output());
         BOOST_CHECK(report.at("arguments") == arguments);
+        // wsl.exe interprets its options from the raw command line before the guest sees argv.
+        const auto line = report.at("command_line").get<std::string>();
+        BOOST_CHECK_MESSAGE(line.find(" -d Ubuntu --exec /bin/bash -c ") != std::string::npos, line);
         BOOST_CHECK(report.at("SIMPLEX_PIPE_PARENT") == (inherit ? nlohmann::json("inherited") : nlohmann::json(nullptr)));
         BOOST_CHECK(report.at("SIMPLEX_PIPE_ITEM") == arguments.back() + "=end");
         BOOST_CHECK(report.at("PATH") == search);

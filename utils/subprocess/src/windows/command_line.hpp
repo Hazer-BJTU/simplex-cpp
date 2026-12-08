@@ -13,9 +13,16 @@ inline std::wstring command_line(const std::filesystem::path& executable,
                                  const std::vector<std::string>& arguments) {
     std::wstring line = L"\"" + executable.native() + L"\"";
     for (const auto& argument : arguments) {
-        line += L" \"";
+        const auto value = wide(argument);
+        line += L' ';
+        // wsl.exe reads switches such as -d and --exec from the raw command line.
+        if (!value.empty() && value.find_first_of(L" \t\r\n\v\f\"") == value.npos) {
+            line += value;
+            continue;
+        }
+        line += L'"';
         std::size_t slashes = 0;
-        for (wchar_t c : wide(argument)) {
+        for (wchar_t c : value) {
             if (c == L'\\') { ++slashes; continue; }
             line.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
             line += c;

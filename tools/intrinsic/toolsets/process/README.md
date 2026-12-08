@@ -31,6 +31,9 @@ rules below apply to the Linux shell. Windows scripts inherit the host
 environment and can set variables with `$env:NAME = 'value'`.
 PowerShell reads stdin as UTF-8 lines and writes UTF-8 output and error
 records. A command that has finished can return while stdin is open.
+On normal completion, the final PowerShell command determines the exit status,
+with 0 for success and 1 for failure. To return a native program's exact exit
+code, use `exit $LASTEXITCODE` immediately after running it.
 For example,
 `[Console]::Write([char]0x732B)` returns `猫`. Programs launched directly
 through `spawn_process` retain their original pipe bytes.
@@ -132,6 +135,18 @@ to PATH; relative paths resolve before changing the child's working directory.
 Environment entries merge by key, or form the entire environment when
 `inherit_environment: false`. An explicit `working_directory` affects only the
 child. Invalid paths or unsupported TTY allocation fail visibly.
+
+On Windows, `run_command` executes Windows PowerShell 5.1. Its native
+argument handling can discard embedded quotes or empty arguments when calling
+another interpreter. To run Bash in WSL, use `spawn_process` and pass the
+script as one argument after `-c`. This example prints `[two words]`.
+
+```json
+{"executable":"wsl.exe","arguments":["--exec","/bin/bash","-c","printf '[%s]\\n' \"two words\""]}
+```
+
+To select a specific distribution, insert `"-d", "Ubuntu"` before `"--exec"`
+and substitute its installed name.
 
 `run_command` exposes `command`, `working_directory` and
 `expected_runtime_milliseconds` to the model. It uses the shell's `-c` mode,

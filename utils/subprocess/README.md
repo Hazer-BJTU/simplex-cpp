@@ -54,6 +54,9 @@ suppresses progress by default. The Windows PowerShell 5.1 input collection's
 internal `IdleEvent` signals when the pipeline is waiting for a record.
 The host waits for either that request or pipeline completion, so an open
 stdin can outlive the command. Direct console readers retain access to stdin.
+After cleanup, the wrapper passes the script's success or failure to the
+console host. The host honors an explicit `exit N` and otherwise maps the
+final command's success to 0 or failure to 1.
 The 32,767 UTF-16 code-unit launch limit includes the
 encoded payload, executable, arguments, quoting, spaces and terminator.
 Win32 launch diagnostics retain the numeric code and render system messages in UTF-8.
@@ -64,7 +67,8 @@ Launch strings are UTF-8. The launcher builds a native UTF-16 environment
 block, merging keys case-insensitively and preserving empty values. Bare
 names without an extension use `.exe`. Explicit paths identify the named file.
 Paths in a child-supplied PATH may be quoted. A missing child PATH uses the
-parent PATH for lookup only. Each argument is quoted for the Windows CRT.
+parent PATH for lookup only. Simple arguments are passed bare. Empty arguments
+and arguments containing whitespace or double quotes use Windows CRT quoting.
 
 `CreateProcessW` receives the resolved application path and an inheritance
 list containing the three child pipe ends. These ends are synchronous for
