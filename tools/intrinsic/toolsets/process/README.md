@@ -31,6 +31,9 @@ rules below apply to the Linux shell. Windows scripts inherit the host
 environment and can set variables with `$env:NAME = 'value'`.
 PowerShell reads stdin as UTF-8 lines and writes UTF-8 output and error
 records. A command that has finished can return while stdin is open.
+On normal completion, the final PowerShell command determines the exit status,
+with 0 for success and 1 for failure. To return a native program's exact exit
+code, use `exit $LASTEXITCODE` immediately after running it.
 For example,
 `[Console]::Write([char]0x732B)` returns `猫`. Programs launched directly
 through `spawn_process` retain their original pipe bytes.

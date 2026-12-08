@@ -7,6 +7,8 @@ description: >-
   for each call. PowerShell returns UTF-8 text on stdout and stderr. Its legacy
   argument passing can change embedded quotes and empty arguments when calling
   native programs. Use spawn_process for literal argv, including WSL Bash scripts.
+  To return a native program's exact exit code, use exit $LASTEXITCODE immediately
+  after running it in PowerShell.
   Linux uses bash at /bin/bash or /usr/bin/bash when available,
   otherwise /bin/sh, with -c. The shell interprets quoting,
   pipelines, redirections, variable expansion and globs; supported syntax depends

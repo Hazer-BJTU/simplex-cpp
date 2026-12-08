@@ -39,9 +39,10 @@ std::vector<std::string> ShellInvocation::arguments_for(const std::string& comma
     // Windows PowerShell 5.1 can serialize stderr as CLIXML even with an
     // explicit text format when invoked via -EncodedCommand. Use -Command
     // and carry the user's source as data, in its own top-level pipeline.
-    // The console host formats each record as it arrives. Recording the
-    // pipeline in its runspace preserves its final $global:? for exit status,
-    // including after return. An explicit exit N reaches the shared host.
+    // The console host formats each record as it arrives. The runspace
+    // records the pipeline's final $? even after return. Mirror failure with
+    // a silent Write-Error after cleanup so powershell.exe gives an explicit
+    // exit already requested on the shared host precedence.
     constexpr std::string_view prefix = "$source=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('";
     constexpr std::string_view tail = R"PS('))
 $ErrorActionPreference='Stop'
@@ -77,8 +78,7 @@ try {
     $invocation=$pipeline.BeginInvoke($lines,$settings,$null,$null)
     $done=$invocation.AsyncWaitHandle
     while ([Threading.WaitHandle]::WaitAny(@($done,$requested)) -eq 1) {
-        # The enumerator has consumed the previous line. Release its text
-        # before waiting for more bytes, including on a long-running session.
+        # Release the consumed line before waiting for another.
         if ($lines.Count) { $lines[$lines.Count-1]=$null }
         $read=[Threading.Tasks.Task]::Run($readLine)
         if ([Threading.WaitHandle]::WaitAny(@($done,([IAsyncResult]$read).AsyncWaitHandle)) -eq 0) { break }
@@ -89,16 +89,17 @@ try {
     }
     $lines.Complete()
     $null=$pipeline.EndInvoke($invocation)
-    if (-not $runspace.CreatePipeline('$global:?').Invoke()[0]) { exit 1 }
+    $succeeded=$runspace.CreatePipeline('$global:?').Invoke()[0]
 } catch {
     [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
-    exit 1
+    $succeeded=$false
 } finally {
     $pipeline.Dispose()
     $lines.Dispose()
     $requested.Dispose()
     $runspace.Dispose()
 }
+if (-not $succeeded) { Write-Error 'PowerShell command failed' -ErrorAction Ignore }
 )PS";
     args.emplace_back(std::string(prefix) + std::string(tail));
     const auto script = win::wide(command);

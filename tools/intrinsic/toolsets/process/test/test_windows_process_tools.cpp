@@ -9,6 +9,7 @@
 #include "result_text.hpp"
 #include <boost/filesystem/operations.hpp>
 #include "tools/security_check.hpp"
+#include <utility>
 
 namespace asio = boost::asio;
 using namespace tools::intrinsic;
@@ -176,6 +177,33 @@ BOOST_FIXTURE_TEST_CASE(top_level_script_preserves_control_flow_and_exit_status,
     BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).field("exit_code"), "0");
     result = run_command("Write-Error 'last error'; return");
     BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).field("exit_code"), "1");
+}
+
+BOOST_FIXTURE_TEST_CASE(explicit_exit_takes_precedence_after_native_failure, ToolHost) {
+    const std::string failure = R"(& "$env:SystemRoot\System32\cmd.exe" /d /c exit 2)";
+    const std::pair<const char*, const char*> cases[] = {
+        {"", "1"}, {"\nexit $LASTEXITCODE", "2"}, {"\nexit 0", "0"}, {"\nexit 37", "37"},
+    };
+    for (const auto& [suffix, expected] : cases) {
+        BOOST_TEST_CONTEXT(failure + suffix) {
+            const auto result = run_command(failure + suffix);
+            BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+            const process_test::ResultText report(result.output.raw);
+            BOOST_CHECK_EQUAL(report.field("exit_code"), expected);
+            BOOST_CHECK(report.block("output").empty());
+        }
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(terminating_errors_report_the_diagnostic_and_respect_host_exit, ToolHost) {
+    const std::pair<const char*, const char*> cases[] = {{"", "1"}, {"$Host.SetShouldExit(29); ", "29"}};
+    for (const auto& [prefix, expected] : cases) {
+        const auto result = run_command(std::string(prefix) + "throw 'terminating diagnostic'");
+        BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+        const process_test::ResultText report(result.output.raw);
+        BOOST_CHECK_EQUAL(report.field("exit_code"), expected);
+        BOOST_CHECK_EQUAL(report.block("output"), "[stderr]\nterminating diagnostic\r\n");
+    }
 }
 
 BOOST_FIXTURE_TEST_CASE(encoded_script_limit_uses_the_quoted_command_line, ToolHost) {
