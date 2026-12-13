@@ -324,6 +324,12 @@ function nativeFixture(t, width, height, methods = '') {
     let helper;
     const ctx = fixture(t, {}, (...args) => helper(...args));
     const root = ctx.config.dataDir;
+    const files = installNativeFixture(t, root, width, height, methods);
+    helper = robotDesktop(root);
+    return { ...ctx, ...files };
+}
+
+function installNativeFixture(t, root, width, height, methods) {
     const { install, layout } = fakeDesktop(t, root, width, height);
     const events = join(root, 'input-events');
     const release = join(root, 'release');
@@ -332,6 +338,7 @@ function nativeFixture(t, width, height, methods = '') {
         'const fs = require("node:fs");',
         'const log = value => fs.appendFileSync(' + JSON.stringify(events) + ', value);',
         'const release = ' + JSON.stringify(release) + ';',
+        'const layout = ' + JSON.stringify(layout) + ';',
         'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
         'getScreenCapturePermission: () => true, getDisplays: () => [' +
             JSON.stringify({ x: 0, y: 0, width, height, isMain: true }) + '],',
@@ -347,8 +354,7 @@ function nativeFixture(t, width, height, methods = '') {
     ].join('\n'));
     // Force a second encoding pass, then return the sampled pixels verbatim.
     install('pngjs', 'exports.PNG = {sync:{write:({width,data})=>width>5?Buffer.alloc(8388609):data}};');
-    helper = robotDesktop(root);
-    return { ...ctx, events, release, layout, captures };
+    return { events, release, layout, captures };
 }
 
 for (const cancel of ['run', 'disconnect', 'deadline']) it('lets a started key finish on ' + cancel, async t => {
@@ -418,6 +424,92 @@ it('only captures the primary X11 output and refuses a click when the primary sw
         assert.equal(readFileSync(captures, 'utf8'), '4,0,4,4;');
         assert.equal(existsSync(events), false);
     });
+
+for (const action of ['click', 'double_click']) {
+    it('stops ' + action + ' if the primary changes inside moveMouse', async t => {
+        const pair = primary => report(8, 4, [
+            output('A', '4x4+0+0', primary === 'A'), output('B', '4x4+4+0', primary === 'B'),
+        ]);
+        const { observe, act, events, layout } = nativeFixture(t, 8, 4, [
+            'moveMouse(x,y) { log(x + "," + y); fs.writeFileSync(layout, ' + JSON.stringify(pair('A')) + '); },',
+            'mouseClick() { log(":click"); },',
+            // On Linux, use the real RandR parser and a constant root framebuffer.
+            process.platform === 'linux' ? '' :
+                'getDisplays() { const left = fs.readFileSync(layout,"utf8").includes("A connected primary");'
+                + 'return [{x:0,y:0,width:4,height:4,isMain:left},{x:4,y:0,width:4,height:4,isMain:!left}]; }',
+        ].join('\n'));
+        writeFileSync(layout, pair('B'));
+        const frame = await observe();
+        const result = await act(frame.frame_id, { action, x: 1, y: 1 });
+        assert.equal(readFileSync(events, 'utf8'), '5,1');
+        assert.equal(result.pointer_move_dispatched, true);
+        assert.equal(result.click_dispatched, false);
+        assert.equal(result.screenshot_available, false);
+        assert.equal(result.reason, 'stale_frame');
+        await assert.rejects(act(frame.frame_id, { action, x: 1, y: 1 }), { code: 'stale_frame' });
+        assert.notEqual((await observe()).frame_id, frame.frame_id);
+    });
+}
+
+const stuckKey = 'keyTap() { log("down"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8000); log(":up"); }';
+
+it('bounds a stuck key after the deadline and suspends the desktop across runs', async t => {
+    const { observe, act, client, events } = nativeFixture(t, 4, 4, stuckKey);
+    const frame = await observe();
+    const timer = globalThis.setTimeout;
+    let deadline;
+    t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+        if (ms === 15000) deadline = fn;
+        return timer(fn, ms, ...args);
+    });
+    const pending = act(frame.frame_id, { action: 'key', key: 'a', modifiers: ['control'] });
+    const outcome = assert.rejects(pending, { code: 'delivery_unknown' });
+    await until(() => existsSync(events), { timeout: 5000 });
+    const start = performance.now();
+    deadline();
+    await outcome;
+    assert.ok(performance.now() - start < 5000);
+    assert.equal(readFileSync(events, 'utf8'), 'down');
+    assert.equal(existsSync(frame.path), false);
+    await assert.rejects(client('two').observe(), { code: 'input_release_unknown' });
+});
+
+it('shuts down listeners and removes screenshots even when a native key never returns', async t => {
+    const { hub, config } = await startTestHub({ computerUse: policy });
+    const { events } = installNativeFixture(t, config.dataDir, 4, 4, stuckKey);
+    const session = hub.registry.create('one', {});
+    const endpoints = hub.supervisor.endpointsFor(session.id, session.token);
+    const worker = await connectWorker(endpoints.events);
+    let stopping;
+    t.after(async () => {
+        await worker.close();
+        await (stopping ?? hub.stop());
+        rmSync(config.dataDir, { recursive: true, force: true });
+    });
+    worker.send(workerEvent({ session: session.id, runId: 'r1', event: 'input_admitted' }));
+    const start = async (op, args) => {
+        const url = new URL(endpoints.tools);
+        url.pathname += '/declared/computer/' + op;
+        const peer = await connectWorker(url.href);
+        peer.send({ type: 'tool_request', data: { worker_id: 'worker-1', run_id: 'r1',
+            session_id: session.id, request_id: op, arguments: args } });
+        return peer;
+    };
+    const observed = await start('observe', {});
+    const { data } = await observed.waitFor(m => m.type === 'tool_response', { timeout: 5000 });
+    const fields = Object.fromEntries(data.result.records[0].fields.map(f => [f.name, f.value]));
+    const action = await start('act', { frame_id: fields.frame_id, action: 'key', key: 'a' });
+    await until(() => existsSync(events), { timeout: 5000 });
+    const began = performance.now();
+    stopping = hub.stop();
+    await stopping;
+    assert.ok(performance.now() - began < 5000);
+    await action.waitForClose();
+    assert.equal(hub.http.server.listening, false);
+    assert.equal(hub.toolHttp.server.listening, false);
+    assert.equal(existsSync(fields.path), false);
+    assert.equal(readFileSync(events, 'utf8'), 'down');
+});
 
 for (const width of [8, 9]) it('samples the same pixels it targets across successive crops of width ' + width, async t => {
     const { observe, act, events } = nativeFixture(t, width, 5);

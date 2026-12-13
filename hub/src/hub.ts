@@ -424,7 +424,9 @@ export function createHub({
         },
         /** Release listeners and owned resources, stopping workers first. */
         stop: async () => {
-            await computer.close();
+            // Revoke input immediately. Let the helper drain a native press
+            // in parallel with worker and listener shutdown.
+            const desktopClosed = computer.close();
             await family.shutdown();
             const stopped = await supervisor.stopAll();
             state.flush(registry.list());
@@ -436,6 +438,7 @@ export function createHub({
             workerEvents.close();
             await http.close();
             transcripts.close();
+            await desktopClosed;
             return stopped;
         },
     };

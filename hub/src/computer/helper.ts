@@ -118,13 +118,25 @@ function main(): void {
             if (job.input) {
                 if (robot.getAccessibilityPermission() === false) return send({ error: 'permission_denied' });
                 for (const step of steps(robot, job.input)) {
+                    // Recheck after both the move and the button grant. A primary
+                    // swap can leave the framebuffer dimensions unchanged.
+                    const afterMove = uncertain && (job.input.action === 'click' || job.input.action === 'double_click');
                     const grant = new Promise<unknown>(resolve => process.once('message', resolve));
                     process.send!({ inputReady: true });
-                    if (await grant !== 'input' || job.expires === undefined || Date.now() >= job.expires) {
+                    const granted = await grant === 'input';
+                    if (afterMove) {
+                        let current: Layout;
+                        try { current = desktopLayout(robot.getDisplays()); }
+                        catch { return send({ error: 'pointer_moved_only' }); }
+                        if (current.id !== layout) return send({ error: 'pointer_moved_only' });
+                    }
+                    if (!granted || job.expires === undefined || Date.now() >= job.expires) {
+                        if (afterMove) return send({ error: 'pointer_moved_only' });
                         return send({ error: uncertain ? 'delivery_unknown' : 'stale_frame' });
                     }
                     uncertain = true;
-                    step();
+                    try { step(); }
+                    catch { return send({ error: 'input_release_unknown' }); }
                 }
                 dispatched = true;
                 process.send!({ dispatched });

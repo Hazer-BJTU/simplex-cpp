@@ -3,7 +3,7 @@ import type { Logger } from '../log.ts';
 import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
 import { input, observation, type Frame, type Job } from './operations.ts';
-import { robotDesktop, type Desktop } from './desktop.ts';
+import { InputReleaseUnknown, robotDesktop, type Desktop } from './desktop.ts';
 import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
 
 interface Lease {
@@ -18,6 +18,7 @@ export class ComputerService {
     private readonly log: Logger;
     private readonly desktop: Desktop;
     private lease: Lease | undefined;
+    private releaseUnknown = false;
     private pending: Promise<RemoteResult> | undefined;
     private readonly lifetime = new AbortController();
     private readonly cleanup = new ScreenshotCleanup();
@@ -67,6 +68,9 @@ export class ComputerService {
         const { caller, request } = context;
         if (caller.kind !== 'ordinary' || !policy.allowedSessions.includes(caller.id)) {
             throw new ToolFailure('permission_denied', 'session has no desktop access');
+        }
+        if (this.releaseUnknown) {
+            throw new ToolFailure('input_release_unknown', 'desktop access is suspended pending operator inspection');
         }
         // A replacement connection, run completion and operator cancellation all revoke this signal.
         const run = caller.runSignal();
@@ -143,6 +147,16 @@ export class ComputerService {
                     : 'Use modality_assist with path as a one-element array. Ask for target centers '
                         + 'in original image pixels from the top left. Verify the effect before acting again.').build();
         } catch (error) {
+            if (error instanceof InputReleaseUnknown) {
+                this.releaseUnknown = true;
+                this.log.error('Desktop access suspended. Check for held keys or buttons before restarting the Hub.');
+                throw error;
+            }
+            if (error instanceof ToolFailure && error.code === 'pointer_moved_only') {
+                return result.field('pointer_move_dispatched', true).field('click_dispatched', false)
+                    .field('screenshot_available', false).field('reason', 'stale_frame')
+                    .block('hint', 'Pointer movement was dispatched. No click was sent. Observe again before acting.').build();
+            }
             if (dispatched) {
                 return result.field('input_dispatched', true).field('screenshot_available', false)
                     .block('hint', 'Input was dispatched but capture failed. Observe again before any further action.').build();

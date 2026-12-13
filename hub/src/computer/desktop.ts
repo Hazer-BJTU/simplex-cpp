@@ -7,6 +7,15 @@ import type { Capture, Job } from './operations.ts';
 export type Desktop = (job: Job, signal: AbortSignal, validate: () => void,
     dispatched: () => void) => Promise<Capture>;
 
+/** The worker gets the existing non-retryable error. The Hub must also fence future runs. */
+export class InputReleaseUnknown extends ToolFailure {
+    constructor() {
+        super('delivery_unknown', 'native input release could not be confirmed');
+    }
+}
+
+const RELEASE_GRACE_MS = 2000;
+
 const failures: Record<string, string> = {
     delivery_unknown: 'input may have been delivered; observe again before acting',
     stale_frame: 'frame expired or display layout changed. Observe again before acting',
@@ -27,22 +36,40 @@ export function robotDesktop(dataDir: string): Desktop {
         let admittedInput = false;
         let inInput = false;
         let stopping = false;
+        let settled = false;
+        let terminated = false;
+        let grace: NodeJS.Timeout | undefined;
         let result: Capture | undefined;
         let failure: unknown;
-        // A native tap pairs down and up in one synchronous call. Cancellation
-        // closes admission immediately but must never terminate that call halfway.
+        const terminate = () => {
+            if (terminated) return;
+            terminated = true;
+            child.kill('SIGKILL');
+        };
+        // Give an admitted native press time to release. A hung call must
+        // neither keep the Hub alive forever nor free the desktop for reuse.
         const abort = () => {
+            if (settled) return;
             stopping = true;
-            if (!inInput) child.kill('SIGKILL');
+            grace ??= setTimeout(() => {
+                if (settled) return;
+                finish();
+                terminate();
+                child.channel?.unref();
+                child.unref();
+            }, RELEASE_GRACE_MS);
+            if (!inInput) terminate();
         };
         const deadline = setTimeout(abort, 15000);
         signal.addEventListener('abort', abort, { once: true });
-        child.once('error', abort);
+        child.on('error', abort);
         child.on('message', (reply: { ready?: boolean; inputReady?: boolean; dispatched?: boolean;
             error?: string; result?: Capture }) => {
+            if (settled) return;
             // The next grant request, final receipt or failure is sent only
             // after the previous native call returned, including its release.
             inInput = false;
+            if (reply.error === 'input_release_unknown') failure = new InputReleaseUnknown();
             if (reply.dispatched) dispatched();
             if (stopping) return abort();
             if ((reply.ready && !sent) || (reply.inputReady && sent && job.input)) {
@@ -60,21 +87,25 @@ export function robotDesktop(dataDir: string): Desktop {
                     if (!admittedInput) failure = error;
                     abort();
                 }
-            } else if (reply.error) {
+            } else if (reply.error && !failure) {
                 failure = new ToolFailure(reply.error, failures[reply.error] ?? 'desktop is unavailable');
             } else {
                 result = reply.result;
             }
         });
-        // Hold the desktop until even a timed-out native process has exited.
-        child.once('close', () => {
+        function finish(): void {
+            if (settled) return;
+            settled = true;
             clearTimeout(deadline);
+            clearTimeout(grace);
             signal.removeEventListener('abort', abort);
-            if (failure) reject(failure);
+            if (inInput) reject(new InputReleaseUnknown());
+            else if (failure) reject(failure);
             else if (result) resolve(result);
             else if (admittedInput) reject(new ToolFailure('delivery_unknown',
                 'input may have been delivered; observe again before acting'));
             else reject(new ToolFailure('desktop_unavailable', 'desktop helper failed or timed out'));
-        });
+        }
+        child.once('close', finish);
     });
 }
