@@ -72,6 +72,9 @@ Unknown routes return a correlated `rejected` reply with code
 `not_implemented`. The worker reports the rejection to the model without
 retrying or falling back to a native route. After a lost reply, inspect the
 remote state before repeating any write.
+In particular, `delivery_unknown` from `subagent/send` means the child may
+already have received the request. Inspect child status before sending again.
+A repeated invocation uses a new RPC ID and can duplicate work.
 
 ## Add a Hub capability
 

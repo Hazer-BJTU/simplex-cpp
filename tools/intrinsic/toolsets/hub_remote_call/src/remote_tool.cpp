@@ -40,6 +40,10 @@ std::string rejection(const Json& error)
 {
     const auto& code = error.at("code").get_ref<const std::string&>();
     if (code == "not_implemented") return "Hub does not support this capability (not_implemented)";
+    if (code == "delivery_unknown") {
+        return "Delivery is uncertain (delivery_unknown). Inspect child status before sending again. "
+            "Do not retry automatically.";
+    }
     // Never copy arbitrary rejection messages or invalid labels into the conversation.
     if (code.size() > 80 || code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")
             != std::string::npos) return "Hub rejected the remote tool request";

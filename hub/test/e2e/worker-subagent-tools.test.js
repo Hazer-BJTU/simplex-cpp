@@ -37,6 +37,7 @@ for (const mode of ['native', 'declared']) it(`the real worker forks, sends, rec
         let phase = 'fork';
         let childId;
         let childRequest;
+        let failedSends = 0;
         let sequence = 0;
         const calls = [];
         const responses = [];
@@ -119,9 +120,29 @@ for (const mode of ['native', 'declared']) it(`the real worker forks, sends, rec
                     }
                     assert.match(text, /response \(\d+ bytes\):/);
                     assert.ok(text.includes(`[[response_request_id]]: ${childRequest}\n`));
+                    if (mode === 'declared') {
+                        // Fail after the Hub records dispatch intent. A fresh
+                        // RPC could duplicate work if the peer got the first one.
+                        const connection = record.session.connection;
+                        const send = connection.sendPayload;
+                        connection.sendPayload = () => {
+                            connection.sendPayload = send;
+                            ++failedSends;
+                            throw new Error('injected child transport failure');
+                        };
+                        phase = 'uncertain';
+                        return invoke('subagent_send', { subagent_id: childId, operation: 'continue' });
+                    }
                     phase = 'stopping';
                     return invoke('subagent_send', { subagent_id: childId, operation: 'stop' });
                 }
+                case 'uncertain':
+                    assert.match(text, /delivery_unknown/);
+                    assert.match(text, /delivery is uncertain/i);
+                    assert.match(text, /inspect child status before sending again/i);
+                    assert.doesNotMatch(text, /Hub rejected|injected child transport failure|inspect receive instead/);
+                    phase = 'stopping';
+                    return invoke('subagent_send', { subagent_id: childId, operation: 'stop' });
                 case 'stopping':
                     assert.match(text, /\[\[operation_id\]\]:/);
                     assert.match(text, /\[\[state\]\]: stopping/);
@@ -143,8 +164,11 @@ for (const mode of ['native', 'declared']) it(`the real worker forks, sends, rec
         assert.equal(ctx.hub.mock.failures.length, 0);
         assert.ok(paths.length > 0 && paths.every(path => path.includes('/declared/') === (mode === 'declared')));
         assert.equal(calls.filter(call => call.name === 'subagent_fork').length, 1);
-        assert.deepEqual(calls.filter(call => call.name === 'subagent_send')
-            .map(call => call.args.operation), ['message', 'continue', 'compact', 'stop']);
+        const operations = mode === 'declared' ? ['message', 'continue', 'compact', 'continue', 'stop']
+            : ['message', 'continue', 'compact', 'stop'];
+        assert.equal(failedSends, mode === 'declared' ? 1 : 0);
+        assert.deepEqual(calls.filter(call => call.name === 'subagent_send').map(call => call.args.operation), operations);
+        assert.equal(paths.filter(path => path.endsWith('/subagent/send')).length, operations.length);
         assert.ok(responses.some(text => text.includes('[[truncated]]: false')));
         assert.ok(responses.every(text => !/\[\[(?:cursor|next|requests_truncated|answer_source)\]\]/.test(text)));
         assert.ok(responses.some(text => text.includes('offline child answer 🌻')));
