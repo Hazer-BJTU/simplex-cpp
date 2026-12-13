@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
 import { SCENARIOS } from './mock/provider.ts';
 import type { Scenario } from './mock/provider.ts';
-import { dirname, isAbsolute, parse, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIN_LOG_RING_BYTES } from './util/log-preview.ts';
 import { isValidSessionId } from './state/session-id.ts';
@@ -430,6 +430,18 @@ export function resolveAgainst(base: string, value: string): string {
     return isAbsolute(value) ? value : resolve(base, value);
 }
 
+/** Windows accepts current-drive roots as absolute. They are ambiguous between processes. */
+export function qualifiedWindowsPath(path: string): boolean {
+    return win32.isAbsolute(path) && win32.parse(path).root.length > 1;
+}
+
+function checkScreenshotRoot(path: string): void {
+    if (process.platform === 'win32' && typeof path === 'string' && win32.parse(path).root
+        && !qualifiedWindowsPath(path)) {
+        throw new ConfigError('computerUse screenshot storage requires a relative path or a qualified drive or UNC path');
+    }
+}
+
 /** Resolve ordinary relative launcher paths without consulting a drive's current directory. */
 export function resolveLauncherCwd(base: string, value: string): string {
     const root = parse(value).root;
@@ -445,9 +457,11 @@ function resolvePaths(config: HubConfig, baseDir: string): HubConfig {
     if (config.panel?.background?.image) {
         config.panel.background.image = resolveAgainst(baseDir, config.panel.background.image);
     }
-    config.dataDir = resolveAgainst(baseDir, config.dataDir);
     const screenshots = config.computerUse?.screenshots;
+    if (config.computerUse?.enabled && !screenshots?.directory) checkScreenshotRoot(config.dataDir);
+    config.dataDir = resolveAgainst(baseDir, config.dataDir);
     if (typeof screenshots?.directory === 'string' && screenshots.directory) {
+        checkScreenshotRoot(screenshots.directory);
         screenshots.directory = resolveAgainst(baseDir, screenshots.directory);
     }
     config.worker.bin = resolveAgainst(baseDir, config.worker.bin);
@@ -559,6 +573,7 @@ export function validateConfig(config: HubConfig): HubConfig {
     const shots = desktop.screenshots;
     check(typeof shots?.directory === 'string' && !/[\0\r\n]/.test(shots.directory),
         'computerUse.screenshots.directory must be a single-line path');
+    checkScreenshotRoot(shots.directory || (desktop.enabled ? config.dataDir : ''));
     for (const [field, value] of Object.entries({ frameTtlSeconds: desktop.frameTtlSeconds,
         ttlSeconds: shots.ttlSeconds, maxFrames: shots.maxFrames, maxBytes: shots.maxBytes })) {
         check(Number.isSafeInteger(value) && value > 0 && value <= 2147483647,

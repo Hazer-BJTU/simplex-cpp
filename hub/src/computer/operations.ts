@@ -16,8 +16,21 @@ export type Action =
     | { action: 'key'; key: string; modifiers: string[] }
     | { action: 'type'; text: string };
 
-export interface Job { input?: Action; region?: Rect; layout?: string }
-export type Capture = Pick<Frame, 'width' | 'height' | 'bounds' | 'layout'> & { png: Buffer };
+export interface Job { input?: Action; region?: Rect; layout?: string; expires?: number }
+export type Capture = Pick<Frame, 'width' | 'height' | 'bounds' | 'layout'> & { png: Buffer; sampledAt: number };
+
+/** Each PNG pixel represents one cell of the source. Sample and click its center. */
+export function sourcePixel(index: number, pixels: number, source: number): number {
+    return Math.floor((index + 0.5) * source / pixels);
+}
+
+/** Crop on cell boundaries, including every sample even on high-DPI displays. */
+function span(start: number, length: number, pixels: number, source: number): [number, number] {
+    const first = Math.floor(start * source / pixels);
+    const end = Math.max(Math.floor((start + length) * source / pixels),
+        sourcePixel(start + length - 1, pixels, source) + 1);
+    return [first, end - first];
+}
 
 function check(valid: unknown): asserts valid {
     if (!valid) throw new ToolFailure('invalid_arguments', 'invalid action fields or out-of-frame coordinates');
@@ -43,13 +56,10 @@ export function observation(args: Record<string, unknown>, frame: Frame): Job {
     const width = integer(rect.width, 1, frame.width - x);
     const height = integer(rect.height, 1, frame.height - y);
     const b = frame.bounds;
-    const left = Math.floor(x * b.width / frame.width);
-    const top = Math.floor(y * b.height / frame.height);
-    return { layout: frame.layout, region: {
-        x: b.x + left, y: b.y + top,
-        width: Math.ceil((x + width) * b.width / frame.width) - left,
-        height: Math.ceil((y + height) * b.height / frame.height) - top,
-    } };
+    const [left, w] = span(x, width, frame.width, b.width);
+    const [top, h] = span(y, height, frame.height, b.height);
+    return { layout: frame.layout, expires: frame.expires,
+        region: { x: b.x + left, y: b.y + top, width: w, height: h } };
 }
 
 export function input(args: Record<string, unknown>, frame: Frame): Action {
@@ -65,8 +75,8 @@ export function input(args: Record<string, unknown>, frame: Frame): Action {
             const y = integer(args.y, 0, frame.height - 1);
             const b = frame.bounds;
             return { action, button,
-                x: b.x + Math.floor((x + 0.5) * b.width / frame.width),
-                y: b.y + Math.floor((y + 0.5) * b.height / frame.height) };
+                x: b.x + sourcePixel(x, frame.width, b.width),
+                y: b.y + sourcePixel(y, frame.height, b.height) };
         }
         case 'scroll': {
             fields(args, 'frame_id', 'action', 'dx', 'dy');

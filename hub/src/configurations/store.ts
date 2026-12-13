@@ -2,10 +2,11 @@
  * expanded in place: session-specific values belong in session snapshots. */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs';
-import { join, posix, win32 } from 'node:path';
+import { join, win32 } from 'node:path';
 import { homedir } from 'node:os';
 import { isMap, parseDocument } from 'yaml';
-import { ConfigError, defaultConfig, hubRoot, mergeConfig, parseConfigText, validateConfig } from '../config.ts';
+import { ConfigError, defaultConfig, hubRoot, mergeConfig, parseConfigText, qualifiedWindowsPath, validateConfig } from '../config.ts';
+import { targetPaths } from '../launch/management.ts';
 import { persistenceChild } from '../launch/config-file.ts';
 import type { HubConfig } from '../config.ts';
 import { managementPolicy, separateLocalRoot, defaultLocalRoot } from '../launch/managed-sessions.ts';
@@ -23,6 +24,11 @@ export interface LaunchDocument {
     env?: Record<string, string>;
     /** Optional externally reachable WebSocket origins, including proxy prefix. */
     endpoints?: { events?: string; confirm?: string; tools?: string };
+}
+
+/** Only an explicitly identified remote target changes the path convention. */
+export function screenshotPaths(launch?: LaunchDocument) {
+    return targetPaths(launch?.management?.target ?? { kind: 'local' });
 }
 
 /** A status-bearing error is translated by the authenticated HTTP router. */
@@ -167,9 +173,9 @@ export function launchDocument(text: string, config: HubConfig): LaunchDocument 
     }
     if (value.computerUse !== undefined) {
         const directory = value.computerUse?.screenshotDirectory;
-        const remote = value.management && value.management.target.kind !== 'local';
-        const absolute = typeof directory === 'string' && (posix.isAbsolute(directory)
-            || (!remote && win32.isAbsolute(directory) && win32.parse(directory).root.length > 1));
+        const paths = screenshotPaths(value);
+        const absolute = typeof directory === 'string' && (paths === win32
+            ? qualifiedWindowsPath(directory) : paths.isAbsolute(directory));
         if (!absolute || /[\0\r\n]/.test(directory) || Object.keys(value.computerUse).length !== 1) {
             throw configError('computerUse.screenshotDirectory must be an absolute worker path');
         }

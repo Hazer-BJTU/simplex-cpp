@@ -2,7 +2,8 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { Action, Capture, Job, Rect } from './operations.ts';
+import { desktopLayout, type Display, type Layout } from './display.ts';
+import { sourcePixel, type Action, type Capture, type Job, type Rect } from './operations.ts';
 
 interface Bitmap {
     image: Buffer;
@@ -14,7 +15,7 @@ interface Bitmap {
 
 interface Robot {
     setXDisplayName(name: string): void;
-    getDisplays(): (Rect & { isMain: boolean })[];
+    getDisplays(): Display[];
     getScreenCapturePermission(): boolean | null;
     getAccessibilityPermission(): boolean | null;
     screen: { capture(x: number, y: number, width: number, height: number): Bitmap };
@@ -32,28 +33,32 @@ function send(message: object): void {
     process.send!(message, () => process.disconnect?.());
 }
 
-function act(robot: Robot, input: Action): void {
+/** Each step must leave all keys and buttons released before asking for another grant. */
+function* steps(robot: Robot, input: Action): Generator<() => void> {
     switch (input.action) {
         case 'move':
         case 'click':
         case 'double_click':
-            robot.moveMouse(input.x, input.y);
-            if (input.action !== 'move') robot.mouseClick(input.button, input.action === 'double_click');
+            yield () => robot.moveMouse(input.x, input.y);
+            if (input.action !== 'move') yield () => robot.mouseClick(input.button, input.action === 'double_click');
             break;
         case 'scroll': {
             // RobotJS uses native wheel deltas on Windows, pixels on macOS and
             // X11 button steps. Positive native values move left and up.
             const step = process.platform === 'win32' ? 120 : process.platform === 'darwin' ? 40 : 1;
-            robot.scrollMouse(-input.dx * step, -input.dy * step);
+            yield () => robot.scrollMouse(-input.dx * step, -input.dy * step);
             break;
         }
-        case 'type': robot.typeString(input.text); break;
-        case 'key': robot.keyTap(input.key, input.modifiers); break;
+        case 'type':
+            for (const character of input.text) yield () => robot.typeString(character);
+            break;
+        case 'key': yield () => robot.keyTap(input.key, input.modifiers); break;
     }
 }
 
 function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string): Capture {
     if (bounds.width * bounds.height > 34_000_000) throw new Error('display too large');
+    const sampledAt = Date.now();
     const bitmap = robot.screen.capture(bounds.x, bounds.y, bounds.width, bounds.height);
     const { image, byteWidth, bytesPerPixel: stride } = bitmap;
     if (![3, 4].includes(stride) || byteWidth < stride * bitmap.width
@@ -65,8 +70,9 @@ function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string): C
         const data = Buffer.allocUnsafe(width * height * 4);
         let offset = 0;
         for (let y = 0; y < height; ++y) {
-            let pixel = y * step * byteWidth;
-            for (let x = 0; x < width; ++x, pixel += step * stride) {
+            const row = sourcePixel(y, height, bitmap.height) * byteWidth;
+            for (let x = 0; x < width; ++x) {
+                const pixel = row + sourcePixel(x, width, bitmap.width) * stride;
                 data[offset++] = image[pixel + 2]!;
                 data[offset++] = image[pixel + 1]!;
                 data[offset++] = image[pixel]!;
@@ -74,7 +80,7 @@ function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string): C
             }
         }
         const png = encode({ width, height, data }, { colorType: 2, deflateLevel: 3 });
-        if (png.length <= 8 * 1024 * 1024) return { png, width, height, bounds, layout };
+        if (png.length <= 8 * 1024 * 1024) return { png, width, height, bounds, layout, sampledAt };
     }
     throw new Error('screenshot too large');
 }
@@ -103,23 +109,33 @@ function main(): void {
     process.once('message', async (job: Job) => {
         let uncertain = false;
         let dispatched = false;
+        let display: Layout;
+        try { display = desktopLayout(robot.getDisplays()); }
+        catch { return send({ error: 'desktop_unavailable' }); }
         try {
-            const displays = robot.getDisplays();
-            const main = displays.find(d => d.isMain);
-            if (!main || !main.width || !main.height) return send({ error: 'desktop_unavailable' });
-            const layout = JSON.stringify(displays);
+            const { bounds, id: layout } = display;
             if (job.layout && layout !== job.layout) return send({ error: 'stale_frame' });
             if (job.input) {
                 if (robot.getAccessibilityPermission() === false) return send({ error: 'permission_denied' });
-                uncertain = true;
-                act(robot, job.input);
+                for (const step of steps(robot, job.input)) {
+                    const grant = new Promise<unknown>(resolve => process.once('message', resolve));
+                    process.send!({ inputReady: true });
+                    if (await grant !== 'input' || job.expires === undefined || Date.now() >= job.expires) {
+                        return send({ error: uncertain ? 'delivery_unknown' : 'stale_frame' });
+                    }
+                    uncertain = true;
+                    step();
+                }
                 dispatched = true;
                 process.send!({ dispatched });
                 await delay(150);
-                if (JSON.stringify(robot.getDisplays()) !== layout) return send({ error: 'stale_frame' });
+                if (desktopLayout(robot.getDisplays()).id !== layout) return send({ error: 'stale_frame' });
+            } else if (job.expires !== undefined && Date.now() >= job.expires) {
+                return send({ error: 'stale_frame' });
             }
-            const { x, y, width, height } = main;
-            const result = capture(robot, encode, job.region ?? { x, y, width, height }, layout);
+            const result = capture(robot, encode, job.region ?? bounds, layout);
+            // Discard the pixels if RandR changed while sampling or encoding.
+            if (desktopLayout(robot.getDisplays()).id !== layout) return send({ error: 'stale_frame' });
             send({ result });
         } catch {
             send({ error: uncertain && !dispatched ? 'delivery_unknown' : 'capture_failed' });

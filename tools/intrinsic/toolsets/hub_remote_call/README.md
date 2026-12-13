@@ -90,6 +90,9 @@ retrying or falling back to a native route. After a lost reply, inspect the
 remote state before repeating any write.
 In particular, `delivery_unknown` from `subagent/send` means the child may
 already have received the request. Inspect child status before sending again.
+For `computer/act`, input may already have occurred. Observe the desktop
+again before any further action. The worker chooses this guidance from the
+declared route and never copies the remote error message into the prompt.
 A repeated invocation uses a new RPC ID and can duplicate work.
 
 ## Add a Hub capability

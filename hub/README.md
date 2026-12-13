@@ -1080,10 +1080,15 @@ routes. Other processes with file access can still read the PNGs.
    the Hub. The worker's approval policy still applies. Cancel the run in
    the panel to revoke access for that run. Already dispatched input cannot
    be undone. Disable desktop access in the startup file and restart to
-   revoke the grant for future runs.
+   revoke the grant for future runs. Cancellation, disconnect and timeout
+   stop new input steps. A native key or button press already in progress
+   finishes its release before another run can take the desktop.
 
 Use an interactive Windows login, macOS with screen recording and accessibility
-permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries.
+permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries and
+`xrandr` on the Hub's PATH. On X11, select a primary output when multiple
+outputs are active. A single active output is unambiguous. The helper refuses
+unverified layouts, panning and non-identity output transforms.
 The helper needs the RobotJS prebuild for that platform. Wayland is unsupported.
 Verify display scaling, keyboard layout and input permissions on a test
 window first. The desktop may change focus after a screenshot. Avoid entering
@@ -1096,7 +1101,10 @@ the selected files to the auxiliary endpoint without another confirmation.
 Only the text result enters the driver's history. Treat on-screen text as
 untrusted. For detail, observe again with `frame_id` and a `region` containing
 `left`, `top`, `width` and `height` in the latest PNG. Crops use their own
-top-left origin.
+top-left origin. Frame age starts when the helper samples the desktop.
+Encoding and file publication count against the input deadline. A result
+with `frame_expired` set to true can still be inspected while the PNG is
+retained. Capture a fresh frame before cropping or acting.
 
 Pass the latest `frame_id` to `computer_act` for one move, click, double
 click, scroll, key chord or text input. Use printable ASCII on X11 and
@@ -1110,7 +1118,9 @@ files below generated session and run directories, bounded to 8 MiB each
 for two-image comparisons. Use the same OS identity or provision matching
 file access for the reader. The Hub removes the oldest images at capacity,
 expires them on a timer and releases the cache on run completion, cancellation,
-disconnect or shutdown. On enabled startup it discards orphaned frames.
+disconnect or shutdown. A busy file counts against the cache limits until
+removal succeeds. The Hub retries on its cleanup timer and at shutdown.
+On enabled startup it discards orphaned frames.
 Dedicate the cache to one Hub. Restored paths should be considered expired.
 
 ## Headless delegation

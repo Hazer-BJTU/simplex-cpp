@@ -9,7 +9,7 @@ export type Desktop = (job: Job, signal: AbortSignal, validate: () => void,
 
 const failures: Record<string, string> = {
     delivery_unknown: 'input may have been delivered; observe again before acting',
-    stale_frame: 'display layout changed; observe again before acting',
+    stale_frame: 'frame expired or display layout changed. Observe again before acting',
     permission_denied: 'desktop permission is missing on the Hub host',
     backend_unavailable: 'install the optional RobotJS and PNG modules in the Hub data directory',
     unsupported_environment: 'the Hub needs an interactive Windows, macOS or X11 desktop',
@@ -24,25 +24,42 @@ export function robotDesktop(dataDir: string): Desktop {
             execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
         let sent = false;
+        let admittedInput = false;
+        let inInput = false;
+        let stopping = false;
         let result: Capture | undefined;
         let failure: unknown;
-        const abort = () => child.kill('SIGKILL');
+        // A native tap pairs down and up in one synchronous call. Cancellation
+        // closes admission immediately but must never terminate that call halfway.
+        const abort = () => {
+            stopping = true;
+            if (!inInput) child.kill('SIGKILL');
+        };
         const deadline = setTimeout(abort, 15000);
         signal.addEventListener('abort', abort, { once: true });
         child.once('error', abort);
-        child.on('message', (reply: { ready?: boolean; dispatched?: boolean; error?: string; result?: Capture }) => {
-            if (reply.ready && !sent) {
+        child.on('message', (reply: { ready?: boolean; inputReady?: boolean; dispatched?: boolean;
+            error?: string; result?: Capture }) => {
+            // The next grant request, final receipt or failure is sent only
+            // after the previous native call returned, including its release.
+            inInput = false;
+            if (reply.dispatched) dispatched();
+            if (stopping) return abort();
+            if ((reply.ready && !sent) || (reply.inputReady && sent && job.input)) {
                 try {
-                    // Loading the native backend may have outlived the connection or frame.
                     validate();
-                    sent = true;
-                    child.send(job, error => { if (error) abort(); });
+                    if (reply.inputReady) {
+                        inInput = admittedInput = true;
+                        child.send('input', error => { if (error) abort(); });
+                    } else {
+                        sent = true;
+                        child.send(job, error => { if (error) abort(); });
+                    }
                 } catch (error) {
-                    failure = error;
+                    inInput = false;
+                    if (!admittedInput) failure = error;
                     abort();
                 }
-            } else if (reply.dispatched) {
-                dispatched();
             } else if (reply.error) {
                 failure = new ToolFailure(reply.error, failures[reply.error] ?? 'desktop is unavailable');
             } else {
@@ -55,7 +72,7 @@ export function robotDesktop(dataDir: string): Desktop {
             signal.removeEventListener('abort', abort);
             if (failure) reject(failure);
             else if (result) resolve(result);
-            else if (sent && job.input) reject(new ToolFailure('delivery_unknown',
+            else if (admittedInput) reject(new ToolFailure('delivery_unknown',
                 'input may have been delivered; observe again before acting'));
             else reject(new ToolFailure('desktop_unavailable', 'desktop helper failed or timed out'));
         });

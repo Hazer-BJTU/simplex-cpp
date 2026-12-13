@@ -85,6 +85,11 @@ SSH and custom command launchers require a shared directory. Add this
 fragment to the launch profile after making that directory available on
 the worker target.
 
+Docker and SSH use absolute POSIX paths. Local workers and custom commands
+use the Hub platform's path convention. On Windows specify a fully qualified
+drive path such as `D:/screens` or a UNC path such as `//server/share/screens`.
+The following example maps a Docker share.
+
 ```json
 {"computerUse": {"screenshotDirectory": "/mnt/screens"}}
 ```

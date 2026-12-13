@@ -4,7 +4,7 @@ import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
 import { input, observation, type Frame, type Job } from './operations.ts';
 import { robotDesktop, type Desktop } from './desktop.ts';
-import { clearOrphans, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
+import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
 
 interface Lease {
     run: AbortSignal;
@@ -20,6 +20,7 @@ export class ComputerService {
     private lease: Lease | undefined;
     private pending: Promise<RemoteResult> | undefined;
     private readonly lifetime = new AbortController();
+    private readonly cleanup = new ScreenshotCleanup();
     private timer?: NodeJS.Timeout;
 
     constructor(config: HubConfig, log: Logger, desktop = robotDesktop(config.dataDir)) {
@@ -30,8 +31,9 @@ export class ComputerService {
 
     start(): void {
         if (!this.config.computerUse.enabled) return;
-        clearOrphans(screenshotRoot(this.config));
+        clearOrphans(screenshotRoot(this.config), this.cleanup);
         this.timer = setInterval(() => {
+            this.cleanup.retry();
             if (this.pending || !this.lease) return;
             try {
                 if (!this.lease.files.prune()) this.release();
@@ -47,6 +49,8 @@ export class ComputerService {
         clearInterval(this.timer);
         await this.pending?.catch(() => {});
         this.release();
+        this.cleanup.retry();
+        if (this.cleanup.count) this.log.warn('desktop screenshots remain pending cleanup at shutdown');
     }
 
     private readonly release = (): void => {
@@ -88,6 +92,7 @@ export class ComputerService {
             const current = requireFrame();
             job.input = input(args, current);
             job.layout = current.layout;
+            job.expires = current.expires;
             const keyboard = job.input.action === 'key' || job.input.action === 'type';
             if (!(keyboard ? policy.permissions.keyboard : policy.permissions.mouse)) {
                 throw new ToolFailure('permission_denied', 'desktop input is disabled for this device');
@@ -96,7 +101,8 @@ export class ComputerService {
             Object.assign(job, observation(args, requireFrame()));
         }
         if (!this.lease) {
-            this.lease = { run, files: new Screenshots(this.config, caller.id, workerDirectory(this.config, caller.id)) };
+            this.lease = { run, files: new Screenshots(this.config, caller.id,
+                workerDirectory(this.config, caller.id), this.cleanup) };
             run.addEventListener('abort', this.release, { once: true });
         }
         const lease = this.lease;
@@ -123,13 +129,19 @@ export class ComputerService {
             const { id, path } = await lease.files.publish(shot.png, validate);
             validate();
             const policy = this.config.computerUse;
-            const { bounds, layout, width, height } = shot;
-            lease.current = { id, bounds, layout, width, height,
-                expires: Date.now() + 1000 * Math.min(policy.frameTtlSeconds, policy.screenshots.ttlSeconds) };
+            const { bounds, layout, width, height, sampledAt } = shot;
+            const expires = sampledAt + 1000 * policy.frameTtlSeconds;
+            // Encoding, IPC and writing the file all count against input
+            // freshness. Retain an old image for comparison only.
+            const expired = !Number.isFinite(expires) || Date.now() >= expires;
+            lease.current = { id, bounds, layout, width, height, expires: expired ? 0 : expires };
             return result.field('input_dispatched', dispatched).field('frame_id', id)
                 .field('path', path).field('width', width).field('height', height)
-                .block('hint', 'Use modality_assist with path as a one-element array. Ask for target centers '
-                    + 'in original image pixels from the top left. Verify the effect before acting again.').build();
+                .field('frame_expired', expired)
+                .block('hint', expired
+                    ? 'This image is for comparison only. Observe again before acting or cropping.'
+                    : 'Use modality_assist with path as a one-element array. Ask for target centers '
+                        + 'in original image pixels from the top left. Verify the effect before acting again.').build();
         } catch (error) {
             if (dispatched) {
                 return result.field('input_dispatched', true).field('screenshot_available', false)

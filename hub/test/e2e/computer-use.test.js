@@ -7,6 +7,7 @@ import { parse, stringify } from 'yaml';
 import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
 import { startE2eHub, e2eSkip } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
+import { fakeDesktop } from '../helpers/desktop.js';
 
 it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes it on finish',
     { skip: e2eSkip, timeout: 60000 }, async t => {
@@ -20,26 +21,17 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             rmSync(root, { recursive: true, force: true });
         });
         const png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
-        const install = (module, source) => {
-            const folder = join(root, 'computer-use', 'node_modules', module);
-            mkdirSync(folder, { recursive: true });
-            writeFileSync(join(folder, 'index.cjs'), source);
-            writeFileSync(join(folder, 'package.json'), '{"main":"index.cjs"}');
-        };
+        const { install } = fakeDesktop(t, root, 1, 1);
         const events = join(root, 'desktop-events');
         install('robotjs', [
             'const record = data => require("node:fs").appendFileSync(' + JSON.stringify(events) + ', data);',
             'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
             'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
             'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
-            'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => record(button) };',
+            'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => {',
+            'record(button); if (button === "right") throw Error("private native detail"); } };',
         ].join('\n'));
         install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
-        if (process.platform === 'linux') {
-            process.env.DISPLAY = ':fake';
-            process.env.XDG_SESSION_TYPE = 'x11';
-            delete process.env.WAYLAND_DISPLAY;
-        }
         const spec = { provider: 'mock', model: 'mock-auto' };
         const session = ctx.hub.registry.create('desktop', spec);
         const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
@@ -73,6 +65,10 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             if (driver.length === 3 && last.content.includes('Target at')) {
                 return call('computer_act', { action: 'click', x: 0, y: 0, frame_id: frame });
             }
+            if (driver.length === 4) {
+                const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                if (next) return call('computer_act', { action: 'click', button: 'right', x: 0, y: 0, frame_id: next });
+            }
             return { text: 'done' };
         };
         const started = await ctx.hub.supervisor.start(session);
@@ -92,7 +88,7 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             panel.send({ type: 'confirmation', session: session.id,
                 confirmation_id: message.confirmation.confirmation_id, decision: 'approved' });
         }
-        assert.equal(approvals.length, 2, driver.at(-1)?.messages.at(-1)?.content);
+        assert.equal(approvals.length, 3, driver.at(-1)?.messages.at(-1)?.content);
         assert.equal(vision.length, 1);
         assert.equal(vision[0].messages.at(-1).role, 'user');
         assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
@@ -102,10 +98,15 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         for (const content of [saved, JSON.stringify(driver), JSON.stringify(panel.messages)]) {
             assert.doesNotMatch(content, /data:image|iVBORw0KGgo/);
         }
-        const after = driver.at(-1).messages.at(-1).content;
+        const after = driver[3].messages.at(-1).content;
         assert.match(after, /\[\[input_dispatched\]\]: true/);
         assert.match(after, /\[\[frame_id\]\]: frame-/);
         assert.ok(!after.includes(frame));
-        assert.equal(readFileSync(events, 'utf8'), '0,0left');
+        const uncertain = driver[4].messages.at(-1).content;
+        assert.match(uncertain, /delivery_unknown/);
+        assert.match(uncertain, /input may already have occurred/i);
+        assert.match(uncertain, /observe.*before/i);
+        assert.doesNotMatch(uncertain, /child|private native detail/i);
+        assert.equal(readFileSync(events, 'utf8'), '0,0left0,0right');
         assert.equal(existsSync(file), false);
     });
