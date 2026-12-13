@@ -94,7 +94,7 @@ it('binds declared tools before the first run, settles before approval and only 
         assert.equal(paths.length, 3);
     });
 
-it('keeps declared numbers lossless from settlement through approval and the Hub handler',
+it('checks portable patterns and keeps numbers lossless through approval and the Hub handler',
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const ctx = await startE2eHub();
         const panel = await connectWorker(ctx.wsBase + '/panel/ws');
@@ -165,7 +165,8 @@ it('keeps declared numbers lossless from settlement through approval and the Hub
             else assert.equal(item.invoke_return.extras.error.stage, 'argument_parse');
         }
         for (const raw of ['{"n":9007199254740993}', '{"bounded":9223372036854775808}',
-            '{"choice":18446744073709551615}', '{"nested":{"offset":-9007199254740992}}', '{"letter":"好🐈"}']) {
+            '{"choice":18446744073709551615}', '{"nested":{"offset":-9007199254740992}}', '{"letter":"好🐈"}',
+            '{"letter":"\\u2028"}']) {
             await run(raw);
         }
         assert.equal(upgrades.length, 0);
@@ -173,6 +174,14 @@ it('keeps declared numbers lossless from settlement through approval and the Hub
         const expected = { n: Number.MAX_SAFE_INTEGER, bounded: 10, choice: -1, letter: '🐈',
             nested: { offset: Number.MIN_SAFE_INTEGER } };
         await run('{"n":9007199254740991,"bounded":10,"choice":-1,"letter":"🐈","nested":{}}', expected);
-        assert.equal(upgrades.length, 1);
-        assert.deepEqual(received, [expected]);
+        const symbol = { letter: '\u{20085}' };
+        await run(JSON.stringify(symbol), symbol);
+        assert.equal(upgrades.length, 2);
+        assert.deepEqual(received, [expected, symbol]);
+        // Internal pattern translation must never reach the provider.
+        const { letter } = ctx.hub.mock.requests.at(-1).tools[0].function.parameters.properties;
+        assert.equal(letter.pattern, '^.$');
+        const matcher = new RegExp(letter.pattern, 'u');
+        assert.equal(matcher.test(symbol.letter), true);
+        assert.equal(matcher.test('\u2028'), false);
     });

@@ -737,6 +737,47 @@ argument_schema:
 )"), "minLength must not be negative"));
 }
 
+BOOST_AUTO_TEST_CASE(yaml_patterns_are_portable_and_use_full_unicode_scalars)
+{
+    Scratch scratch;
+    const auto message = refusal_of(scratch, R"(
+name: probe
+description: Test a nonportable modifier.
+argument_schema:
+  type: object
+  properties:
+    text:
+      type: string
+      description: Example text.
+      pattern: '(?i)^ok$'
+)");
+    BOOST_TEST(mentions(message, "/argument_schema/properties/text/pattern"));
+    BOOST_TEST(mentions(message, "ECMAScript"));
+
+    const auto loaded = load_tool_declaration(scratch.write("portable.yaml", R"(
+name: portable
+description: Check Unicode patterns without changing the advertised schema.
+argument_schema:
+  type: object
+  properties:
+    letter:
+      type: string
+      description: One ideograph.
+      pattern: '^[一-龥]$'
+      default: 好
+    symbol:
+      type: string
+      description: One non-line-terminator.
+      pattern: '^.$'
+      enum: [🐈, 𠂅]
+      default: 𠂅
+)"));
+    const auto& properties = loaded.argument_schema.at("properties");
+    BOOST_TEST(properties.at("letter").at("pattern") == "^[一-龥]$");
+    BOOST_TEST(properties.at("symbol").at("pattern") == "^.$");
+    BOOST_TEST(properties.at("symbol").at("default") == "\U00020085");
+}
+
 BOOST_AUTO_TEST_CASE(string_lengths_count_unicode_code_points_for_defaults_and_enums)
 {
     Scratch scratch;

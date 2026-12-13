@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "tools/intrinsic/hub_remote_call/toolset.hpp"
+#include "tools/intrinsic/tool_declaration.hpp"
 #include "tools/invoke_exception.hpp"
 
 namespace {
@@ -177,6 +178,68 @@ BOOST_AUTO_TEST_CASE(declared_integers_are_lossless_before_approval_including_op
     }
 }
 
+BOOST_AUTO_TEST_CASE(inline_patterns_reject_nonportable_syntax_before_registration)
+{
+    auto entry = sample();
+    auto& key = entry["argument_schema"]["properties"]["key"];
+    for (const char* invalid : {"(?i)^ok$", "^a(?i)b$", "(?>a)", "(?#comment)a", "a++",
+            "a{1,2}+", R"(\Aok\z)", R"(\x{41})", R"(\K)", "[[:digit:]]",
+            R"(\1(a))", R"((a)?\1)", R"((?:(a)|b)+\1)"}) {
+        BOOST_TEST_CONTEXT(invalid) {
+            key["pattern"] = invalid;
+            BOOST_CHECK_EXCEPTION(configured(Json::array({entry})), ToolDeclarationError,
+                [](const auto& error) {
+                    return std::string_view(error.what()).find("/properties/key/pattern") != std::string_view::npos;
+                });
+        }
+    }
+    key["pattern"] = "^(?:a|好)(?=b)b$";
+    auto set = configured(Json::array({entry}));
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    query.arguments = {{"key","好b"}};
+    BOOST_REQUIRE(set.prepare(query));
+    // Punctuation representing a modifier is ordinary data when escaped.
+    key["pattern"] = R"(^\(\?i\)$)";
+    key["maxLength"] = 4;
+    auto literal = configured(Json::array({entry}));
+    query.arguments = {{"key","(?i)"}};
+    BOOST_REQUIRE(literal.prepare(query));
+}
+
+BOOST_AUTO_TEST_CASE(declared_dot_excludes_only_full_ecmascript_line_terminators)
+{
+    auto entry = sample();
+    auto& key = entry["argument_schema"]["properties"]["key"];
+    key["pattern"] = "^.$";
+    auto set = configured(Json::array({entry}));
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    for (const char* symbol : {"\U00020085", "\U00012028", "\U00012029", "\u0085", "\f"}) {
+        query.arguments = {{"key", symbol}};
+        BOOST_CHECK_NO_THROW((void)set.prepare(query));
+    }
+    for (const char* line : {"\n", "\r", "\u2028", "\u2029"}) {
+        query.arguments = {{"key", line}};
+        BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+        key["default"] = line;
+        BOOST_CHECK_THROW(configured(Json::array({entry})), ToolDeclarationError);
+    }
+    key.erase("default");
+    for (const char* literal : {R"(^\.$)", "^[.]$", R"(^\u002e$)"}) {
+        key["pattern"] = literal;
+        auto dots = configured(Json::array({entry}));
+        query.arguments = {{"key","."}};
+        BOOST_REQUIRE(dots.prepare(query));
+        query.arguments = {{"key","x"}};
+        BOOST_CHECK_THROW((void)dots.prepare(query), tools::InvokeException);
+    }
+    key["pattern"] = R"(^\\.$)";
+    auto escaped = configured(Json::array({entry}));
+    query.arguments = {{"key","\\\U00020085"}};
+    BOOST_REQUIRE(escaped.prepare(query));
+}
+
 BOOST_AUTO_TEST_CASE(declared_patterns_use_unicode_scalars_at_startup_and_during_calls)
 {
     auto entry = sample();
@@ -188,7 +251,7 @@ BOOST_AUTO_TEST_CASE(declared_patterns_use_unicode_scalars_at_startup_and_during
     model_io::InvokeQuery query;
     query.name = "lookup";
     auto set = configured(Json::array({entry}));
-    for (const std::string value : {"a", "好", "🐈"}) {
+    for (const std::string value : {"a", "好", "🐈", "\U00020085"}) {
         BOOST_TEST_CONTEXT(value) {
             query.arguments = {{"key", value}};
             BOOST_CHECK_NO_THROW((void)set.prepare(query));

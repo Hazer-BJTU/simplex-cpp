@@ -326,7 +326,7 @@ void check_value_against_clauses(const json& value, std::string_view kind,
         try {
             clauses.pattern = detail::compile_pattern(pattern->get_ref<const std::string&>());
         } catch (const std::exception&) {
-            fail(file, path + "/pattern", "invalid ECMAScript regular expression");
+            fail(file, path + "/pattern", "invalid or unsupported portable ECMAScript regular expression");
         }
     }
 
@@ -728,9 +728,10 @@ json require_argument_schema(const json& document, const std::filesystem::path& 
     static const nlohmann::json_schema::json_validator draft7(
         nlohmann::json_schema::draft7_schema_builtin, nullptr,
         [](const std::string& format, const std::string& value) {
-            // check_clauses already compiled every pattern as Unicode. The
-            // default regex format checker would re-parse UTF-8 byte ranges.
-            if (format != "regex") nlohmann::json_schema::default_string_format_check(format, value);
+            // Use the same portable grammar for Draft 7 format validation
+            // and invocation. The default regex checker treats UTF-8 as bytes.
+            if (format == "regex") (void)detail::compile_pattern(value);
+            else nlohmann::json_schema::default_string_format_check(format, value);
         });
     try {
         (void)draft7.validate(*schema);

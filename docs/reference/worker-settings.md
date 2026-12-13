@@ -151,8 +151,11 @@ For inline tools, use integers from `-9007199254740991` through
 `9007199254740991` so the worker, operator panel and Hub agree on the value.
 Declare larger IDs as strings. This limit includes defaults, enums, bounds
 and nested arguments. String lengths and patterns operate on Unicode code
-points. In a pattern such as `^.$`, a single non-line-break character like
-`好` or `🐈` matches at startup and at invocation.
+points. Use portable ECMAScript patterns. For example, write `^[oO][kK]$`
+to match any capitalization of “ok”. The loader rejects inline flags such
+as `(?i)^ok$` before registering the tool. In `^.$`, the dot matches a single
+code point such as `好` or `🐈` and excludes only LF, CR, U+2028 and U+2029.
+Use `[.]` or `\.` to match a literal dot.
 
 [Available routes and result formats](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/tools/intrinsic/toolsets/hub_remote_call/README.md#choose-tools-at-startup)
 

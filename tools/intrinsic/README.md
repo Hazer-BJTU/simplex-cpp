@@ -108,12 +108,20 @@ enum, an array without `items` are all refusals — and so is any keyword the
 loader does not know, by name. A declaration that would reach a model as a
 contract nothing here could check fails at load time instead.
 
-`minLength` and `maxLength` count Unicode code points, including supplementary-plane
-characters. The loader checks defaults and enum members with the same Unicode
-`pattern` matcher used by compiled argument validators. For example, `^.$`
-matches `a`, `好` and `🐈` individually. Combining sequences can span multiple
-code points. Explicit tool argument and transport byte budgets remain separate
-constraints.
+`minLength`, `maxLength` and `pattern` operate on Unicode code points, including
+supplementary-plane characters. The same matcher checks defaults, enum members
+and live arguments. Combining sequences can span multiple code points. Explicit
+tool argument and transport byte budgets remain separate constraints.
+
+Use the portable ECMAScript subset for `pattern`. It supports literals, ranges
+such as `[一-龥]`, anchors, alternation, greedy and lazy quantifiers, capturing
+and noncapturing groups, and positive and negative lookahead. Use `\uXXXX`
+or a surrogate pair for escaped Unicode characters. Use `\.` or `[.]` for a
+literal dot. The wildcard `.` matches one code point except LF, CR, U+2028
+and U+2029. Both YAML and inline declarations reject unsupported constructs
+such as inline flags (`(?i)`), atomic groups, backreferences, possessive
+quantifiers and POSIX character classes at startup. Providers receive the
+original pattern.
 
 What the loader does **not** read is as much a part of the design as what it
 does: an `InvokeType`/`InvokeSecurity` pair may be written in the file for the
