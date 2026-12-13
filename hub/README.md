@@ -368,6 +368,11 @@ their base prompts.
 | `toolRequests.questionTimeoutMs` | `1800000` | ceiling for an `ask_user` wait (at least `1000`); the route uses the worker's declared budget, clamped to this value, instead of `timeoutMs` |
 | `listen.host`, `listen.port` | `127.0.0.1`, `8800` | panel and API listener |
 | `dataDir` | `~/.simplex/hub` | Hub records, config sources, logs and event history; managed worker allocations are separate |
+| `computerUse.enabled`, `computerUse.allowedSessions` | `false`, `[]` | [Desktop access](#desktop-access) requires both opt-in and an explicitly listed ordinary session ID |
+| `computerUse.permissions.mouse`, `computerUse.permissions.keyboard` | `false`, `false` | grant each input device separately after testing observation |
+| `computerUse.frameTtlSeconds` | `60` | maximum age of the latest frame for input or cropping |
+| `computerUse.screenshots.directory` | `""` | dedicated Hub directory, empty selects `<dataDir>/cache/screenshots` |
+| `computerUse.screenshots.maxFrames`, `computerUse.screenshots.maxBytes`, `computerUse.screenshots.ttlSeconds` | `20`, `134217728`, `600` | retained PNG count, total byte limit and lifetime in seconds |
 | `panel.token` | `""` | shared panel token; required for a non-loopback listener |
 | `worker.bin` | `../build/bin/simplex_worker` on POSIX, `../build-windows-msvc/bin/simplex_worker.exe` on Windows | worker executable |
 | `worker.args`, `worker.connectHost` | `[]`, `""` | direct-binary flags and a host reachable from workers; empty host derives from the listener |
@@ -1021,6 +1026,118 @@ they must not derive executable commands or filesystem paths from route strings.
 The session token alone is insufficient for plan operations: worker/run identity
 is verified using the event connection. There is no implicit retry, replay cache,
 confirmation bypass, or durable remote-call queue.
+
+## Desktop access
+
+Read the [computer use tutorial and complete worker YAML](../docs/deployment/computer-use.md)
+before creating a session. The npm package includes this guide at
+`dist/docs/deployment/computer-use.md`. The published v1.4.2 worker predates
+the startup declarations from #368 and can silently load just the five
+original remote tools. Until compatible releases ship, build the Hub
+(including the #369 desktop routes) and worker from the same reviewed revision.
+Check the actual tool catalogue even when the version strings match.
+
+Use an isolated interactive desktop. Each approved session can read the
+primary display, transmit screenshots to its configured vision provider and,
+with input enabled, operate the focused desktop applications. Protect the
+panel, session credentials, Hub data and the desktop account. A session ID
+grant also applies if you reuse that ID. Headless subagents cannot call these
+routes. Other processes with file access can still read the PNGs.
+
+1. Install optional dependencies into the trusted Hub data directory. Replace
+   the prefix below if you changed `dataDir`. The Hub loads only this installation
+   in a short-lived helper process. No native code is loaded in the Hub itself.
+
+   ```sh
+   npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
+   ```
+
+2. Merge the following into `hub.config.jsonc`, replace `desktop` with the
+   exact session ID you intend to authorize and restart the Hub.
+
+   ```json
+   {
+     "computerUse": {
+       "enabled": true,
+       "allowedSessions": ["desktop"],
+       "permissions": {"mouse": false, "keyboard": false}
+     }
+   }
+   ```
+
+3. A local worker reads the same absolute PNG path. For Docker, SSH or a
+   custom command launcher, share the dedicated cache directory in advance
+   and set `computerUse.screenshotDirectory` on the **launch profile** to
+   the absolute path visible to that worker. For example, mount the cache
+   read-only at `/mnt/screens` and set
+   `"computerUse": {"screenshotDirectory": "/mnt/screens"}`. The Hub does
+   not create mounts, transfer files or check remote readability. Share only
+   between mutually trusted workers. Separate deployments and mounts isolate
+   trust domains. Never mount the entire Hub data directory. Verify that
+   the worker account can read private files inside the mount.
+
+4. The seeded worker YAML already selects `modality_assist` and
+   `hub_remote_call` under `tools.intrinsic`. Enable the commented
+   `modality_assist_model` selector and remote-call mapping. Set the
+   vision profile, retain the builtin entries you use and append the two
+   [desktop declarations](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/schemas/computer-use.yaml).
+   Select the saved launch and worker files in a new session. A bound
+   managed allocation retains its configuration even after a restart.
+
+5. Keep confirmation on Ask. After a text turn, [verify the registered
+   tools](../docs/deployment/computer-use.md#verify-the-first-run)
+   include `computer_observe`, `computer_act` and `modality_assist`.
+   Observe a test window and read it through the auxiliary model before
+   granting mouse and then keyboard access. Restart the Hub after each
+   change. Cancel the run in
+   the panel to revoke access for that run. Already dispatched input cannot
+   be undone. Disable desktop access in the startup file and restart to
+   revoke the grant for future runs. Cancellation, disconnect and timeout
+   stop new input steps. A native key or button press already in progress
+   gets two seconds to complete its release. If the helper stalls, the
+   Hub terminates it and suspends desktop access. Check for held keys
+   and buttons before restarting.
+
+Use an interactive Windows login, macOS with screen recording and accessibility
+permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries and
+`xrandr` on the Hub's PATH. On X11, select a primary output when multiple
+outputs are active. A single active output is unambiguous. The helper refuses
+unverified layouts, panning and non-identity output transforms.
+The helper needs the RobotJS prebuild for that platform. Wayland is unsupported.
+Verify display scaling, keyboard layout and input permissions on a test
+window first. The desktop may change focus after a screenshot. Avoid entering
+secrets since tool arguments and analysis text can appear in history.
+
+`computer_observe({})` returns the frame ID, PNG path and pixel dimensions.
+Call `modality_assist` with `path: ["<returned path>"]` and a focused
+`request` for the target center in original image pixels. Each call sends
+the selected files to the auxiliary endpoint without another confirmation.
+Only the text result enters the driver's history. Treat on-screen text as
+untrusted. For detail, observe again with `frame_id` and a `region` containing
+`left`, `top`, `width` and `height` in the latest PNG. Crops use their own
+top-left origin. Frame age starts when the helper samples the desktop.
+Encoding and file publication count against the input deadline. A result
+with `frame_expired` set to true can still be inspected while the PNG is
+retained. Capture a fresh frame before cropping or acting.
+
+Pass the latest `frame_id` to `computer_act` for one move, click, double
+click, scroll, key chord or text input. Use printable ASCII on X11 and
+single UTF-16 units on Windows and macOS. The result distinguishes input
+dispatch from application success. A change of primary display after a
+pointer move stops the click and reports `click_dispatched: false`.
+Verify the new full screenshot. After
+an expired frame, missing reply or failed capture, observe again before
+acting. Never retry a click automatically.
+
+Only one run can own the desktop at a time. Images are private temporary
+files below generated session and run directories, bounded to 8 MiB each
+for two-image comparisons. Use the same OS identity or provision matching
+file access for the reader. The Hub removes the oldest images at capacity,
+expires them on a timer and releases the cache on run completion, cancellation,
+disconnect or shutdown. A busy file counts against the cache limits until
+removal succeeds. The Hub retries on its cleanup timer and at shutdown.
+On enabled startup it discards orphaned frames.
+Dedicate the cache to one Hub. Restored paths should be considered expired.
 
 ## Headless delegation
 

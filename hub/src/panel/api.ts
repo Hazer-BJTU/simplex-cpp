@@ -690,7 +690,7 @@ export function createPanelApi({
             return { ok: false, error: error instanceof Error ? error.message : String(error) };
         }
         const sent = connection.sendSignal(signal);
-        if (sent.ok && body.operation === 'cancel' && runId) session.cancelQuestions(runId);
+        if (sent.ok && body.operation === 'cancel' && runId) session.cancelRunTools(runId);
         return sent.ok ? { ok: true } : { ok: false, error: sent.error ?? 'the signal was not sent' };
     }
 

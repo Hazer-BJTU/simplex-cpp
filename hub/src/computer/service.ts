@@ -1,0 +1,168 @@
+import type { HubConfig } from '../config.ts';
+import type { Logger } from '../log.ts';
+import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
+import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
+import { input, observation, type Frame, type Job } from './operations.ts';
+import { InputReleaseUnknown, robotDesktop, type Desktop } from './desktop.ts';
+import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
+
+interface Lease {
+    run: AbortSignal;
+    files: Screenshots;
+    current?: Frame;
+}
+
+/** One interactive desktop shared by all sessions in this Hub. */
+export class ComputerService {
+    private readonly config: HubConfig;
+    private readonly log: Logger;
+    private readonly desktop: Desktop;
+    private lease: Lease | undefined;
+    private releaseUnknown = false;
+    private pending: Promise<RemoteResult> | undefined;
+    private readonly lifetime = new AbortController();
+    private readonly cleanup = new ScreenshotCleanup();
+    private timer?: NodeJS.Timeout;
+
+    constructor(config: HubConfig, log: Logger, desktop = robotDesktop(config.dataDir)) {
+        this.config = config;
+        this.log = log;
+        this.desktop = desktop;
+    }
+
+    start(): void {
+        if (!this.config.computerUse.enabled) return;
+        clearOrphans(screenshotRoot(this.config), this.cleanup);
+        this.timer = setInterval(() => {
+            this.cleanup.retry();
+            if (this.pending || !this.lease) return;
+            try {
+                if (!this.lease.files.prune()) this.release();
+            } catch {
+                this.log.warn('cannot expire desktop screenshots');
+                this.release();
+            }
+        }, 1000).unref();
+    }
+
+    async close(): Promise<void> {
+        this.lifetime.abort();
+        clearInterval(this.timer);
+        await this.pending?.catch(() => {});
+        this.release();
+        this.cleanup.retry();
+        if (this.cleanup.count) this.log.warn('desktop screenshots remain pending cleanup at shutdown');
+    }
+
+    private readonly release = (): void => {
+        if (!this.lease || this.pending) return;
+        this.lease.run.removeEventListener('abort', this.release);
+        try { this.lease.files.close(); }
+        catch { this.log.warn('cannot remove desktop screenshots'); }
+        this.lease = undefined;
+    };
+
+    async execute(context: ToolContext, act: boolean): Promise<RemoteResult> {
+        const policy = this.config.computerUse;
+        if (!policy.enabled) throw new ToolFailure('computer_disabled', 'desktop access is disabled');
+        const { caller, request } = context;
+        if (caller.kind !== 'ordinary' || !policy.allowedSessions.includes(caller.id)) {
+            throw new ToolFailure('permission_denied', 'session has no desktop access');
+        }
+        if (this.releaseUnknown) {
+            throw new ToolFailure('input_release_unknown', 'desktop access is suspended pending operator inspection');
+        }
+        // A replacement connection, run completion and operator cancellation all revoke this signal.
+        const run = caller.runSignal();
+        const signal = AbortSignal.any([run, context.signal, this.lifetime.signal]);
+        const validate = () => {
+            context.validate();
+            if (signal.aborted) throw new ToolFailure('aborted', 'desktop access revoked');
+        };
+        validate();
+        if (this.pending || (this.lease && this.lease.run !== run)) {
+            throw new ToolFailure('desktop_busy', 'another operation or run owns the desktop');
+        }
+        const args = request.arguments;
+        const job: Job = {};
+        const frame = this.lease?.current;
+        const requireFrame = () => {
+            if (!frame || frame.id !== args.frame_id || frame.expires <= Date.now()) {
+                throw new ToolFailure('stale_frame', 'observe the desktop again before acting');
+            }
+            return frame;
+        };
+        if (act) {
+            const current = requireFrame();
+            job.input = input(args, current);
+            job.layout = current.layout;
+            job.expires = current.expires;
+            const keyboard = job.input.action === 'key' || job.input.action === 'type';
+            if (!(keyboard ? policy.permissions.keyboard : policy.permissions.mouse)) {
+                throw new ToolFailure('permission_denied', 'desktop input is disabled for this device');
+            }
+        } else if (Object.keys(args).length) {
+            Object.assign(job, observation(args, requireFrame()));
+        }
+        if (!this.lease) {
+            this.lease = { run, files: new Screenshots(this.config, caller.id,
+                workerDirectory(this.config, caller.id), this.cleanup) };
+            run.addEventListener('abort', this.release, { once: true });
+        }
+        const lease = this.lease;
+        // Consume before dispatch, even when the helper dies or the reply is lost.
+        delete lease.current;
+        this.pending = this.perform(job, lease, signal, validate, requireFrame);
+        try { return await this.pending; }
+        finally {
+            this.pending = undefined;
+            if (run.aborted || this.lifetime.signal.aborted || !lease.current) this.release();
+        }
+    }
+
+    private async perform(job: Job, lease: Lease, signal: AbortSignal, validate: () => void,
+        requireFrame: () => Frame): Promise<RemoteResult> {
+        let dispatched = false;
+        const result = new RemoteResultBuilder().field('operation', job.input?.action ?? 'observe');
+        try {
+            const shot = await this.desktop(job, signal, () => {
+                validate();
+                if (job.layout) requireFrame();
+            }, () => { dispatched = true; });
+            validate();
+            const { id, path } = await lease.files.publish(shot.png, validate);
+            validate();
+            const policy = this.config.computerUse;
+            const { bounds, layout, width, height, sampledAt } = shot;
+            const expires = sampledAt + 1000 * policy.frameTtlSeconds;
+            // Encoding, IPC and writing the file all count against input
+            // freshness. Retain an old image for comparison only.
+            const expired = !Number.isFinite(expires) || Date.now() >= expires;
+            lease.current = { id, bounds, layout, width, height, expires: expired ? 0 : expires };
+            return result.field('input_dispatched', dispatched).field('frame_id', id)
+                .field('path', path).field('width', width).field('height', height)
+                .field('frame_expired', expired)
+                .block('hint', expired
+                    ? 'This image is for comparison only. Observe again before acting or cropping.'
+                    : 'Use modality_assist with path as a one-element array. Ask for target centers '
+                        + 'in original image pixels from the top left. Verify the effect before acting again.').build();
+        } catch (error) {
+            if (error instanceof InputReleaseUnknown) {
+                this.releaseUnknown = true;
+                this.log.error('Desktop access suspended. Check for held keys or buttons before restarting the Hub.');
+                throw error;
+            }
+            if (error instanceof ToolFailure && error.code === 'pointer_moved_only') {
+                return result.field('pointer_move_dispatched', true).field('click_dispatched', false)
+                    .field('screenshot_available', false).field('reason', 'stale_frame')
+                    .block('hint', 'Pointer movement was dispatched. No click was sent. Observe again before acting.').build();
+            }
+            if (dispatched) {
+                return result.field('input_dispatched', true).field('screenshot_available', false)
+                    .block('hint', 'Input was dispatched but capture failed. Observe again before any further action.').build();
+            }
+            if (error instanceof ToolFailure) throw error;
+            throw new ToolFailure('screenshot_unavailable', 'failed to capture or save a screenshot');
+        }
+    }
+}

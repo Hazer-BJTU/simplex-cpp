@@ -52,7 +52,7 @@ export async function dispatchQuestion(
 
     const sessionId = context.caller.id;
     const askedAt = Date.now();
-    const run = context.caller.questionSignal();
+    const run = context.caller.runSignal();
     if (run.aborted) {
         return reject('run_cancelled', 'the run is no longer accepting operator questions');
     }

@@ -77,6 +77,34 @@ status, the installed command and the advertised address. Endpoint channels can
 include `events`, `confirm` and `tools`. A successful check of the address still
 requires a working network route.
 
+## Screenshot directory for computer use
+
+Before creating a session, follow the
+[computer use tutorial](../deployment/computer-use.md#prepare-storage-and-profiles-before-creating-a-session).
+For [desktop access](hub-settings.md#computer-use) the Hub writes PNGs to
+its dedicated cache. A local worker reads them at the same path. Docker,
+SSH and custom command launchers require a shared directory. Add this
+fragment to the launch profile after making that directory available on
+the worker target.
+
+Docker and SSH use absolute POSIX paths. Local workers and custom commands
+use the Hub platform's path convention. On Windows specify a fully qualified
+drive path such as `D:/screens` or a UNC path such as `//server/share/screens`.
+The following example maps a Docker share.
+
+```json
+{"computerUse": {"screenshotDirectory": "/mnt/screens"}}
+```
+
+For example, when creating a retained Docker container, add
+`--mount type=bind,src=/srv/simplex/screenshots,dst=/mnt/screens,readonly`
+and configure the Hub to use `/srv/simplex/screenshots`. Create the host
+directory first. The worker needs permissions to read the Hub's private
+files. Use a separate cache per trust domain. Read-only access still allows
+reading other sessions' files on the same mount. Never share the entire Hub
+data directory. A launch profile only maps paths and cannot grant desktop
+access. Use a new session to apply changes to a saved launch snapshot.
+
 ## Worker and network settings
 
 | Profile field | Default | Use |

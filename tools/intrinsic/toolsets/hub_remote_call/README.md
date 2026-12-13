@@ -72,10 +72,17 @@ against the current worker and run and independently validates its arguments.
 | Route in configuration | Arguments and result |
 | --- | --- |
 | `session/info` | `{}` returns session ID, kind and connected state. |
+| `computer/observe` | `{}` captures the desktop. Supply a current `frame_id` with `region` for a crop. Returns a temporary worker-readable PNG path and dimensions. |
+| `computer/act` | One permitted input using the latest `frame_id`. Returns dispatch status and a fresh reference if capture succeeds. |
 | `plan` | Same arguments as the native plan tool. Both share the plan queue and store. |
 | `subagent/clean-fork` | `{}` starts a direct child and returns its ID and lifecycle. |
 | `subagent/send` | Same text request and lifecycle operations as native send. The Hub builds the child content part. |
 | `subagent/receive` | `{}` lists children. A `subagent_id` selects the bounded preview. Use the native builtin for local file export. |
+
+The [desktop setup](../../../../hub/README.md#desktop-access) requires explicit
+Hub authorization. Use [modality_assist](../modality_assist/README.md) to
+inspect the paths in a separate vision request. The desktop routes return
+text records only. A stale frame or uncertain action needs a new observation.
 
 Unknown routes return a correlated `rejected` reply with code
 `not_implemented`. The worker reports the rejection to the model without
@@ -83,6 +90,9 @@ retrying or falling back to a native route. After a lost reply, inspect the
 remote state before repeating any write.
 In particular, `delivery_unknown` from `subagent/send` means the child may
 already have received the request. Inspect child status before sending again.
+For `computer/act`, input may already have occurred. Observe the desktop
+again before any further action. The worker chooses this guidance from the
+declared route and never copies the remote error message into the prompt.
 A repeated invocation uses a new RPC ID and can duplicate work.
 
 ## Add a Hub capability

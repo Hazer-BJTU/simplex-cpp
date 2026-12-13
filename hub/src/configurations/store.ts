@@ -2,10 +2,11 @@
  * expanded in place: session-specific values belong in session snapshots. */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { homedir } from 'node:os';
 import { isMap, parseDocument } from 'yaml';
-import { ConfigError, defaultConfig, hubRoot, mergeConfig, parseConfigText, validateConfig } from '../config.ts';
+import { ConfigError, defaultConfig, hubRoot, mergeConfig, parseConfigText, qualifiedWindowsPath, validateConfig } from '../config.ts';
+import { targetPaths } from '../launch/management.ts';
 import { persistenceChild } from '../launch/config-file.ts';
 import type { HubConfig } from '../config.ts';
 import { managementPolicy, separateLocalRoot, defaultLocalRoot } from '../launch/managed-sessions.ts';
@@ -14,6 +15,8 @@ import type { ManagementPolicy } from '../launch/managed-sessions.ts';
 import type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
 export type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
 export interface LaunchDocument {
+    /** Target-side view of the Hub's dedicated, pre-shared screenshot directory. */
+    computerUse?: { screenshotDirectory: string };
     /** Optional explicit target management; legacy launch commands are ignored when enabled. */
     management?: ManagementPolicy;
     launcher: HubConfig['launcher'];
@@ -21,6 +24,11 @@ export interface LaunchDocument {
     env?: Record<string, string>;
     /** Optional externally reachable WebSocket origins, including proxy prefix. */
     endpoints?: { events?: string; confirm?: string; tools?: string };
+}
+
+/** Only an explicitly identified remote target changes the path convention. */
+export function screenshotPaths(launch?: LaunchDocument) {
+    return targetPaths(launch?.management?.target ?? { kind: 'local' });
 }
 
 /** A status-bearing error is translated by the authenticated HTTP router. */
@@ -107,7 +115,7 @@ export function launchDocument(text: string, config: HubConfig): LaunchDocument 
         throw configError('worker must be a mapping');
     }
     for (const key of Object.keys(value)) {
-        if (!['launcher', 'worker', 'env', 'endpoints', 'management'].includes(key)) throw configError(`Unknown launch field: ${key}`);
+        if (!['launcher', 'worker', 'env', 'endpoints', 'management', 'computerUse'].includes(key)) throw configError(`Unknown launch field: ${key}`);
     }
     const allowed = ['bin', 'args', 'threads', 'connectHost', 'stopTimeoutMs', 'sigtermGraceMs', 'sigkillGraceMs'] as const;
     for (const key of Object.keys(value.worker ?? {})) {
@@ -162,6 +170,15 @@ export function launchDocument(text: string, config: HubConfig): LaunchDocument 
             throw configError(error instanceof Error ? error.message : 'Invalid management policy');
         }
         if (value.launcher.pidFile) throw configError('managed launch does not support pidFile');
+    }
+    if (value.computerUse !== undefined) {
+        const directory = value.computerUse?.screenshotDirectory;
+        const paths = screenshotPaths(value);
+        const absolute = typeof directory === 'string' && (paths === win32
+            ? qualifiedWindowsPath(directory) : paths.isAbsolute(directory));
+        if (!absolute || /[\0\r\n]/.test(directory) || Object.keys(value.computerUse).length !== 1) {
+            throw configError('computerUse.screenshotDirectory must be an absolute worker path');
+        }
     }
     return value;
 }

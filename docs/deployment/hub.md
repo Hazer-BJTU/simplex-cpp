@@ -57,6 +57,8 @@ placeholders so the Hub fills them for each session. See the
 
 ## Run a local worker
 
+For desktop access, prepare [computer use](computer-use.md) before the first launch.
+
 Run `simplex --version` in the Hub's shell environment to check the installation.
 Choose the `local` launch configuration when creating the session. If the
 executable is outside the Hub's PATH, set `management.executable` in the launch

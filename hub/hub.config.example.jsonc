@@ -21,7 +21,15 @@
         // }
     },
 
-    // Independent plan/subagent tool listener; an empty host inherits listen.host.
+    // Desktop access requires optional local modules and a session grant.
+    // See Desktop access in README.md before enabling mouse or keyboard input.
+    "computerUse": {
+        "enabled": false,
+        "allowedSessions": [],
+        "permissions": { "mouse": false, "keyboard": false }
+    },
+
+    // Independent worker tool listener. An empty host inherits listen.host.
     "toolRequests": {
         "host": "", "port": 8801, "timeoutMs": 120000,
         "questionTimeoutMs": 1800000, "maxConnections": 128

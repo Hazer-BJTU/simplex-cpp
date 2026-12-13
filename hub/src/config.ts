@@ -16,9 +16,10 @@ import { homedir } from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
 import { SCENARIOS } from './mock/provider.ts';
 import type { Scenario } from './mock/provider.ts';
-import { dirname, isAbsolute, parse, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIN_LOG_RING_BYTES } from './util/log-preview.ts';
+import { isValidSessionId } from './state/session-id.ts';
 
 /** Runtime asset root: `hub/` in source, `hub/dist/` in the installed package. */
 export const hubRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +59,14 @@ export interface HubConfig {
         maxConnections: number;
     };
     dataDir: string;
+    /** Optional access to this Hub's interactive desktop. */
+    computerUse: {
+        enabled: boolean;
+        allowedSessions: string[];
+        permissions: { mouse: boolean; keyboard: boolean };
+        frameTtlSeconds: number;
+        screenshots: { directory: string; maxFrames: number; maxBytes: number; ttlSeconds: number };
+    };
     /** Resource bounds for Hub-managed headless worker families. */
     subagents: {
         maxLive: number;
@@ -162,6 +171,12 @@ export function defaultConfig(): HubConfig {
             maxConnections: 128,
         },
         dataDir: resolve(homedir(), '.simplex', 'hub'),
+        computerUse: {
+            enabled: false, allowedSessions: [],
+            permissions: { mouse: false, keyboard: false },
+            frameTtlSeconds: 60,
+            screenshots: { directory: '', maxFrames: 20, maxBytes: 128 * 1024 * 1024, ttlSeconds: 600 },
+        },
         subagents: {
             maxLive: 16, maxChildren: 4, maxDepth: 3,
             startupTimeoutMs: 30000, maxReceipts: 200,
@@ -415,6 +430,18 @@ export function resolveAgainst(base: string, value: string): string {
     return isAbsolute(value) ? value : resolve(base, value);
 }
 
+/** Windows accepts current-drive roots as absolute. They are ambiguous between processes. */
+export function qualifiedWindowsPath(path: string): boolean {
+    return win32.isAbsolute(path) && win32.parse(path).root.length > 1;
+}
+
+function checkScreenshotRoot(path: string): void {
+    if (process.platform === 'win32' && typeof path === 'string' && win32.parse(path).root
+        && !qualifiedWindowsPath(path)) {
+        throw new ConfigError('computerUse screenshot storage requires a relative path or a qualified drive or UNC path');
+    }
+}
+
 /** Resolve ordinary relative launcher paths without consulting a drive's current directory. */
 export function resolveLauncherCwd(base: string, value: string): string {
     const root = parse(value).root;
@@ -430,7 +457,13 @@ function resolvePaths(config: HubConfig, baseDir: string): HubConfig {
     if (config.panel?.background?.image) {
         config.panel.background.image = resolveAgainst(baseDir, config.panel.background.image);
     }
+    const screenshots = config.computerUse?.screenshots;
+    if (config.computerUse?.enabled && !screenshots?.directory) checkScreenshotRoot(config.dataDir);
     config.dataDir = resolveAgainst(baseDir, config.dataDir);
+    if (typeof screenshots?.directory === 'string' && screenshots.directory) {
+        checkScreenshotRoot(screenshots.directory);
+        screenshots.directory = resolveAgainst(baseDir, screenshots.directory);
+    }
     config.worker.bin = resolveAgainst(baseDir, config.worker.bin);
     if (config.worker.environment.workspace) {
         config.worker.environment.workspace =
@@ -531,6 +564,21 @@ export function validateConfig(config: HubConfig): HubConfig {
     check(config.subagents.maxLive <= 128 && config.subagents.maxChildren <= 32
         && config.subagents.maxDepth <= 16 && config.subagents.maxReceipts <= 1000,
         'subagent limits exceed supported maxima (128 live, 32 children, depth 16, 1000 receipts)');
+    const desktop = config.computerUse;
+    check(typeof desktop?.enabled === 'boolean' && typeof desktop.permissions?.mouse === 'boolean'
+        && typeof desktop.permissions.keyboard === 'boolean', 'computerUse flags must be boolean');
+    check(Array.isArray(desktop.allowedSessions) && desktop.allowedSessions.every(
+        id => typeof id === 'string' && isValidSessionId(id)),
+        'computerUse.allowedSessions must list session IDs');
+    const shots = desktop.screenshots;
+    check(typeof shots?.directory === 'string' && !/[\0\r\n]/.test(shots.directory),
+        'computerUse.screenshots.directory must be a single-line path');
+    checkScreenshotRoot(shots.directory || (desktop.enabled ? config.dataDir : ''));
+    for (const [field, value] of Object.entries({ frameTtlSeconds: desktop.frameTtlSeconds,
+        ttlSeconds: shots.ttlSeconds, maxFrames: shots.maxFrames, maxBytes: shots.maxBytes })) {
+        check(Number.isSafeInteger(value) && value > 0 && value <= 2147483647,
+            `computerUse ${field} must be a positive integer up to 2147483647`);
+    }
     const tools = config.toolRequests;
     check(typeof tools?.host === 'string', 'toolRequests.host must be a string');
     check(Number.isInteger(tools?.port) && tools.port >= 0 && tools.port <= 65535,

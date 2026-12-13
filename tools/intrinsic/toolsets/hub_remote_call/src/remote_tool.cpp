@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <string_view>
 
 #include "tools/intrinsic/hub_remote_call/result.hpp"
 #include "tools/intrinsic/tool_declaration.hpp"
@@ -58,12 +59,20 @@ bool settle(Json& value, const Json& schema, std::size_t& remaining)
     return true;
 }
 
-std::string rejection(const Json& error)
+std::string rejection(const Json& error, std::string_view route)
 {
     const auto& code = error.at("code").get_ref<const std::string&>();
     if (code == "not_implemented") return "Hub does not support this capability (not_implemented)";
     if (code == "delivery_unknown") {
-        return "Delivery is uncertain (delivery_unknown). Inspect child status before sending again. "
+        if (route == "declared/computer/act") {
+            return "Desktop input may already have occurred (delivery_unknown). "
+                "Observe the desktop again before any further action. Do not retry automatically.";
+        }
+        if (route == "declared/subagent/send") {
+            return "Delivery is uncertain (delivery_unknown). Inspect child status before sending again. "
+                "Do not retry automatically.";
+        }
+        return "Delivery is uncertain (delivery_unknown). Check remote state before acting again. "
             "Do not retry automatically.";
     }
     // Never copy arbitrary rejection messages or invalid labels into the conversation.
@@ -142,7 +151,7 @@ boost::asio::awaitable<model_io::Content> GenericRemoteTool::invoke(
     } catch (const std::exception&) {
         invoke_failed("Hub exchange failed. The operation may have committed. Check before repeating it.");
     }
-    if (response.at("status") == "rejected") invoke_failed(rejection(response.at("error")));
+    if (response.at("status") == "rejected") invoke_failed(rejection(response.at("error"), route_));
     try {
         co_return decode_result(response.at("result"));
     } catch (const std::exception&) {
