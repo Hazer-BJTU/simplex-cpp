@@ -3,10 +3,9 @@
 
 name: run_command
 description: >-
-  Run a script using Windows PowerShell 5.1 on Windows, with confirmation
-  for each call. PowerShell returns UTF-8 text on stdout and stderr. Its legacy
-  argument passing can change embedded quotes and empty arguments when calling
-  native programs. Use spawn_process for literal argv, including WSL Bash scripts.
+  Run a script using the worker's selected PowerShell on Windows, with confirmation
+  for each call. PowerShell returns UTF-8 text on stdout and stderr.
+  Use spawn_process for literal argv, including WSL Bash scripts.
   To return a native program's exact exit code, use exit $LASTEXITCODE immediately
   after running it in PowerShell.
   Linux uses bash at /bin/bash or /usr/bin/bash when available,
@@ -33,6 +32,13 @@ security: require_confirm
 # POSIX extended regexes, case-sensitive, classic locale; no shell expansion.
 # Rules are heuristic, not a sandbox. See README.md for syntax/limits and risks.
 config:
+  # Windows only. auto prefers stable x64 pwsh 7.3+ and falls back to system
+  # Windows PowerShell 5.1. Use powershell to pin 5.1 or pwsh to require 7.x.
+  # Workers in a Windows Job (including local Hub workers) exclude MSIX.
+  # Only pwsh accepts an optional absolute executable path to a real pwsh.exe.
+  windows_shell:
+    mode: auto
+    # executable: 'D:\Tools\PowerShell\7\pwsh.exe'
   bypass:
     mode: strict
     readonly_rules:

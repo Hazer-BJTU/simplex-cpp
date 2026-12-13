@@ -340,12 +340,9 @@ public:
 /// it is about without the model having to remember which call made which
 /// session.
 ///
-/// The interpreter is the PLATFORM's, resolved when the call runs (src/tools.cpp)
-/// rather than named by the model: bash where the host has one, the POSIX `sh`
-/// otherwise, and it is passed to the launch as the absolute path it was found
-/// at. So a command line written the ordinary way works on a host whose only
-/// shell is `sh`, a model never has to know which one it is talking to, and
-/// the host session snapshot retains the selected executable. The shell inherits
+/// Windows resolves a PowerShell installation when the tool is constructed.
+/// Linux chooses bash or sh at invocation. The host session snapshot retains
+/// the selected executable. The shell inherits
 /// the host environment with no added entries. Only command, working_directory,
 /// and expected_runtime_milliseconds appear in the model-facing schema. The
 /// runtime also accepts tty (default false) for compatibility; it is intentionally
@@ -374,8 +371,10 @@ public:
     void write_attributes(model_io::InvokeQuery& query) const override;
     boost::asio::awaitable<model_io::Content> invoke(const model_io::InvokeQuery& query) override;
 private:
-    /// Immutable startup policy; never accepts settings from model arguments.
-    CommandPolicy policy_{nlohmann::json::object()};
+    /// Host-only settings are immutable after successful configuration.
+    struct Startup;
+    const Startup& startup() const;
+    std::shared_ptr<const Startup> startup_;
 };
 
 /// The state of every session (or the named ones), each with its new output —

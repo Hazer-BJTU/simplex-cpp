@@ -35,6 +35,9 @@ jobs:
           configurations: Debug,Release
           use-cache: ${{ inputs.use_cache }}
 
+      - name: Check Windows PowerShell and pinned PowerShell 7 releases
+        run: python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release
+
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -57,7 +60,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test --test-name-pattern='host editor' test/configurations.test.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js
+          node --test --test-concurrency=1 test/launch.test.js test/management.test.js test/managed-mutations.test.js test/supervisor.test.js test/worker-preconditions.test.js test/e2e/local-managed-lifecycle.test.js test/e2e/sqlite-persistence.test.js test/e2e/windows-powershell.test.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:SIMPLEX_E2E_HUB_CLI = (Resolve-Path dist/bin/simplex-hub.js).Path
           .\node_modules\.bin\playwright.cmd install --only-shell chromium

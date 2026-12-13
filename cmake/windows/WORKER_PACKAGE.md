@@ -7,7 +7,21 @@ This package targets native x64 Windows. The validation host is Windows Server
 Install the Microsoft Visual C++ v14 Redistributable for x64 at least as recent
 as the build tools listed in `BUILD-INFO.json`. Use Microsoft's supported
 [x64 runtime download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
-The worker uses system Windows PowerShell for shell commands.
+
+By default, `run_command` prefers stable x64 PowerShell 7.x (7.3 or newer)
+from Program Files or the worker account's Microsoft PowerShell MSIX package.
+Windows PowerShell 5.1 is the fallback. No separate PowerShell download is
+required. To force 5.1 or require 7.x, set `config.windows_shell.mode` to
+`powershell` or `pwsh` in `bin/schemas/process/run_command.yaml` and restart
+the worker.
+
+Use an MSI or ZIP install for Hub-managed workers. MSIX PowerShell can
+escape the Windows Job that supervises the worker and its children. Workers
+in a Job exclude MSIX, including explicit paths. For a ZIP install, set
+`mode: pwsh` and `executable` to the absolute path of the extracted `pwsh.exe`.
+A standalone worker outside a Job can resolve the current account's MSIX
+package directly. Leave `executable` unset because the entry on PATH can be
+an app execution alias. Restart after a package update to pick up the new path.
 
 TLS clients use OpenSSL with certificates from Windows ROOT by default.
 Only HTTPS and WSS connections use these settings. A worker configured with a

@@ -41,7 +41,7 @@ std::vector<std::string> ShellInvocation::arguments_for(const std::string& comma
     // and carry the user's source as data, in its own top-level pipeline.
     // The console host formats each record as it arrives. The runspace
     // records the pipeline's final $? even after return. Mirror failure with
-    // a silent Write-Error after cleanup so powershell.exe gives an explicit
+    // a silent Write-Error after cleanup so the host gives an explicit
     // exit already requested on the shared host precedence.
     constexpr std::string_view prefix = "$source=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('";
     constexpr std::string_view tail = R"PS('))
@@ -63,11 +63,11 @@ $settings.AddToHistory=$true
 $lines=[System.Management.Automation.PSDataCollection[psobject]]::new()
 $requested=[Threading.AutoResetEvent]::new($false)
 try {
-    # Windows PowerShell 5.1 raises IdleEvent when its input enumerator needs
+    # Both PowerShell engines raise IdleEvent when the input enumerator needs
     # another object. Only signal from that thread; never execute a script
     # delegate there or block it while it owns the collection lock.
     $idle=$lines.GetType().GetEvent('IdleEvent','Instance,NonPublic')
-    if ($null -eq $idle) { throw 'This Windows PowerShell engine does not expose its input-demand notification.' }
+    if ($null -eq $idle) { throw 'This PowerShell engine does not expose its input-demand notification.' }
     $expr=[Linq.Expressions.Expression]
     $set=$expr::Call($expr::Constant($requested),[Threading.EventWaitHandle].GetMethod('Set'))
     $body=$expr::Block([Linq.Expressions.Expression[]]@($set,$expr::Empty()))

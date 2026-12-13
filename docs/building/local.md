@@ -42,8 +42,12 @@ linkage, file publication, streaming I/O, cross-process locks and native plugin
 loading. Plugin hosts and modules are built in the same configuration. Their
 shared runtime DLLs live in the build's `bin/` directory, alongside the test
 executables. Bundled plugin DLLs live under `bin/plugins/{llm,tools,loop}/`.
-The same baseline exercises pipe-backed child processes, confirmed Windows
-PowerShell scripts and interactive ConPTY sessions through the process tool.
+The same baseline exercises pipe-backed child processes, confirmed PowerShell
+scripts and interactive ConPTY sessions through the process tool. Run the
+baseline from Windows PowerShell 5.1 as in CI. An inherited PowerShell 7
+`PSModulePath` can prevent 5.1 from loading `Get-Acl` in the directory tests.
+To repeat the process tests with [pinned PowerShell versions](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/.github/ci/README.md#manual-windows-x64-baseline),
+run `python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release`.
 The terminal suite requires Windows 11 24H2 / Server 2025 (build 26100) or later.
 The baseline builds the native CLI, both executables and all bundled plugins.
 It relocates a CMake installation and checks both command routes, protocol
@@ -72,7 +76,7 @@ $env:SIMPLEX_E2E_REQUIRED = '1'
 npm.cmd --prefix hub ci
 npm.cmd --prefix hub run typecheck
 npm.cmd --prefix hub run build
-node --test hub/test/e2e/local-managed-lifecycle.test.js
+node --test --test-concurrency=1 hub/test/e2e/local-managed-lifecycle.test.js hub/test/e2e/windows-powershell.test.js
 ```
 
 The test uses loopback services and temporary managed allocations. For a

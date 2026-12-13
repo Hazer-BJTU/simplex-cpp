@@ -38,9 +38,11 @@ config:
 ```
 
 The other fields in that file describe the tool. The model cannot override
-these host limits with call arguments. For shell commands, the `config.bypass`
-section in `bin/schemas/process/run_command.yaml` controls which commands can
-bypass approval. The shipped mode is `strict`. [Process approval settings](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/process#startup-command-bypass-policy)
+these host limits with call arguments. In `bin/schemas/process/run_command.yaml`,
+`config.bypass` controls which Linux commands can bypass approval. The shipped
+mode is [`strict`](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/process#startup-command-bypass-policy).
+On Windows, `config.windows_shell` [selects the PowerShell engine at startup](../reference/worker-settings.md#choose-powershell-for-windows-commands).
+Every Windows script requires confirmation.
 
 ## Model providers
 

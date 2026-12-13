@@ -45,12 +45,28 @@ then `/usr/bin/bash`, otherwise `/bin/sh`, with `{"-c"}`. This preserves existin
 behavior, including failure at launch if that selected file is not executable;
 it does not consult a model-controlled PATH or add interactive flags.
 
-On Windows x64, the helper locates Windows PowerShell under the system
-directory. `arguments_for()` uses `-NoLogo -NoProfile -NonInteractive
+On Windows x64, `platform_shell()` locates Windows PowerShell under the system
+directory. The process tool calls `resolve_windows_shell()` once at startup.
+It can select that system engine or stable x64 PowerShell 7.x from 7.3 onward.
+The resolver checks the Program Files known folder and uses
+`GetPackagesByPackageFamily` and `GetPackagePathByFullName` for the current
+user's `Microsoft.PowerShell_8wekyb3d8bbwe` MSIX package. An explicit path
+skips both lookups. It checks PE architecture, version resources and adjacent
+runtime files without executing candidates or searching PATH. These checks
+establish compatibility only. Operators must trust the installation directory.
+
+MSIX activation can put the shell and its children outside the worker's
+Windows Job. The resolver excludes packages if `IsProcessInJob` indicates
+membership or fails. It also checks the resolved executable directory for
+`AppxManifest.xml` so an explicit path or link into an MSIX installation
+cannot accidentally opt out of supervision.
+
+Both engines share the same script transport. `arguments_for()` uses
+`-NoLogo -NoProfile -NonInteractive
 -OutputFormat Text -Command`. The command carries the original script as
 UTF-16LE Base64 and runs it in a dedicated runspace in the same process.
 PowerShell reads redirected text as UTF-8, writes BOM-free UTF-8, and
-suppresses progress by default. The Windows PowerShell 5.1 input collection's
+suppresses progress by default. The PowerShell input collection's
 internal `IdleEvent` signals when the pipeline is waiting for a record.
 The host waits for either that request or pipeline completion, so an open
 stdin can outlive the command. Direct console readers retain access to stdin.

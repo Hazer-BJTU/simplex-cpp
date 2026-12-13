@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -13,6 +14,7 @@
 
 #include "tools/intrinsic/process/schemas.hpp"
 #include "tools/invoke_exception.hpp"
+#include "logging/logger.hpp"
 
 namespace tools::intrinsic {
 namespace {
@@ -393,21 +395,83 @@ SpawnProcessTool::invoke(const model_io::InvokeQuery& query)
 
 // ---- run_command ------------------------------------------------------------
 
+struct RunCommandTool::Startup {
+    explicit Startup(const nlohmann::json& bypass) : policy(bypass) {}
+
+    CommandPolicy policy;
+#ifdef _WIN32
+    subprocess::ShellInvocation shell;
+#endif
+};
+
+const RunCommandTool::Startup& RunCommandTool::startup() const
+{
+    if (!startup_) {
+        throw std::logic_error("run_command configuration is unavailable");
+    }
+    return *startup_;
+}
+
 RunCommandTool::RunCommandTool(StorePtr store, eventbus::AsyncEventBus* bus)
     // Name, description and argument schema: schemas/run_command.yaml.
     : ProcessToolBase(std::move(store), "run_command.yaml", bus)
 {
     initialize_configuration([this](const nlohmann::json& config) {
         for (const auto& [key, value] : config.items()) {
-            if (key != "bypass") {
+            if (key != "bypass" && key != "windows_shell") {
                 configuration_error(key, "unknown run_command configuration field");
             }
         }
+        // Old custom declarations without this block keep the system engine.
+        std::string mode = "powershell";
+        std::string executable;
+        if (auto it = config.find("windows_shell"); it != config.end()) {
+            if (!it->is_object()) configuration_error("windows_shell", "must be a mapping");
+            for (const auto& [key, value] : it->items()) {
+                if (key != "mode" && key != "executable")
+                    configuration_error("windows_shell", "unknown shell configuration field");
+            }
+            const auto choice = it->find("mode");
+            if (choice == it->end() || (*choice != "auto" && *choice != "pwsh" && *choice != "powershell"))
+                configuration_error("windows_shell/mode", "must be auto, pwsh or powershell");
+            mode = choice->get<std::string>();
+            if (auto path = it->find("executable"); path != it->end()) {
+                if (mode != "pwsh" || !path->is_string())
+                    configuration_error("windows_shell/executable", "requires mode pwsh and a string path");
+                executable = path->get<std::string>();
+                if (executable.empty() || executable.find('\0') != std::string::npos)
+                    configuration_error("windows_shell/executable", "requires a nonempty path without NUL");
+            }
+        }
+        std::shared_ptr<Startup> settings;
         try {
-            policy_ = CommandPolicy(config.value("bypass", nlohmann::json::object()));
+            settings = std::make_shared<Startup>(config.value("bypass", nlohmann::json::object()));
         } catch (const std::invalid_argument& error) {
             configuration_error("bypass", error.what());
         }
+#ifdef _WIN32
+        using Mode = subprocess::WindowsShellMode;
+        using Source = subprocess::WindowsShell::Source;
+        try {
+            auto selected = subprocess::resolve_windows_shell(
+                mode == "pwsh" ? Mode::Pwsh : mode == "auto" ? Mode::Auto : Mode::PowerShell, executable);
+            const auto source = selected.source;
+            const char* origin = source == Source::Package ? "MSIX" : source == Source::ProgramFiles
+                ? "Program Files" : source == Source::Explicit ? "explicit" : "system";
+            logging::Logger::info("run_command selected PowerShell {} ({})", selected.version, origin);
+            if (source == Source::System) {
+                _details.description += " This worker uses Windows PowerShell 5.1. Avoid && and ||. "
+                    "Legacy native argument passing can change embedded quotes and empty arguments.";
+            } else {
+                _details.description += " This worker uses PowerShell " + selected.version
+                    + " (pwsh). Pipeline chain operators && and || are supported.";
+            }
+            settings->shell = std::move(selected.invocation);
+        } catch (const std::invalid_argument& error) {
+            configuration_error("windows_shell", error.what());
+        }
+#endif
+        startup_ = std::move(settings);
     });
 }
 
@@ -415,6 +479,12 @@ void RunCommandTool::ensure_arguments(model_io::InvokeQuery& query) const
 {
     (void)require_string(query, "command", "the command line to run");
     (void)settle_bool(query, "tty", false);
+    for (const char* name : {"windows_shell", "shell", "executable"}) {
+        if (query.arguments.contains(name)) {
+            bad_argument(std::format("property \"{}\" is not supported by run_command. "
+                                     "The worker selects the shell at startup.", name));
+        }
+    }
     for (const char* name : {"environment", "inherit_environment", "auto_release"}) {
         if (query.arguments.contains(name)) {
             bad_argument(std::format(
@@ -435,7 +505,7 @@ void RunCommandTool::write_attributes(model_io::InvokeQuery& query) const
 {
     // Classification only changes admission/scheduling, not the command that
     // is executed. Keep writes serial even when the operator trusts them.
-    const auto decision = policy_.classify(require_string(query, "command", "the command line to run"));
+    const auto decision = startup().policy.classify(require_string(query, "command", "the command line to run"));
     query.type = decision == CommandPolicy::Decision::Readonly
         ? model_io::InvokeType::ReadOnly
         : model_io::InvokeType::SerialWrite;
@@ -447,7 +517,11 @@ void RunCommandTool::write_attributes(model_io::InvokeQuery& query) const
 boost::asio::awaitable<model_io::Content> RunCommandTool::invoke(const model_io::InvokeQuery& query)
 {
     const std::string command = require_string(query, "command", "the command line to run");
+#ifdef _WIN32
+    const auto& shell = startup().shell;
+#else
     const auto shell = subprocess::platform_shell();
+#endif
 
     process::LaunchSpec spec;
     // The interpreter IS the executable, and the command line is ONE argument

@@ -9,6 +9,7 @@
 #include "result_text.hpp"
 #include <boost/filesystem/operations.hpp>
 #include "tools/security_check.hpp"
+#include <cstdlib>
 #include <utility>
 
 namespace asio = boost::asio;
@@ -115,19 +116,49 @@ BOOST_FIXTURE_TEST_CASE(rejected_term_does_not_close_pipe_input, ToolHost) {
     BOOST_CHECK_EQUAL(process_test::ResultText(poll.output.raw).block("output"), "still open\r\n");
 }
 
-BOOST_FIXTURE_TEST_CASE(system_powershell_runs_only_after_confirmation, ToolHost) {
+BOOST_FIXTURE_TEST_CASE(selected_powershell_runs_only_after_confirmation, ToolHost) {
     CommandPolicy permissive({{"mode", "permissive"}, {"readonly_rules", {"pwd"}}, {"trusted_rules", {"echo ok"}}});
     BOOST_CHECK(permissive.classify("pwd") == CommandPolicy::Decision::Confirm);
     BOOST_CHECK(permissive.classify("echo ok") == CommandPolicy::Decision::Confirm);
+    const auto catalogue = set.get_tools();
+    BOOST_REQUIRE_EQUAL(catalogue.size(), 5u);
+    BOOST_REQUIRE_EQUAL(catalogue[1].name, "run_command");
+    const auto& description = catalogue[1].description;
+    const bool legacy = description.find("Windows PowerShell 5.1") != std::string::npos;
+    for (const char* key : {"shell", "executable", "windows_shell"}) {
+        BOOST_CHECK(!catalogue[1].argument_schema.at("properties").contains(key));
+        const auto result = run_command("Write-Output ok", {{key, "pwsh"}});
+        BOOST_CHECK(tools::error_stage(result) == tools::InvokeException::Stage::ArgumentParse);
+    }
+    BOOST_CHECK_EQUAL(requests, 0);
     decision = tools::ConfirmDecision::Denied;
     BOOST_CHECK(tools::is_error(run_command("Write-Output ok")));
     BOOST_CHECK_EQUAL(requests, 1);
     decision = tools::ConfirmDecision::Approved;
     const auto result = run_command("using namespace System.Text\nparam($v = 42)\n"
-        "[Console]::Write(\"$($PSVersionTable.PSEdition):${v}:$([char]0x732B)\")");
+        "[Console]::Write(\"$($PSVersionTable.PSEdition):${v}:猫:$($PSVersionTable.PSVersion)\")");
     BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
     BOOST_CHECK_EQUAL(requests, 2);
-    BOOST_CHECK_EQUAL(process_test::ResultText(result.output.raw).block("output"), "Desktop:42:猫");
+    const auto output = process_test::ResultText(result.output.raw).block("output");
+    BOOST_REQUIRE_MESSAGE(output.starts_with(legacy ? "Desktop:42:猫:5.1." : "Core:42:猫:7."), output);
+    const auto version = legacy ? "5.1" : output.substr(output.rfind(':') + 1);
+    BOOST_CHECK_MESSAGE(description.find("PowerShell " + version) != std::string::npos, description);
+    if (const auto expected = std::getenv("SIMPLEX_TEST_POWERSHELL_VERSION")) {
+        BOOST_CHECK_EQUAL(version, expected);
+    }
+    if (!legacy) {
+        const auto chain = run_command("Write-Output left && Write-Output right || Write-Output failed");
+        BOOST_CHECK_EQUAL(process_test::ResultText(chain.output.raw).block("output"), "left\r\nright\r\n");
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(selected_shell_supports_terminal_capture, ToolHost) {
+    const auto result = run_command("[Console]::WriteLine('terminal-ok'); exit 23", {{"tty", true}});
+    BOOST_REQUIRE_MESSAGE(!tools::is_error(result), result.output.raw);
+    const process_test::ResultText report(result.output.raw);
+    BOOST_CHECK_EQUAL(report.field("tty"), "true");
+    BOOST_CHECK_EQUAL(report.field("exit_code"), "23");
+    BOOST_CHECK_MESSAGE(report.block("output").find("terminal-ok") != std::string::npos, result.output.raw);
 }
 
 BOOST_FIXTURE_TEST_CASE(success_and_error_records_are_text_on_their_own_streams, ToolHost) {
