@@ -1,6 +1,7 @@
 /** Executable Hub operations. Worker configuration makes a tool visible to a
  * model, but can never create a Hub handler or select code by name. */
 import type { PlanStore } from '../state/plan.ts';
+import type { ComputerService } from '../computer/service.ts';
 import type { SubagentService } from '../subagents/service.ts';
 import { declaredPlan, executePlan } from './plan.ts';
 import { RemoteResultBuilder, type RemoteResult } from './remote-result.ts';
@@ -38,7 +39,7 @@ function sessionInfo({ request, caller }: ToolContext): RemoteResult {
 
 /** Fixed, literal dispatch table shared by old native adapters and new declarations. */
 export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
-    family: SubagentService): ReadonlyMap<string, ToolRoute> {
+    family: SubagentService, computer: ComputerService): ReadonlyMap<string, ToolRoute> {
     const routes = new Map<string, ToolRoute>();
     const nativePlan: ToolRoute = {
         queue: 'plan',
@@ -64,6 +65,8 @@ export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
         });
     }
     declare('session/info', sessionInfo);
+    declare('computer/observe', context => computer.execute(context, false));
+    declare('computer/act', context => computer.execute(context, true));
     declare('plan', context => declaredPlan(context, plans, changed), 'plan');
     for (const route of ['subagent/clean-fork', 'subagent/receive', 'subagent/send']) {
         routes.set(route, { execute: context => family.dispatch(context) });

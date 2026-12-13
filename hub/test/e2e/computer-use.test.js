@@ -1,0 +1,111 @@
+/** Real C++ driver, temporary vision exchange and desktop IPC, without a real desktop. */
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { it } from 'node:test';
+import { parse, stringify } from 'yaml';
+import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
+import { startE2eHub, e2eSkip } from '../helpers/e2e.js';
+import { connectWorker, until } from '../helpers/worker.js';
+
+it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes it on finish',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const ctx = await startE2eHub({ computerUse: { enabled: true,
+            allowedSessions: ['desktop'], permissions: { mouse: true } } });
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        const root = ctx.config.dataDir;
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            rmSync(root, { recursive: true, force: true });
+        });
+        const png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
+        const install = (module, source) => {
+            const folder = join(root, 'computer-use', 'node_modules', module);
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(join(folder, 'index.cjs'), source);
+            writeFileSync(join(folder, 'package.json'), '{"main":"index.cjs"}');
+        };
+        const events = join(root, 'desktop-events');
+        install('robotjs', [
+            'const record = data => require("node:fs").appendFileSync(' + JSON.stringify(events) + ', data);',
+            'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
+            'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
+            'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
+            'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => record(button) };',
+        ].join('\n'));
+        install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
+        if (process.platform === 'linux') {
+            process.env.DISPLAY = ':fake';
+            process.env.XDG_SESSION_TYPE = 'x11';
+            delete process.env.WAYLAND_DISPLAY;
+        }
+        const spec = { provider: 'mock', model: 'mock-auto' };
+        const session = ctx.hub.registry.create('desktop', spec);
+        const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
+            endpoints: ctx.hub.supervisor.endpointsFor(session.id, session.token),
+            mock: { baseUrl: ctx.hub.mock.baseUrl } });
+        document.tools = { intrinsic: ['hub_remote_call', 'modality_assist'] };
+        document.modality_assist_model = 'mock';
+        document.hub_remote_call.tools = parse(readFileSync(
+            new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
+        const path = workerConfigPath(ctx.config, session.id);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, stringify(document));
+
+        const driver = [], vision = [];
+        let frame, file;
+        const call = (name, args) => ({ toolCall: { index: 0, id: 'call-' + driver.length,
+            type: 'function', function: { name, arguments: JSON.stringify(args) } } });
+        ctx.hub.mock.scenarioDelta = (_scenario, body) => {
+            const last = body.messages.at(-1);
+            if (Array.isArray(last.content) && last.content.some(part => part.type === 'image_url')) {
+                vision.push(body);
+                return { text: 'Target at (0,0).' };
+            }
+            driver.push(body);
+            if (driver.length === 1) return call('computer_observe', {});
+            if (driver.length === 2) {
+                frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                file = /\[\[path\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                if (file) return call('modality_assist', { path: [file], request: 'Locate the target.' });
+            }
+            if (driver.length === 3 && last.content.includes('Target at')) {
+                return call('computer_act', { action: 'click', x: 0, y: 0, frame_id: frame });
+            }
+            return { text: 'done' };
+        };
+        const started = await ctx.hub.supervisor.start(session);
+        assert.equal(started.ok, true, started.error);
+        await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        panel.send({ type: 'input', session: session.id, request_id: 'look',
+            content: [{ type: 'text', modality: 'text', raw: 'look' }] });
+        const approvals = [];
+        for (;;) {
+            const message = await panel.waitFor(m => m.envelope?.event === 'run_finished'
+                || (m.type === 'confirmation' && m.open && !approvals.includes(m.confirmation.confirmation_id)),
+            { timeout: 15000 });
+            if (message.envelope) break;
+            approvals.push(message.confirmation.confirmation_id);
+            panel.send({ type: 'confirmation', session: session.id,
+                confirmation_id: message.confirmation.confirmation_id, decision: 'approved' });
+        }
+        assert.equal(approvals.length, 2, driver.at(-1)?.messages.at(-1)?.content);
+        assert.equal(vision.length, 1);
+        assert.equal(vision[0].messages.at(-1).role, 'user');
+        assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
+        assert.equal(vision[0].tools, undefined);
+        const saved = readFileSync(join(sessionDir(ctx.config, session.id), 'state/state.json'), 'utf8');
+        assert.ok(saved.includes(frame));
+        for (const content of [saved, JSON.stringify(driver), JSON.stringify(panel.messages)]) {
+            assert.doesNotMatch(content, /data:image|iVBORw0KGgo/);
+        }
+        const after = driver.at(-1).messages.at(-1).content;
+        assert.match(after, /\[\[input_dispatched\]\]: true/);
+        assert.match(after, /\[\[frame_id\]\]: frame-/);
+        assert.ok(!after.includes(frame));
+        assert.equal(readFileSync(events, 'utf8'), '0,0left');
+        assert.equal(existsSync(file), false);
+    });

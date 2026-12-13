@@ -15,6 +15,7 @@ import { createHttpServer, sendError, sendJson } from './http/server.ts';
 import type { BoundAddress } from './http/server.ts';
 import { createLauncher } from './launch/launcher.ts';
 import { snapshotSelection } from './configurations/session.ts';
+import { ComputerService } from './computer/service.ts';
 import { MockProvider, parseAddress } from './mock/provider.ts';
 import { WorkerSupervisor } from './launch/supervisor.ts';
 import type { ProcessRecord } from './launch/supervisor.ts';
@@ -277,7 +278,8 @@ export function createHub({
         removed: id => panel?.broadcast({ type: 'session_removed', session: id }),
     });
     const family = subagents;
-    const handlers = toolRoutes(plans, session => safely('plan update', () => panel?.broadcastPlan(session)), family);
+    const computer = new ComputerService(config, log);
+    const handlers = toolRoutes(plans, session => safely('plan update', () => panel?.broadcastPlan(session)), family, computer);
     const toolRequests = createWorkerToolRoute({ registry, config, log, questions, handlers,
         onQuestionsChanged: session => safely('question update', () => {
             panel?.broadcastQuestions(session);
@@ -349,6 +351,7 @@ export function createHub({
                 background = await loadBackground(config.panel.background, log);
                 const address = await http.listen();
                 toolBound = await toolHttp.listen();
+                computer.start();
                 bound = { host: address.host, port: address.port };
                 log.info(`worker tool requests listening at ${toolBound.url}`);
                 if (config.mock.enabled) {
@@ -408,6 +411,7 @@ export function createHub({
                 // A failed second listener or mock startup must release the
                 // resources already opened by this attempted hub instance.
                 toolRequests.close();
+                await computer.close();
                 confirmations.close();
                 workerEvents.close();
                 panel.close();
@@ -420,6 +424,7 @@ export function createHub({
         },
         /** Release listeners and owned resources, stopping workers first. */
         stop: async () => {
+            await computer.close();
             await family.shutdown();
             const stopped = await supervisor.stopAll();
             state.flush(registry.list());

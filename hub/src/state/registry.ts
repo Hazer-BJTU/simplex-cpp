@@ -182,9 +182,9 @@ export class Session {
     lastRunId: string;
     /** Only an observed active run may invoke executable hub routes. */
     activeRunId = '';
-    private questionLifetime = new AbortController();
+    private runLifetime = new AbortController();
     /** Last verified owner. Retained across event socket loss only for cancel correlation. */
-    private questionRun: { worker: string; run: string; cancelled: boolean } | null = null;
+    private runOwner: { worker: string; run: string; cancelled: boolean } | null = null;
 
     /** Open tool-confirmation prompts, keyed by confirmation ID. */
     readonly prompts: Map<string, RegisteredPrompt>;
@@ -331,7 +331,7 @@ export class Session {
             this.workerCapabilities = null;
             this.suspendActiveRun();
         }
-        if (this.questionRun?.worker !== workerId) this.questionRun = null;
+        if (this.runOwner?.worker !== workerId) this.runOwner = null;
         if (incarnation) this.stats.incarnations += 1;
         this.identity = {
             state: IDENTITY.live,
@@ -396,37 +396,37 @@ export class Session {
         return [...this.prompts.values()].map((prompt) => prompt.describe());
     }
 
-    /** The verified run owns all of its operator waits, including later admissions. */
-    questionSignal(): AbortSignal {
-        return this.questionLifetime.signal;
+    /** Shared lifetime for run-bound operator waits and desktop access. */
+    runSignal(): AbortSignal {
+        return this.runLifetime.signal;
     }
 
     /** Withdraw existing waits and fence delayed tool RPCs for this same run. */
-    cancelQuestions(run: string): void {
-        const owner = this.questionRun;
+    cancelRunTools(run: string): void {
+        const owner = this.runOwner;
         if (!owner || owner.run !== run) return;
         owner.cancelled = true;
-        if (this.activeRunId === run) this.questionLifetime.abort('run_cancelled');
+        if (this.activeRunId === run) this.runLifetime.abort('run_cancelled');
     }
 
     /** Revoke live admission immediately while the replacement socket identifies its run. */
     private suspendActiveRun(): void {
         this.activeRunId = '';
-        this.questionLifetime.abort('worker_disconnected');
+        this.runLifetime.abort('worker_disconnected');
     }
 
     private setActiveRun(run: string): void {
         const worker = this.identity.workerId;
         if (!run || !worker) {
-            this.questionRun = null;
-        } else if (this.questionRun?.worker !== worker || this.questionRun.run !== run) {
-            this.questionRun = { worker, run, cancelled: false };
+            this.runOwner = null;
+        } else if (this.runOwner?.worker !== worker || this.runOwner.run !== run) {
+            this.runOwner = { worker, run, cancelled: false };
         }
         if (this.activeRunId === run) return;
-        this.questionLifetime.abort('run_finished');
+        this.runLifetime.abort('run_finished');
         this.activeRunId = run;
-        this.questionLifetime = new AbortController();
-        if (this.questionRun?.cancelled) this.questionLifetime.abort('run_cancelled');
+        this.runLifetime = new AbortController();
+        if (this.runOwner?.cancelled) this.runLifetime.abort('run_cancelled');
     }
 
     /** Record an inbound envelope and update the cheap panel snapshots. */

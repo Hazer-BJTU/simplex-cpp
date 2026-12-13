@@ -2,7 +2,7 @@
  * expanded in place: session-specific values belong in session snapshots. */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { homedir } from 'node:os';
 import { isMap, parseDocument } from 'yaml';
 import { ConfigError, defaultConfig, hubRoot, mergeConfig, parseConfigText, validateConfig } from '../config.ts';
@@ -14,6 +14,8 @@ import type { ManagementPolicy } from '../launch/managed-sessions.ts';
 import type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
 export type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
 export interface LaunchDocument {
+    /** Target-side view of the Hub's dedicated, pre-shared screenshot directory. */
+    computerUse?: { screenshotDirectory: string };
     /** Optional explicit target management; legacy launch commands are ignored when enabled. */
     management?: ManagementPolicy;
     launcher: HubConfig['launcher'];
@@ -107,7 +109,7 @@ export function launchDocument(text: string, config: HubConfig): LaunchDocument 
         throw configError('worker must be a mapping');
     }
     for (const key of Object.keys(value)) {
-        if (!['launcher', 'worker', 'env', 'endpoints', 'management'].includes(key)) throw configError(`Unknown launch field: ${key}`);
+        if (!['launcher', 'worker', 'env', 'endpoints', 'management', 'computerUse'].includes(key)) throw configError(`Unknown launch field: ${key}`);
     }
     const allowed = ['bin', 'args', 'threads', 'connectHost', 'stopTimeoutMs', 'sigtermGraceMs', 'sigkillGraceMs'] as const;
     for (const key of Object.keys(value.worker ?? {})) {
@@ -162,6 +164,15 @@ export function launchDocument(text: string, config: HubConfig): LaunchDocument 
             throw configError(error instanceof Error ? error.message : 'Invalid management policy');
         }
         if (value.launcher.pidFile) throw configError('managed launch does not support pidFile');
+    }
+    if (value.computerUse !== undefined) {
+        const directory = value.computerUse?.screenshotDirectory;
+        const remote = value.management && value.management.target.kind !== 'local';
+        const absolute = typeof directory === 'string' && (posix.isAbsolute(directory)
+            || (!remote && win32.isAbsolute(directory) && win32.parse(directory).root.length > 1));
+        if (!absolute || /[\0\r\n]/.test(directory) || Object.keys(value.computerUse).length !== 1) {
+            throw configError('computerUse.screenshotDirectory must be an absolute worker path');
+        }
     }
     return value;
 }

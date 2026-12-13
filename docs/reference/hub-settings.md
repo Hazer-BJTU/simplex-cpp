@@ -74,6 +74,44 @@ Each opacity accepts a number from 0 to 1 or a light/dark pair. Defaults are
 `frameOpacity`. The Create a session and Configurations dialogs use the same
 frame opacity as the surrounding panel when the current theme shows a wallpaper.
 
+## Computer use
+
+Desktop access defaults to off. Use an isolated desktop and authorize only
+trusted ordinary session IDs. Follow the
+[desktop setup instructions](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/README.md#desktop-access)
+to install the optional RobotJS and PNG modules and declare the two remote
+tools. This example permits observation for a session named `desktop`.
+
+```json
+{
+  "computerUse": {
+    "enabled": true,
+    "allowedSessions": ["desktop"],
+    "permissions": {"mouse": false, "keyboard": false},
+    "frameTtlSeconds": 60,
+    "screenshots": {
+      "directory": "",
+      "maxFrames": 20,
+      "maxBytes": 134217728,
+      "ttlSeconds": 600
+    }
+  }
+}
+```
+
+An empty directory selects `<dataDir>/cache/screenshots`. Relative paths
+resolve against the Hub startup file. Use a dedicated directory, separate
+from worker storage. [Launch profiles](launch-profiles.md#screenshot-directory-for-computer-use)
+map the same files to a different path on the target. The Hub sends text
+references. When the driver calls `modality_assist`, that tool sends the
+selected PNGs to the configured vision provider in a separate request.
+
+Grant mouse and keyboard access separately. Only the latest unexpired
+frame can authorize one action or a crop. File retention can outlast that
+window for before-and-after comparisons. Cancel the run to release the
+desktop and clear its temporary images. Review sensitive actions and avoid
+typing credentials. Tool arguments and text results can remain in history.
+
 ## Resource limits
 
 Use positive integer counts or byte sizes unless indicated. For example,
