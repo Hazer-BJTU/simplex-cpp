@@ -154,6 +154,50 @@ BOOST_AUTO_TEST_CASE(one_shot_protocol_and_failure_cases)
     }
 }
 
+BOOST_AUTO_TEST_CASE(declared_route_preserves_a_binary_content_part_across_the_exchange)
+{
+    asio::io_context io;
+    asio::ip::tcp::acceptor acceptor(io, {asio::ip::address_v4::loopback(), 0});
+    const auto entries = Json::parse(R"([{
+        "name":"capture","route":"display/capture","description":"Get a screenshot.",
+        "argument_schema":{"type":"object","properties":{}}
+    }])");
+    HubRemoteCallToolSet set(endpoint_for(acceptor.local_endpoint().port()),
+        std::chrono::milliseconds(2000),
+        [] { return tools::intrinsic::HubRemoteCallIdentity{"worker", "session", "run"}; },
+        tools::intrinsic::default_question_timeout, std::optional<Json>{std::in_place, entries});
+    const Json image = {{"type","binary"},{"modality","image"},{"raw","iVBORw=="},
+        {"extras",{{"mime_type","image/png"}}}};
+    const auto peer = [&]() -> asio::awaitable<void> {
+        ws::stream<asio::ip::tcp::socket> socket(co_await acceptor.async_accept(asio::use_awaitable));
+        beast::flat_buffer buffer;
+        beast::http::request<beast::http::string_body> upgrade;
+        co_await beast::http::async_read(socket.next_layer(), buffer, upgrade, asio::use_awaitable);
+        BOOST_TEST(std::string(upgrade.target()) == "/agent/session/tools/declared/display/capture?token=secret");
+        co_await socket.async_accept(upgrade, asio::use_awaitable);
+        co_await socket.async_read(buffer, asio::use_awaitable);
+        auto data = Json::parse(beast::buffers_to_string(buffer.data())).at("data");
+        BOOST_TEST(data.at("arguments") == Json::object());
+        data.erase("arguments");
+        data["route"] = "declared/display/capture";
+        data["status"] = "succeeded";
+        data["result"] = {{"content", image}};
+        const auto wire = Json{{"type","tool_response"},{"data",data}}.dump();
+        socket.text(true);
+        co_await socket.async_write(asio::buffer(wire), asio::use_awaitable);
+        boost::system::error_code error;
+        co_await socket.async_read(buffer, asio::redirect_error(asio::use_awaitable, error));
+    };
+    model_io::InvokeQuery query;
+    query.name = "capture";
+    const auto tool = set.prepare(query);
+    auto server = asio::co_spawn(io, peer, asio::use_future);
+    auto client = asio::co_spawn(io, tool->invoke(query), asio::use_future);
+    io.run();
+    server.get();
+    BOOST_TEST(Json(client.get()) == image);
+}
+
 BOOST_AUTO_TEST_CASE(plan_arguments_and_scheduling) {
     tools::intrinsic::PlanTool tool(endpoint_for(), std::chrono::milliseconds(500),
         [] { return tools::intrinsic::HubRemoteCallIdentity{"worker", "session", "run"}; });
