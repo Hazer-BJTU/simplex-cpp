@@ -46,13 +46,13 @@ async function setup() {
     const emit = (name, run = 'run-1', data = {}) => event.send(workerEvent({
         session: 'demo', worker: 'worker-1', sequence: ++sequence, event: name, runId: run, data,
     }));
-    const call = async (operation, args = {}, identity = {}) => {
+    const call = async (operation, args = {}, identity = {}, route = `plan/${operation}`) => {
         const url = new URL(endpoints.tools);
-        url.pathname += `/plan/${operation}`;
+        url.pathname += `/${route}`;
         const peer = await connectWorker(url.href);
         peer.send({ type: 'tool_request', data: {
             worker_id: 'worker-1', session_id: 'demo', run_id: 'run-1', request_id: `req-${Math.random()}`,
-            arguments: { operation, ...args }, ...identity,
+            arguments: { ...(operation ? { operation } : {}), ...args }, ...identity,
         } });
         const response = await peer.waitFor((value) => value.type === 'tool_response');
         await peer.waitForClose();
@@ -60,6 +60,44 @@ async function setup() {
     };
     return { ...ctx, session, endpoints, event, emit, call };
 }
+
+it('shares the admission queue and plan store between declared and native routes', async () => {
+    const ctx = await setup();
+    const declared = (operation, args = {}, identity = {}) => ctx.call(operation, args, identity, 'declared/plan');
+    const write = declared('replace', { markdown: 'declared plan' });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const read = ctx.call('read');
+    ctx.emit('input_admitted');
+    const response = await write;
+    assert.equal(response.route, 'declared/plan');
+    assert.deepEqual(response.result.records[0].fields, [
+        { name: 'revision', value: 1 }, { name: 'status', value: 'plan updated' },
+    ]);
+    assert.equal((await read).result.markdown, 'declared plan');
+    assert.equal((await declared('replace', { markdown: 'same' }, { worker_id: 'old' })).error.code, 'unauthorized');
+    for (const [op, args] of [['read', { markdown: '' }], ['replace', {}], ['other', { markdown: '' }]]) {
+        assert.equal((await declared(op, args)).error.code, 'invalid_arguments');
+    }
+    assert.deepEqual((await declared('read')).result.records, [
+        { fields: [{ name: 'revision', value: 1 }], blocks: [{ name: 'plan', text: 'declared plan' }] },
+    ]);
+});
+
+it('only serves declared capabilities for an authorized active run and checks arguments at the Hub', async () => {
+    const ctx = await setup();
+    const info = (args = {}) => ctx.call(null, args, {}, 'declared/session/info');
+    ctx.emit('input_admitted');
+    await until(() => ctx.session.activeRunId === 'run-1');
+    assert.deepEqual((await info()).result.records[0].fields, [
+        { name: 'session_id', value: 'demo' }, { name: 'kind', value: 'ordinary' },
+        { name: 'connected', value: true },
+    ]);
+    assert.equal((await info({ session_id: 'other' })).error.code, 'invalid_arguments');
+    assert.equal((await ctx.call(null, {}, {}, 'declared/not-here')).error.code, 'not_implemented');
+    ctx.emit('run_finished');
+    await until(() => !ctx.session.activeRunId);
+    assert.equal((await info()).error.code, 'unauthorized');
+});
 
 it('waits for run admission, broadcasts only durable changes, and restores the subscription snapshot', async () => {
     const ctx = await setup();

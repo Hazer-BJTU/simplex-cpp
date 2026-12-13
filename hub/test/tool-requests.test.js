@@ -1,4 +1,4 @@
-/** Dedicated worker tool transport: no executable routes in this release. */
+/** Dedicated worker tool transport and explicit unknown-route rejections. */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { afterEach, it } from 'node:test';
@@ -33,10 +33,11 @@ function request(extra = {}) {
     };
 }
 
-it('rejects every route with a correlated not_implemented response without executing arguments', async () => {
+it('rejects unknown native and declared routes with a correlated not_implemented and no side effects', async () => {
     const ctx = await setup();
     assert.notEqual(new URL(ctx.endpoints.events).port, ctx.url.port);
-    for (const route of ['files/read', 'run_command', 'future-operation']) {
+    for (const route of ['files/read', 'run_command', 'future-operation', 'declared/missing',
+        'declared/plan/replace', 'declared/ask_user/ask', 'declared/session/unknown']) {
         ctx.url.pathname = `/agent/tools-test/tools/${route}`;
         const peer = await connectWorker(ctx.url.href);
         peer.send(request({ arguments: { command: 'must not execute', future: [] } }));

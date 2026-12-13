@@ -4,10 +4,8 @@
  * event subscription, persistent queue, replay, or automatic retry mechanism.
  */
 import { authorizeTool, rejectedTool, succeededTool, ToolFailure } from './tool-context.ts';
-import type { ToolContext } from './tool-context.ts';
-import { dispatchPlan } from './plan.ts';
+import type { ToolRoute } from './tool-routes.ts';
 import { dispatchQuestion } from './questions.ts';
-import type { PlanStore } from '../state/plan.ts';
 import type { QuestionStore } from '../state/questions.ts';
 import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
@@ -29,16 +27,14 @@ export interface ToolRouteOptions {
     registry: SessionRegistry;
     config: HubConfig;
     log: Logger;
-    plans: PlanStore;
     questions: QuestionStore;
-    onPlanChanged: (session: string) => void;
     onQuestionsChanged: (session: string) => void;
     /** Fixed internal handlers, keyed by literal URL route. */
-    handlers?: ReadonlyMap<string, (context: ToolContext) => Record<string, unknown> | Promise<Record<string, unknown>>>;
+    handlers: ReadonlyMap<string, ToolRoute>;
 }
 
 /** Bind this adapter only to the dedicated tool listener. */
-export function createWorkerToolRoute({ registry, config, log, plans, questions, onPlanChanged,
+export function createWorkerToolRoute({ registry, config, log, questions,
     onQuestionsChanged, handlers }: ToolRouteOptions): UpgradeHandler & {
     close(): void;
 } {
@@ -113,27 +109,26 @@ export function createWorkerToolRoute({ registry, config, log, plans, questions,
             }
             const dispatch = async (): Promise<void> => {
                 let response;
-                if (route === 'plan/read' || route === 'plan/replace') {
-                    const previous = queues.get(sessionId) ?? Promise.resolve();
-                    const pending = previous.catch(() => {}).then(() => dispatchPlan(
-                        route, request, registry, plans, token,
-                        Math.min(config.limits.confirmIdentityHoldMs, config.toolRequests.timeoutMs),
-                        abort.signal, onPlanChanged));
-                    queues.set(sessionId, pending);
-                    const cleanup = (): void => {
-                        if (queues.get(sessionId) === pending) queues.delete(sessionId);
-                    };
-                    void pending.then(cleanup, cleanup);
-                    response = await pending;
-                } else if (route === 'ask_user/ask') {
+                const handler = handlers.get(route);
+                if (route === 'ask_user/ask') {
                     response = await dispatchQuestion(route, request, registry, questions, token, questionHold,
                         abort.signal, config.toolRequests.questionTimeoutMs, onQuestionsChanged);
-                } else if (handlers?.has(route)) {
-                    try {
+                } else if (handler) {
+                    const execute = async () => {
                         const context = await authorizeTool(route, request, registry, token,
                             Math.min(config.limits.confirmIdentityHoldMs, config.toolRequests.timeoutMs), abort.signal);
-                        const result = await handlers.get(route)!(context);
-                        response = succeededTool(context, result);
+                        return succeededTool(context, await handler.execute(context));
+                    };
+                    try {
+                        if (handler.queue === 'plan') {
+                            const previous = queues.get(sessionId) ?? Promise.resolve();
+                            const pending = previous.catch(() => {}).then(execute);
+                            queues.set(sessionId, pending);
+                            try { response = await pending; }
+                            finally { if (queues.get(sessionId) === pending) queues.delete(sessionId); }
+                        } else {
+                            response = await execute();
+                        }
                     } catch (error) {
                         response = rejectedTool(route, request, error instanceof ToolFailure ? error
                             : new ToolFailure('storage_error', 'remote operation storage or lifecycle failure'));
