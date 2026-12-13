@@ -78,7 +78,7 @@ frame opacity as the surrounding panel when the current theme shows a wallpaper.
 
 Desktop access defaults to off. Use an isolated desktop and authorize only
 trusted ordinary session IDs. Follow the
-[desktop setup instructions](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/README.md#desktop-access)
+[computer use tutorial](../deployment/computer-use.md)
 to install the optional RobotJS and PNG modules and declare the two remote
 tools. This example permits observation for a session named `desktop`.
 

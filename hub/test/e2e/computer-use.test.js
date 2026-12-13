@@ -1,13 +1,35 @@
 /** Real C++ driver, temporary vision exchange and desktop IPC, without a real desktop. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { it } from 'node:test';
+import { promisify } from 'node:util';
 import { parse, stringify } from 'yaml';
+import { parseConfigText } from '../../src/config.ts';
+import { ConfigurationStore } from '../../src/configurations/store.ts';
+import { snapshotConfigs } from '../../src/configurations/session.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
-import { startE2eHub, e2eSkip } from '../helpers/e2e.js';
+import { startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { fakeDesktop } from '../helpers/desktop.js';
+
+function installTestScreen(t, root) {
+    const png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
+    const { install } = fakeDesktop(t, root, 1, 1);
+    const events = join(root, 'desktop-events');
+    install('robotjs', [
+        'const record = data => require("node:fs").appendFileSync(' + JSON.stringify(events) + ', data);',
+        'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
+        'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
+        'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
+        'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => {',
+        'record(button); if (button === "right") throw Error("private native detail"); } };',
+    ].join('\n'));
+    install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
+    return { events, png };
+}
 
 it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes it on finish',
     { skip: e2eSkip, timeout: 60000 }, async t => {
@@ -20,18 +42,7 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             await ctx.hub.stop();
             rmSync(root, { recursive: true, force: true });
         });
-        const png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
-        const { install } = fakeDesktop(t, root, 1, 1);
-        const events = join(root, 'desktop-events');
-        install('robotjs', [
-            'const record = data => require("node:fs").appendFileSync(' + JSON.stringify(events) + ', data);',
-            'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
-            'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
-            'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
-            'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => {',
-            'record(button); if (button === "right") throw Error("private native detail"); } };',
-        ].join('\n'));
-        install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
+        const { png, events } = installTestScreen(t, root);
         const spec = { provider: 'mock', model: 'mock-auto' };
         const session = ctx.hub.registry.create('desktop', spec);
         const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
@@ -109,4 +120,87 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         assert.doesNotMatch(uncertain, /child|private native detail/i);
         assert.equal(readFileSync(events, 'utf8'), '0,0left0,0right');
         assert.equal(existsSync(file), false);
+    });
+
+it('runs the documented observation-only setup and catalogue check on a managed worker',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const guide = readFileSync(new URL('../../../docs/deployment/computer-use.md', import.meta.url), 'utf8')
+            .replaceAll('\r\n', '\n');
+        const block = lang => guide.split('```' + lang + '\n')[1].split('```')[0];
+        const ctx = await startE2eHub(JSON.parse(block('json')));
+        const target = mkdtempSync(join(tmpdir(), 'simplex-desktop-worker-'));
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        const root = ctx.config.dataDir;
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            for (const dir of [target, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+        });
+        const store = new ConfigurationStore(ctx.config);
+        const yaml = block('yaml');
+        store.validate('worker', yaml);
+        const worker = parse(yaml);
+        assert.deepEqual(worker.hub_remote_call.tools.slice(5),
+            parse(readFileSync(new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8')));
+        // Keep the documented roles, declarations, endpoints and SQLite policy.
+        // Only provider connections are redirected to the offline model.
+        for (const provider of Object.values(worker.providers)) {
+            provider.endpoint = { base_url: ctx.hub.mock.baseUrl, auth: { scheme: 'none' } };
+        }
+        const launch = parseConfigText(store.read('launch', 'local').text, 'local.jsonc');
+        launch.management.executable = join(dirname(WORKER_BIN), process.platform === 'win32' ? 'simplex.exe' : 'simplex');
+        launch.management.root = target;
+        store.save('worker', 'observe', stringify(worker), null);
+        store.save('launch', 'observe', JSON.stringify(launch), null);
+        const session = ctx.hub.registry.create('desktop', {});
+        snapshotConfigs(store, session.id, { launchConfig: 'observe', workerConfig: 'observe' });
+
+        const { png, events } = installTestScreen(t, root);
+        const driver = [], vision = [];
+        ctx.hub.mock.scenarioDelta = (_scenario, body) => {
+            const last = body.messages.at(-1);
+            if (Array.isArray(last.content) && last.content.some(part => part.type === 'image_url')) {
+                vision.push(body);
+                return { text: 'test word' };
+            }
+            driver.push(body);
+            const call = (name, args) => ({ toolCall: { index: 0, id: 'call-' + driver.length,
+                type: 'function', function: { name, arguments: JSON.stringify(args) } } });
+            if (driver.length === 2) return call('computer_observe', {});
+            if (driver.length === 3) {
+                const file = /\[\[path\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                if (file) return call('modality_assist', { path: [file], request: 'Read the word.' });
+            }
+            return { text: 'ready' };
+        };
+        const started = await ctx.hub.supervisor.start(session);
+        assert.equal(started.ok, true, started.error);
+        await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        const run = id => {
+            panel.send({ type: 'input', session: session.id, request_id: id,
+                content: [{ type: 'text', modality: 'text', raw: id }] });
+            return panel.waitFor(m => m.envelope?.event === 'run_finished' && m.envelope.request_id === id,
+                { timeout: 15000 });
+        };
+        await run('ready');
+        const names = driver[0].tools.map(tool => tool.function.name);
+        for (const name of ['computer_observe', 'computer_act', 'modality_assist']) assert.ok(names.includes(name));
+        const script = join(root, 'check-desktop.mjs');
+        writeFileSync(script, block('js'));
+        const { stdout } = await promisify(execFile)(process.execPath, [script, session.id],
+            { env: { ...process.env, HUB_URL: ctx.base }, timeout: 10000 });
+        assert.deepEqual(stdout.trim().split(/\r?\n/),
+            ['computer_observe present', 'computer_act present', 'modality_assist present']);
+        const observed = run('observe');
+        const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open, { timeout: 10000 });
+        assert.equal(confirmation.call.name, 'computer_observe');
+        panel.send({ type: 'confirmation', session: session.id,
+            confirmation_id: confirmation.confirmation_id, decision: 'approved' });
+        await observed;
+        assert.equal(vision.length, 1);
+        assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
+        assert.ok(!existsSync(events));
+        assert.match(driver.at(-1).messages.at(-1).content, /test word/);
     });

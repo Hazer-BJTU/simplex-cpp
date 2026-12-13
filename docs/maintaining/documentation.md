@@ -62,6 +62,11 @@ and [VitePress deployment guidance](https://vitepress.dev/guide/deploy).
 
 ## Release packaging and validation
 
+When the first packages with desktop support are published, replace the
+unreleased entries in the [computer use compatibility table](../deployment/computer-use.md#check-both-installations)
+with the independently verified minimum worker and Hub versions. Check the
+registered tools and observation flow with the released artifacts.
+
 Hub npm staging includes public Markdown pages and allow-listed images under
 `docs/**/assets/`. Shared staging/checking rules live in
 `hub/scripts/documentation.mjs`; the artifact checker resolves relative Markdown

@@ -1029,6 +1029,14 @@ confirmation bypass, or durable remote-call queue.
 
 ## Desktop access
 
+Read the [computer use tutorial and complete worker YAML](../docs/deployment/computer-use.md)
+before creating a session. The npm package includes this guide at
+`dist/docs/deployment/computer-use.md`. The published v1.4.2 worker predates
+the startup declarations from #368 and can silently load just the five
+original remote tools. Until compatible releases ship, build the Hub
+(including the #369 desktop routes) and worker from the same reviewed revision.
+Check the actual tool catalogue even when the version strings match.
+
 Use an isolated interactive desktop. Each approved session can read the
 primary display, transmit screenshots to its configured vision provider and,
 with input enabled, operate the focused desktop applications. Protect the
@@ -1057,16 +1065,7 @@ routes. Other processes with file access can still read the PNGs.
    }
    ```
 
-3. In the worker YAML select both `modality_assist` and `hub_remote_call`
-   under `tools.intrinsic`. Set `modality_assist_model` to a vision-capable
-   provider profile. Configure `hub_remote_call.endpoint` as
-   `"{{hub.tools_endpoint}}"`. Append the two entries in
-   [computer-use.yaml](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/schemas/computer-use.yaml)
-   to `hub_remote_call.tools`. This list replaces the defaults, so retain
-   the builtin entries you use. Keep confirmation enabled. Start a session
-   with the saved files and ask it to observe a test window.
-
-4. A local worker reads the same absolute PNG path. For Docker, SSH or a
+3. A local worker reads the same absolute PNG path. For Docker, SSH or a
    custom command launcher, share the dedicated cache directory in advance
    and set `computerUse.screenshotDirectory` on the **launch profile** to
    the absolute path visible to that worker. For example, mount the cache
@@ -1074,15 +1073,30 @@ routes. Other processes with file access can still read the PNGs.
    `"computerUse": {"screenshotDirectory": "/mnt/screens"}`. The Hub does
    not create mounts, transfer files or check remote readability. Share only
    between mutually trusted workers. Separate deployments and mounts isolate
-   trust domains. Never mount the entire Hub data directory.
+   trust domains. Never mount the entire Hub data directory. Verify that
+   the worker account can read private files inside the mount.
 
-5. Once observation works, opt in to mouse or keyboard input and restart
-   the Hub. The worker's approval policy still applies. Cancel the run in
+4. The seeded worker YAML already selects `modality_assist` and
+   `hub_remote_call` under `tools.intrinsic`. Enable the commented
+   `modality_assist_model` selector and remote-call mapping. Set the
+   vision profile, retain the builtin entries you use and append the two
+   [desktop declarations](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/schemas/computer-use.yaml).
+   Select the saved launch and worker files in a new session. A bound
+   managed allocation retains its configuration even after a restart.
+
+5. Keep confirmation on Ask. After a text turn, [verify the registered
+   tools](../docs/deployment/computer-use.md#verify-the-first-run)
+   include `computer_observe`, `computer_act` and `modality_assist`.
+   Observe a test window and read it through the auxiliary model before
+   granting mouse and then keyboard access. Restart the Hub after each
+   change. Cancel the run in
    the panel to revoke access for that run. Already dispatched input cannot
    be undone. Disable desktop access in the startup file and restart to
    revoke the grant for future runs. Cancellation, disconnect and timeout
    stop new input steps. A native key or button press already in progress
-   finishes its release before another run can take the desktop.
+   gets two seconds to complete its release. If the helper stalls, the
+   Hub terminates it and suspends desktop access. Check for held keys
+   and buttons before restarting.
 
 Use an interactive Windows login, macOS with screen recording and accessibility
 permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries and
@@ -1109,7 +1123,9 @@ retained. Capture a fresh frame before cropping or acting.
 Pass the latest `frame_id` to `computer_act` for one move, click, double
 click, scroll, key chord or text input. Use printable ASCII on X11 and
 single UTF-16 units on Windows and macOS. The result distinguishes input
-dispatch from application success. Verify the new full screenshot. After
+dispatch from application success. A change of primary display after a
+pointer move stops the click and reports `click_dispatched: false`.
+Verify the new full screenshot. After
 an expired frame, missing reply or failed capture, observe again before
 acting. Never retry a click automatically.
 

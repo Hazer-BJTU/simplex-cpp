@@ -121,6 +121,9 @@ hub_remote_call:
 
 ### Declare a Hub tool at startup
 
+For desktop access see the [complete computer use YAML](../deployment/computer-use.md#save-the-worker-yaml)
+and [first-run catalogue check](../deployment/computer-use.md#verify-the-first-run).
+
 For example, in a Hub worker template the following selection keeps native
 operator questions and subagent exports and adds a session lookup.
 

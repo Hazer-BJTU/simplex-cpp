@@ -52,6 +52,7 @@ export default defineConfig({
             ]),
             group('Deployment', [
                 ['Deploy the Hub and a worker', '/deployment/hub'],
+                ['Computer use', '/deployment/computer-use'],
             ]),
             group('Protocol', [
                 ['Simplex Loop Worker Protocol', '/core/worker-protocol'],
