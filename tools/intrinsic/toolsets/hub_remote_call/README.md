@@ -1,8 +1,8 @@
 # Hub remote calls, plans and subagents
 
-Core conditionally loads this intrinsic set when `hub_remote_call` is configured.
-The set injects endpoint/deadline settings and a host identity snapshot callback
-into `PlanTool` and the three subagent tools. No network connection is opened at startup.
+Core loads this intrinsic set when `hub_remote_call` is configured and
+`tools.intrinsic` allows it. Construction reads the local startup document
+once and opens no connection. The tools remain fixed until the worker restarts.
 
 ```yaml
 hub_remote_call:
@@ -13,6 +13,106 @@ hub_remote_call:
 Omission leaves the set unloaded. Hub-generated new sessions require
 `worker.hubRemoteCall: true` (the default). Existing session configurations keep
 their enabled/disabled choice. Timeout is an integer in `1..2147483647`.
+
+## Choose tools at startup
+
+Omit `hub_remote_call.tools` to keep the bundled plan, question and three
+subagent tools. An explicit list replaces that selection in the given order.
+Use `[]` for no remote tools. For example, the following Hub worker template
+keeps native plan and export operations and adds one declared capability.
+
+```yaml
+hub_remote_call:
+  endpoint: "{{hub.tools_endpoint}}"
+  tools:
+    - builtin: plan
+    - builtin: subagent_receive
+    - name: inspect_session
+      description: Read the current session ID, kind and connection status.
+      route: session/info
+      argument_schema:
+        type: object
+        properties: {}
+        additionalProperties: false
+```
+
+Use the resolved WebSocket URL in a standalone worker. A `builtin` entry takes
+just the installed tool name. Explicit selections fail startup on a missing
+builtin, duplicate name, malformed declaration, extra field or invalid route.
+The bundled skill describes the five native tools together and is included
+when all five are selected. Subsets rely on the tools' own descriptions.
+Older workers can ignore the new list and load all five. Upgrade the worker
+before relying on the selection.
+
+An inline entry has exactly the four fields shown above. Use 1–64 ASCII
+letters, digits, underscores or hyphens for the tool name. The route has at
+most 256 bytes of slash-separated literal segments matching
+`[a-z][a-z0-9_-]*`. The worker appends `declared/<route>` to the configured
+endpoint path. This keeps native operations with different arguments and
+replies out of reach of a generic binding. The model sees only the name,
+description and [intrinsic argument schema](../../README.md). Top-level
+undeclared arguments are rejected. The worker fills defaults for absent
+properties in supplied objects, including array items, and validates the
+settled arguments before approval. Explicit null values are never defaulted.
+All generic tools use SerialWrite and RequireConfirm. Each invocation uses
+fresh host identities and follows the worker's current confirmation policy.
+
+The bundled Hub implements these declared routes. It authorizes each request
+against the current worker and run and independently validates its arguments.
+
+| Route in configuration | Arguments and result |
+| --- | --- |
+| `session/info` | `{}` returns session ID, kind and connected state. |
+| `plan` | Same arguments as the native plan tool. Both share the plan queue and store. |
+| `subagent/clean-fork` | `{}` starts a direct child and returns its ID and lifecycle. |
+| `subagent/send` | Same text request and lifecycle operations as native send. The Hub builds the child content part. |
+| `subagent/receive` | `{}` lists children. A `subagent_id` selects the bounded preview. Use the native builtin for local file export. |
+
+Unknown routes return a correlated `rejected` reply with code
+`not_implemented`. The worker reports the rejection to the model without
+retrying or falling back to a native route. After a lost reply, inspect the
+remote state before repeating any write.
+
+## Add a Hub capability
+
+Register a literal route with `declare` in
+[`tool-routes.ts`](../../../../hub/src/worker/tool-routes.ts). Validate arguments,
+scope and any operation-specific policy in the handler. Recheck
+`context.validate()` after awaits and immediately before a side effect.
+Add the corresponding inline tool to the worker startup document. The
+handler returns one of the following objects inside the existing RPC
+`result` field. Only include data intended for the model.
+
+```ts
+return new RemoteResultBuilder()
+    .field('revision', plan.revision)
+    .block('plan', plan.markdown)
+    .build();
+```
+
+The [builder](../../../../hub/src/worker/remote-result.ts) produces ordered
+`records`. Each record can carry ordered `fields` with a name and scalar value
+and `blocks` with a name, text and optional boolean `truncated`. Use `separate()`
+between records. Labels are 1–64 ASCII letters, digits, spaces, underscores
+or hyphens without surrounding spaces. The worker uses `ToolResult` for
+formatting, including UTF-8 byte counts. Send at most 128 records, 64 fields
+and 64 blocks per record. The rendered result must be nonempty and fit 256 KiB.
+
+```ts
+return { content: { type: 'binary', modality: 'image', raw: base64,
+    extras: { mime_type: 'image/png' } } };
+```
+
+Alternatively, `content` carries one native `model_io::Content` part.
+Supply explicit `type` (`text`, `binary`, `external_ref`), `modality`
+(`text`, `image`, `audio`, `video`, `document`), string `raw` and optionally
+an `extras` object. Binary data must be standard padded Base64. The worker
+preserves these labels without fetching references or performing local IO.
+Provider support for displaying or forwarding media is separate. Current
+Chat Completions and Responses tool outputs forward the raw string.
+Both forms share the 256 KiB assembled reply limit, including the envelope.
+Mixed representations, local action instructions and malformed results fail
+the invocation. No new protocol record or discovery exchange is required.
 
 ## Plan tool
 
@@ -60,15 +160,15 @@ A run stop interrupts this operator wait directly.
 
 ## Request base and extension boundary
 
-`HubRemoteCallToolBase` derives from DeclaredTool. Concrete tools provide their
-YAML declaration, argument/security rules, fixed route and invoke implementation.
-Its protected request method copies the call and trusted identifiers, appends the
+`HubRemoteCallToolBase` derives from DeclaredTool for the native adapters.
+Both native adapters and `GenericRemoteTool` use `HubRemoteCallClient`.
+The client copies the call and trusted identifiers, appends the
 route before the endpoint query, generates a request ID, sends one WebSocket
 exchange with a 256 KiB assembled reply limit and validates all echoed identifiers. It accepts succeeded/object-result
-or rejected/code-message envelopes; the concrete tool validates its result shape.
+or rejected/code-message envelopes. Each adapter validates its result shape.
 
-The base owns immutable transport settings. Every request owns a separate socket;
-no mutable application state is retained. The host identity callback uses a weak
+The client owns immutable transport settings. Every request owns a separate socket.
+No mutable application state is retained. The host identity callback uses a weak
 application reference and briefly locks to copy worker/session/run IDs. Network
 awaits hold no application lock. Never obtain these IDs from model arguments.
 

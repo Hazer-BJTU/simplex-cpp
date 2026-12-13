@@ -263,7 +263,8 @@ and the shared async runtime.
 
 ## Optional hub remote calls
 
-[`hub_remote_call`](toolsets/hub_remote_call/README.md) is a host-injected set with
-plan, ask_user, subagent fork/send/receive tools and an abstract request-tool base. Core loads it only when the optional
-`hub_remote_call` configuration is present. It owns endpoint/deadline settings,
-registers separate plan/questions/subagents capability groups and their skill, and opens no connection during construction.
+[`hub_remote_call`](toolsets/hub_remote_call/README.md) binds a fixed set of
+native adapters and inline declarations from `hub_remote_call.tools` at startup.
+Omitting the list keeps plan, ask_user and subagent fork/send/receive.
+The shared client connects only when invoked. Generic bindings validate and
+settle calls before approval and decode ordered records or one native Content part.

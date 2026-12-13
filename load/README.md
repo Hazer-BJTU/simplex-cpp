@@ -645,10 +645,14 @@ The parser retains the independent timeout in `hub_remote_call_timeout`.
 
 The endpoint names `/agent/<session>/tools`; a client appends the operation
 route to the URL pathname while retaining its authentication query. These
-settings cause core to register a `HubRemoteCallToolSet` with the plan,
-question and subagent tools, which can use `HubRemoteCallToolBase`. Omission
-leaves the set unloaded. Those tools and their skill are registered;
-construction opens no connection. The hub accepts authenticated one-shot
+settings let core register a `HubRemoteCallToolSet`. Omitting the mapping
+leaves the set unloaded. The optional `tools` array replaces the bundled
+selection of plan, question and subagent tools. Each entry selects one
+`builtin` or declares a name, description, route and argument schema.
+An empty array selects no tools. The toolset checks the entries once at
+construction without network IO. Restart the worker to apply changes.
+See the [configuration example](../tools/intrinsic/toolsets/hub_remote_call/README.md#choose-tools-at-startup).
+The hub accepts authenticated one-shot
 requests on its dedicated listener and rejects unknown routes with
 `not_implemented`. The supported plan, question and subagent routes and their
 lifecycle are listed in
