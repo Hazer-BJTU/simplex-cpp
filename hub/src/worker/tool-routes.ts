@@ -25,9 +25,6 @@ function sessionInfo({ request, caller }: ToolContext): RemoteResult {
 export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
     family: SubagentService): ReadonlyMap<string, ToolRoute> {
     const routes = new Map<string, ToolRoute>();
-    for (const route of ['subagent/clean-fork', 'subagent/receive', 'subagent/send']) {
-        routes.set(route, { execute: context => family.dispatch(context) });
-    }
     const nativePlan: ToolRoute = {
         queue: 'plan',
         execute(context) {
@@ -47,5 +44,9 @@ export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
     }
     declare('session/info', sessionInfo);
     declare('plan', context => declaredPlan(context, plans, changed), 'plan');
+    for (const route of ['subagent/clean-fork', 'subagent/receive', 'subagent/send']) {
+        routes.set(route, { execute: context => family.dispatch(context) });
+        declare(route, context => family.declared(context));
+    }
     return routes;
 }

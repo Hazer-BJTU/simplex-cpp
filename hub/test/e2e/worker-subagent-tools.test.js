@@ -1,17 +1,38 @@
 /** Drive the actual intrinsic tools through deterministic Chat Completions calls. */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { it } from 'node:test';
 import { startE2eHub, e2eSkip } from '../helpers/e2e.js';
 import { until } from '../helpers/worker.js';
-import { sessionDir } from '../../src/launch/config-render.ts';
+import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
 
-it('the real worker forks, sends, receives, continues, compacts and stops through its intrinsic tools',
+for (const mode of ['native', 'declared']) it(`the real worker forks, sends, receives, continues, compacts and stops through ${mode} tools`,
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const ctx = await startE2eHub();
         t.after(() => ctx.hub.stop());
-        const parent = ctx.hub.registry.create('intrinsic-subagent-parent',
-            { provider: 'mock', model: 'mock-text' });
+        const spec = { provider: 'mock', model: 'mock-text' };
+        const parent = ctx.hub.registry.create('intrinsic-subagent-parent', spec);
+        const paths = [];
+        ctx.hub.toolHttp.server.on('upgrade', request => paths.push(request.url.split('?')[0]));
+        if (mode === 'declared') {
+            const { document } = renderSessionConfig({ config: ctx.config, sessionId: parent.id, rawSpec: spec,
+                endpoints: ctx.hub.supervisor.endpointsFor(parent.id, parent.token),
+                mock: { baseUrl: ctx.hub.mock.baseUrl } });
+            const tool = (name, route, keys) => ({
+                name, route, description: 'Exercise ' + name,
+                argument_schema: { type: 'object', additionalProperties: false,
+                    properties: Object.fromEntries(keys.map(key => [key, { type: 'string', description: key }])) },
+            });
+            document.hub_remote_call.tools = [
+                tool('subagent_fork', 'subagent/clean-fork', []),
+                tool('subagent_send', 'subagent/send', ['subagent_id', 'operation', 'request']),
+                tool('subagent_receive', 'subagent/receive', ['subagent_id']),
+            ];
+            const path = workerConfigPath(ctx.config, parent.id);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, JSON.stringify(document));
+        }
         const marker = 'delegate-via-real-intrinsic-tools';
         let phase = 'fork';
         let childId;
@@ -115,10 +136,12 @@ it('the real worker forks, sends, receives, continues, compacts and stops throug
         await until(() => parent.workerCapabilities?.names.includes('session-history'), { timeout: 10000 });
         parent.connection.sendPayload({ type: 'payload', data: {
             operation: 'message', request_id: 'delegate-request',
+            ...(mode === 'declared' ? { options: { confirmation: { mode: 'approve' } } } : {}),
             content: [{ type: 'text', modality: 'text', raw: marker }],
         } });
         await until(() => phase === 'complete' && !parent.activeRunId, { timeout: 40000 });
         assert.equal(ctx.hub.mock.failures.length, 0);
+        assert.ok(paths.length > 0 && paths.every(path => path.includes('/declared/') === (mode === 'declared')));
         assert.equal(calls.filter(call => call.name === 'subagent_fork').length, 1);
         assert.deepEqual(calls.filter(call => call.name === 'subagent_send')
             .map(call => call.args.operation), ['message', 'continue', 'compact', 'stop']);

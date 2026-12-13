@@ -6,7 +6,7 @@ import { createHub } from '../src/hub.ts';
 import { hubRoot, validateConfig } from '../src/config.ts';
 import { createLogger } from '../src/log.ts';
 import { startTestHub, testConfig } from './helpers/hub.js';
-import { connectWorker, upgradeStatus } from './helpers/worker.js';
+import { connectWorker, upgradeStatus, workerEvent } from './helpers/worker.js';
 
 const hubs = [];
 afterEach(async () => {
@@ -55,6 +55,34 @@ it('rejects unknown native and declared routes with a correlated not_implemented
     }
     assert.equal(ctx.session.prompts.size, 0);
     assert.equal(ctx.session.connection, null);
+});
+
+it('keeps local export, internal cursors and child payload construction out of generic calls', async t => {
+    const { session, endpoints, url } = await setup();
+    const events = await connectWorker(endpoints.events);
+    t.after(() => events.close());
+    events.send(workerEvent({ session: session.id, runId: 'run-1', event: 'input_admitted' }));
+    const call = async (route, args) => {
+        url.pathname = `/agent/${session.id}/tools/declared/subagent/${route}`;
+        const peer = await connectWorker(url.href);
+        peer.send(request({ arguments: args }));
+        const response = await peer.waitFor(m => m.type === 'tool_response');
+        await peer.waitForClose();
+        return response.data;
+    };
+    assert.deepEqual((await call('receive', {})).result.records[0].fields, [{ name: 'subagents', value: 0 }]);
+    for (const key of ['output_path', 'export', 'view', 'cursor', 'answer']) {
+        assert.equal((await call('receive', { subagent_id: 'other', [key]: 'x' })).error.code, 'invalid_arguments');
+    }
+    assert.equal((await call('receive', { subagent_id: 'other' })).error.code, 'unauthorized');
+    for (const args of [{ content: [] }, { request: '' }, { request: 'abc', content: [] }]) {
+        assert.equal((await call('send', { subagent_id: 'other', operation: 'message', ...args })).error.code,
+            'invalid_arguments');
+    }
+    // Conversion to a text part still has to fit the child RPC budget.
+    const args = { subagent_id: 'other', operation: 'message', request: '' };
+    args.request = 'x'.repeat(65536 - Buffer.byteLength(JSON.stringify(args)));
+    assert.equal((await call('send', args)).error.code, 'invalid_arguments');
 });
 
 it('authenticates sessions and separates tool, panel and event listeners', async () => {
