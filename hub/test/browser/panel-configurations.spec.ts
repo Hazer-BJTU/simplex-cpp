@@ -303,6 +303,11 @@ test('both ends of a long launch menu are reachable by pointer in landscape', as
     await page.getByRole('button', { name: 'Open the session list' }).click();
     await page.getByRole('button', { name: 'Configurations', exact: true }).click();
     const trigger = page.getByRole('button', { name: `Actions for ${id}.jsonc` });
+    // Playwright retries a moving trigger with different scroll alignments.
+    // Let the dialog finish scaling before centering the row to force overflow.
+    await page.getByRole('dialog', { name: 'Configurations' }).evaluate(async node => {
+        await Promise.all(node.getAnimations().map(animation => animation.finished));
+    });
     await trigger.evaluate(node => node.scrollIntoView({ block: 'center' }));
     await trigger.click();
     const menu = page.getByRole('menu');
