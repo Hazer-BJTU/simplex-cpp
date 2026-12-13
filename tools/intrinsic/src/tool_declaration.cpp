@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -757,6 +758,11 @@ ToolDeclaration load_tool_declaration(const std::filesystem::path& file)
                         textformat::diagnostic_path(file), failure.what()));
     }
 
+    return parse_tool_declaration(document, file);
+}
+
+ToolDeclaration parse_tool_declaration(const json& document, const std::filesystem::path& file)
+{
     if (!document.is_object()) {
         // Including the empty document: an empty file declares nothing, which
         // is a declaration nobody can use rather than an empty one.
@@ -778,6 +784,17 @@ ToolDeclaration load_tool_declaration(const std::filesystem::path& file)
         declaration.config = *config;
     }
     return declaration;
+}
+
+std::function<bool(const json&)> compile_argument_validator(const ToolDeclaration& declaration)
+{
+    auto validator = std::make_shared<const nlohmann::json_schema::json_validator>(
+        declaration.argument_schema);
+    return [validator = std::move(validator)](const json& arguments) {
+        nlohmann::json_schema::basic_error_handler errors;
+        (void)validator->validate(arguments, errors);
+        return !errors;
+    };
 }
 
 std::optional<ToolDeclaration> try_load_tool_declaration(

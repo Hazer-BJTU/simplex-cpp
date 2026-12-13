@@ -311,6 +311,10 @@ Configuration parse_configuration(
     if (document.contains("hub_remote_call")) {
         const auto& tools = object(document, "hub_remote_call");
         result.hub_remote_call = websocket_endpoint(text(tools, "endpoint"));
+        if (const auto list = tools.find("tools"); list != tools.end()) {
+            if (!list->is_array()) throw std::invalid_argument("hub_remote_call.tools must be an array");
+            result.hub_remote_call_tools = *list;
+        }
         result.hub_remote_call_timeout = std::chrono::milliseconds(number(tools, "timeout_ms", 120000));
         result.hub_remote_call_question_timeout =
             std::chrono::milliseconds(number(tools, "question_timeout_ms", 300000));

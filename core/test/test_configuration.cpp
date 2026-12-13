@@ -223,6 +223,11 @@ BOOST_AUTO_TEST_CASE(optional_remote_tool_endpoint_and_deadline) {
     BOOST_TEST(parsed.hub_remote_call->target == "/agent/demo/tools?token=secret");
     BOOST_TEST(parsed.hub_remote_call_timeout.count() == 2500);
     BOOST_TEST(parsed.hub_remote_call_question_timeout.count() == 90000);
+    BOOST_CHECK(!parsed.hub_remote_call_tools);
+    value["hub_remote_call"]["tools"] = Json::array({{{"builtin", "plan"}}});
+    const auto selected = load::parse_configuration(value, "/tmp");
+    BOOST_REQUIRE(selected.hub_remote_call_tools);
+    BOOST_TEST(*selected.hub_remote_call_tools == value["hub_remote_call"]["tools"]);
     BOOST_TEST(parsed.client.host == "localhost");
 
     value["hub_remote_call"].erase("timeout_ms");
@@ -233,6 +238,8 @@ BOOST_AUTO_TEST_CASE(optional_remote_tool_endpoint_and_deadline) {
     for (const auto& invalid : {
         Json(nullptr), Json::array(), Json::object(),
         Json{{"endpoint", "http://tools.example"}},
+        Json{{"endpoint", "ws://tools.example"}, {"tools", nullptr}},
+        Json{{"endpoint", "ws://tools.example"}, {"tools", Json::object()}},
         Json{{"endpoint", "ws://tools.example"}, {"timeout_ms", 0}},
         Json{{"endpoint", "ws://tools.example"}, {"timeout_ms", -1}},
         Json{{"endpoint", "ws://tools.example"}, {"timeout_ms", "100"}},
