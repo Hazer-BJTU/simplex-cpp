@@ -81,7 +81,13 @@ A tool request carries `worker_id`, `session_id`, `run_id`, its own `request_id`
 and an `arguments` object. The route is part of the connection target. The reply
 echoes the IDs and route, with either `status: succeeded` and `result`, or
 `status: rejected` and `error`. The Hub defines supported routes, arguments,
-authorization and results. [Bundled remote tools](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/hub_remote_call)
+authorization and results. [Startup declarations](../reference/worker-settings.md#declare-a-hub-tool-at-startup)
+use the `declared/<route>` path and the existing opaque `result` object.
+The bundled Hub returns either ordered `records` or one `content` part with
+explicit encoding and modality. An unregistered route returns `rejected`
+with code `not_implemented` and the same identifiers and route.
+There is no startup handshake or runtime discovery.
+[Bundled remote tools](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/hub_remote_call)
 
 ## Delivery and recovery
 

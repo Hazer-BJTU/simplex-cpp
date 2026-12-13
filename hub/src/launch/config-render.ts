@@ -70,7 +70,17 @@ export interface WorkerConfigDocument {
             idle_timeout_seconds: number;
         };
     };
-    hub_remote_call?: { endpoint: string; timeout_ms: number };
+    hub_remote_call?: {
+        endpoint: string;
+        timeout_ms: number;
+        question_timeout_ms?: number;
+        tools?: Array<{ builtin: string } | {
+            name: string;
+            description: string;
+            route: string;
+            argument_schema: Record<string, unknown>;
+        }>;
+    };
     security: { confirmation: { endpoint: string; timeout_ms: number } };
     worker: {
         max_exchanges: number;

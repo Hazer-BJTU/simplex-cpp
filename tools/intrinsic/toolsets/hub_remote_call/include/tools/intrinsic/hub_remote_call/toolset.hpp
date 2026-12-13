@@ -10,8 +10,8 @@ namespace tools::intrinsic {
 
 /**
  * Optional host-injected toolset for session-scoped hub operations. Core creates
- * it only when hub_remote_call is configured. It registers plan, question and subagent tools
- * and its installed YAML skill without connecting during construction. The identity
+ * it only when hub_remote_call is configured. The optional ordered list selects
+ * native and inline declarations once, without startup networking. The identity
  * provider returns a fresh trusted snapshot for each invocation.
  */
 class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API HubRemoteCallToolSet final : public IntrinsicToolSet {
@@ -21,7 +21,8 @@ public:
         endpoint::ResolvedEndpoint endpoint,
         std::chrono::milliseconds timeout,
         HubRemoteCallIdentityProvider identity,
-        std::chrono::milliseconds question_timeout = default_question_timeout);
+        std::chrono::milliseconds question_timeout = default_question_timeout,
+        const std::optional<nlohmann::json>& tools = std::nullopt);
 
     std::string_view name() const noexcept override;
 

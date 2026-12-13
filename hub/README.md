@@ -984,7 +984,9 @@ A managed Docker launch profile uses the same `worker.connectHost` for both port
 New worker configurations include the optional `hub_remote_call` mapping by
 default. Set `worker.hubRemoteCall: false` to disable it for new sessions. It contains the actual tool port,
 `/agent/<session>/tools`, the session token, and `timeout_ms`. An enabled worker
-constructs the intrinsic set and exposes the plan tool.
+exposes the five bundled tools unless the worker configuration selects a
+complete ordered list under `hub_remote_call.tools`. The list is fixed at
+worker startup. An empty list selects no remote tools.
 On restart only an existing mapping's URL/token is refreshed. Its timeout and
 unknown fields are preserved; an absent mapping remains disabled even if hub
 defaults change. A missing timeout in an enabled mapping is filled from hub
@@ -1000,6 +1002,16 @@ worker has no panel to answer it, so its `ask_user` call is rejected with
 `not_implemented` immediately. Unknown routes receive `not_implemented`. Plans are saved atomically in the session root and pushed to
 the panel, which offers a Plan tab beside Conversation only when the plan is nonempty. See the complete
 [worker protocol](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/core/worker-protocol.md#remote-tool-requests).
+
+For [startup declarations](../tools/intrinsic/toolsets/hub_remote_call/README.md#choose-tools-at-startup),
+the worker prefixes the configured route with `declared/`. Register a handler
+with `declare` in `src/worker/tool-routes.ts` and return ordered records via
+`RemoteResultBuilder` or a single typed `content` part. The Hub implements
+`session/info`, `plan`, `subagent/clean-fork`, `subagent/send` and
+`subagent/receive` in this namespace. Generic receive only lists and previews.
+Local file export and the operator wait use the native worker adapters.
+No capability lookup occurs at startup. Every unsupported route is explicitly
+rejected with `not_implemented`, including when an older Hub receives a new binding.
 
 `src/worker/tools.ts` owns authentication, framing, resource bounds, and shutdown.
 `src/protocol/tool-requests.ts` owns envelope validation and the dispatch boundary.

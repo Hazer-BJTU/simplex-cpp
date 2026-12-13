@@ -1,5 +1,7 @@
 import type { RecoveryStatus, RecoveryState } from '../../ui/rest.ts';
 import { receivePreview } from './receive-preview.ts';
+import { previewResult, receiptResult, sendArguments } from './declared.ts';
+import type { RemoteResult } from '../worker/remote-result.ts';
 import { ReceiveExports } from './receive-export.ts';
 import { readManagedState } from '../launch/managed-sessions.ts';
 import { readAnswer } from '../worker/answers.ts';
@@ -276,12 +278,38 @@ export class SubagentService {
         catch (error) { receipt.operations.receipts = previous; throw error; }
     }
 
-    /** Routes are fixed in the dispatcher, and arguments never select executable code. */
-    dispatch(context: ToolContext): Record<string, unknown> | Promise<Record<string, unknown>> {
+    private validateRequest(context: ToolContext): void {
         context.validate();
         if (Buffer.byteLength(canonical(context.request.arguments)) > 64 * 1024) {
             throw new ToolFailure('invalid_arguments', 'subagent arguments exceed 64 KiB');
         }
+    }
+
+    /** Preserve the actual URL route for receipt correlation and reuse the native lifecycle. */
+    async declared(context: ToolContext): Promise<RemoteResult> {
+        this.validateRequest(context);
+        const args = context.request.arguments;
+        switch (context.route) {
+            case 'declared/subagent/clean-fork':
+                return receiptResult(this.fork(context));
+            case 'declared/subagent/send': {
+                const request = { ...context.request, arguments: sendArguments(args) };
+                const child = { ...context, request };
+                this.validateRequest(child);
+                return receiptResult(this.send(child));
+            }
+            case 'declared/subagent/receive': {
+                exact(args, ['subagent_id']);
+                const request = { ...context.request, arguments: { ...args, view: 'preview' } };
+                return previewResult(await this.receive({ ...context, request }));
+            }
+            default: throw new ToolFailure('not_implemented', 'remote tool route is not implemented');
+        }
+    }
+
+    /** Routes are fixed in the dispatcher, and arguments never select executable code. */
+    dispatch(context: ToolContext): Record<string, unknown> | Promise<Record<string, unknown>> {
+        this.validateRequest(context);
         switch (context.route) {
             case 'subagent/clean-fork': return this.fork(context);
             case 'subagent/receive': return this.receive(context);

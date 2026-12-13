@@ -149,13 +149,23 @@ client:
 # Optional one-shot remote tool service. Omission leaves it unconfigured.
 # Append the operation route to the endpoint pathname, preserving its query.
 # When configured, core loads a HubRemoteCallToolSet with these settings.
-# Registers plan, ask_user and subagent tools with their skills; no startup connection.
-# The Hub implements plan/read, plan/replace, ask_user/ask and subagent routes.
-# headless workers have no panel, so ask_user there is rejected immediately.
+# Omit tools for the five native tools. An explicit list replaces that selection.
+# Use tools: [] for none. Restart to apply changes. No startup discovery.
+# Headless workers have no panel, so ask_user there is rejected immediately.
 # hub_remote_call:
 #   endpoint: "{{hub.tools_endpoint}}"
 #   timeout_ms: 120000
 #   question_timeout_ms: 300000
+#   tools:
+#     - builtin: plan
+#     - builtin: ask_user
+#     - builtin: subagent_fork
+#     - builtin: subagent_send
+#     - builtin: subagent_receive
+#     - name: inspect_session
+#       description: Read the current session ID, kind and connection status.
+#       route: session/info
+#       argument_schema: {type: object, properties: {}, additionalProperties: false}
 
 # Optional independent approval service. Omit this mapping to deny confirmations.
 security:

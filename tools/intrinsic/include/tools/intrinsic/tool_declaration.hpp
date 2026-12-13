@@ -127,6 +127,7 @@
 //
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -192,6 +193,16 @@ public:
  */
 [[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API ToolDeclaration load_tool_declaration(
     const std::filesystem::path& file);
+
+/** The same declaration checks for an already decoded startup document.
+ * The source label is used only for diagnostics. */
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API ToolDeclaration parse_tool_declaration(
+    const nlohmann::json& document, const std::filesystem::path& source);
+
+/** Compile a checked declaration once. The predicate validates settled calls
+ * without exposing the validator library or its value-bearing diagnostics. */
+[[nodiscard]] SIMPLEX_INTRINSIC_TOOLS_API std::function<bool(const nlohmann::json&)>
+    compile_argument_validator(const ToolDeclaration& declaration);
 
 /**
  * load_tool_declaration(), with the failure REPORTED instead of thrown: the

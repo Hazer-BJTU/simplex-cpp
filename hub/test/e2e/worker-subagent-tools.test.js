@@ -1,21 +1,43 @@
 /** Drive the actual intrinsic tools through deterministic Chat Completions calls. */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { it } from 'node:test';
 import { startE2eHub, e2eSkip } from '../helpers/e2e.js';
 import { until } from '../helpers/worker.js';
-import { sessionDir } from '../../src/launch/config-render.ts';
+import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
 
-it('the real worker forks, sends, receives, continues, compacts and stops through its intrinsic tools',
+for (const mode of ['native', 'declared']) it(`the real worker forks, sends, receives, continues, compacts and stops through ${mode} tools`,
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const ctx = await startE2eHub();
         t.after(() => ctx.hub.stop());
-        const parent = ctx.hub.registry.create('intrinsic-subagent-parent',
-            { provider: 'mock', model: 'mock-text' });
+        const spec = { provider: 'mock', model: 'mock-text' };
+        const parent = ctx.hub.registry.create('intrinsic-subagent-parent', spec);
+        const paths = [];
+        ctx.hub.toolHttp.server.on('upgrade', request => paths.push(request.url.split('?')[0]));
+        if (mode === 'declared') {
+            const { document } = renderSessionConfig({ config: ctx.config, sessionId: parent.id, rawSpec: spec,
+                endpoints: ctx.hub.supervisor.endpointsFor(parent.id, parent.token),
+                mock: { baseUrl: ctx.hub.mock.baseUrl } });
+            const tool = (name, route, keys) => ({
+                name, route, description: 'Exercise ' + name,
+                argument_schema: { type: 'object', additionalProperties: false,
+                    properties: Object.fromEntries(keys.map(key => [key, { type: 'string', description: key }])) },
+            });
+            document.hub_remote_call.tools = [
+                tool('subagent_fork', 'subagent/clean-fork', []),
+                tool('subagent_send', 'subagent/send', ['subagent_id', 'operation', 'request']),
+                tool('subagent_receive', 'subagent/receive', ['subagent_id']),
+            ];
+            const path = workerConfigPath(ctx.config, parent.id);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, JSON.stringify(document));
+        }
         const marker = 'delegate-via-real-intrinsic-tools';
         let phase = 'fork';
         let childId;
         let childRequest;
+        let failedSends = 0;
         let sequence = 0;
         const calls = [];
         const responses = [];
@@ -98,9 +120,29 @@ it('the real worker forks, sends, receives, continues, compacts and stops throug
                     }
                     assert.match(text, /response \(\d+ bytes\):/);
                     assert.ok(text.includes(`[[response_request_id]]: ${childRequest}\n`));
+                    if (mode === 'declared') {
+                        // Fail after the Hub records dispatch intent. A fresh
+                        // RPC could duplicate work if the peer got the first one.
+                        const connection = record.session.connection;
+                        const send = connection.sendPayload;
+                        connection.sendPayload = () => {
+                            connection.sendPayload = send;
+                            ++failedSends;
+                            throw new Error('injected child transport failure');
+                        };
+                        phase = 'uncertain';
+                        return invoke('subagent_send', { subagent_id: childId, operation: 'continue' });
+                    }
                     phase = 'stopping';
                     return invoke('subagent_send', { subagent_id: childId, operation: 'stop' });
                 }
+                case 'uncertain':
+                    assert.match(text, /delivery_unknown/);
+                    assert.match(text, /delivery is uncertain/i);
+                    assert.match(text, /inspect child status before sending again/i);
+                    assert.doesNotMatch(text, /Hub rejected|injected child transport failure|inspect receive instead/);
+                    phase = 'stopping';
+                    return invoke('subagent_send', { subagent_id: childId, operation: 'stop' });
                 case 'stopping':
                     assert.match(text, /\[\[operation_id\]\]:/);
                     assert.match(text, /\[\[state\]\]: stopping/);
@@ -115,13 +157,18 @@ it('the real worker forks, sends, receives, continues, compacts and stops throug
         await until(() => parent.workerCapabilities?.names.includes('session-history'), { timeout: 10000 });
         parent.connection.sendPayload({ type: 'payload', data: {
             operation: 'message', request_id: 'delegate-request',
+            ...(mode === 'declared' ? { options: { confirmation: { mode: 'approve' } } } : {}),
             content: [{ type: 'text', modality: 'text', raw: marker }],
         } });
         await until(() => phase === 'complete' && !parent.activeRunId, { timeout: 40000 });
         assert.equal(ctx.hub.mock.failures.length, 0);
+        assert.ok(paths.length > 0 && paths.every(path => path.includes('/declared/') === (mode === 'declared')));
         assert.equal(calls.filter(call => call.name === 'subagent_fork').length, 1);
-        assert.deepEqual(calls.filter(call => call.name === 'subagent_send')
-            .map(call => call.args.operation), ['message', 'continue', 'compact', 'stop']);
+        const operations = mode === 'declared' ? ['message', 'continue', 'compact', 'continue', 'stop']
+            : ['message', 'continue', 'compact', 'stop'];
+        assert.equal(failedSends, mode === 'declared' ? 1 : 0);
+        assert.deepEqual(calls.filter(call => call.name === 'subagent_send').map(call => call.args.operation), operations);
+        assert.equal(paths.filter(path => path.endsWith('/subagent/send')).length, operations.length);
         assert.ok(responses.some(text => text.includes('[[truncated]]: false')));
         assert.ok(responses.every(text => !/\[\[(?:cursor|next|requests_truncated|answer_source)\]\]/.test(text)));
         assert.ok(responses.some(text => text.includes('offline child answer 🌻')));

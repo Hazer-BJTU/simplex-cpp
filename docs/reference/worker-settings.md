@@ -111,9 +111,53 @@ hub_remote_call:
 - `hub_remote_call.endpoint` enables remote requests when the toolset is
   selected. `timeout_ms` defaults to 120000. `question_timeout_ms` defaults
   to 300000 and accepts 60000–1800000 ms.
+- `hub_remote_call.tools` is the ordered list of tools to register for this
+  process. Omit it to keep all five builtins or use `[]` to disable them all.
+  Each entry is either a single `builtin` name or an inline declaration.
+  Restart the worker after edits. Older workers may ignore this setting.
 - `ptc.executable` and optional string list `ptc.arguments` select the interpreter
   and modules. This requires enabled persistence, an explicit directory and
   the `ptc` toolset. [PTC configuration](../plugins/ptc.md)
+
+### Declare a Hub tool at startup
+
+For example, in a Hub worker template the following selection keeps native
+operator questions and subagent exports and adds a session lookup.
+
+```yaml
+hub_remote_call:
+  endpoint: '{{hub.tools_endpoint}}'
+  tools:
+    - builtin: ask_user
+    - builtin: subagent_receive
+    - name: inspect_session
+      description: Read this session's ID, kind and connection status.
+      route: session/info
+      argument_schema:
+        type: object
+        additionalProperties: false
+        properties: {}
+```
+
+The worker validates the list locally without contacting the Hub. Invalid
+declarations and duplicate names fail startup. Inline tools run serially and
+follow the existing confirmation policy. The worker settles schema defaults
+before requesting approval. The Hub checks the active run, permissions and
+arguments independently on each call. An unsupported route returns
+`not_implemented`. Use the native `subagent_receive` for an approved file
+export on the worker host.
+
+For inline tools, use integers from `-9007199254740991` through
+`9007199254740991` so the worker, operator panel and Hub agree on the value.
+Declare larger IDs as strings. This limit includes defaults, enums, bounds
+and nested arguments. String lengths and patterns operate on Unicode code
+points. Use portable ECMAScript patterns. For example, write `^[oO][kK]$`
+to match any capitalization of “ok”. The loader rejects inline flags such
+as `(?i)^ok$` before registering the tool. In `^.$`, the dot matches a single
+code point such as `好` or `🐈` and excludes only LF, CR, U+2028 and U+2029.
+Use `[.]` or `\.` to match a literal dot.
+
+[Available routes and result formats](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/tools/intrinsic/toolsets/hub_remote_call/README.md#choose-tools-at-startup)
 
 ## Connections and queues
 

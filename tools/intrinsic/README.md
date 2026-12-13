@@ -108,9 +108,20 @@ enum, an array without `items` are all refusals — and so is any keyword the
 loader does not know, by name. A declaration that would reach a model as a
 contract nothing here could check fails at load time instead.
 
-`minLength` and `maxLength` count Unicode code points, including supplementary-plane
-characters, rather than UTF-8 bytes or displayed glyphs. Explicit tool argument
-and transport byte budgets remain separate constraints.
+`minLength`, `maxLength` and `pattern` operate on Unicode code points, including
+supplementary-plane characters. The same matcher checks defaults, enum members
+and live arguments. Combining sequences can span multiple code points. Explicit
+tool argument and transport byte budgets remain separate constraints.
+
+Use the portable ECMAScript subset for `pattern`. It supports literals, ranges
+such as `[一-龥]`, anchors, alternation, greedy and lazy quantifiers, capturing
+and noncapturing groups, and positive and negative lookahead. Use `\uXXXX`
+or a surrogate pair for escaped Unicode characters. Use `\.` or `[.]` for a
+literal dot. The wildcard `.` matches one code point except LF, CR, U+2028
+and U+2029. Both YAML and inline declarations reject unsupported constructs
+such as inline flags (`(?i)`), atomic groups, backreferences, possessive
+quantifiers and POSIX character classes at startup. Providers receive the
+original pattern.
 
 What the loader does **not** read is as much a part of the design as what it
 does: an `InvokeType`/`InvokeSecurity` pair may be written in the file for the
@@ -263,7 +274,8 @@ and the shared async runtime.
 
 ## Optional hub remote calls
 
-[`hub_remote_call`](toolsets/hub_remote_call/README.md) is a host-injected set with
-plan, ask_user, subagent fork/send/receive tools and an abstract request-tool base. Core loads it only when the optional
-`hub_remote_call` configuration is present. It owns endpoint/deadline settings,
-registers separate plan/questions/subagents capability groups and their skill, and opens no connection during construction.
+[`hub_remote_call`](toolsets/hub_remote_call/README.md) binds a fixed set of
+native adapters and inline declarations from `hub_remote_call.tools` at startup.
+Omitting the list keeps plan, ask_user and subagent fork/send/receive.
+The shared client connects only when invoked. Generic bindings validate and
+settle calls before approval and decode ordered records or one native Content part.

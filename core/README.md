@@ -341,8 +341,10 @@ The compact instruction is loaded from
 
 `hub_remote_call.endpoint`, optional `timeout_ms` (default `120000`) and optional
 `question_timeout_ms` (default `300000`) enable an intrinsic
-`HubRemoteCallToolSet` with the `plan`, `ask_user` and subagent tools. `construct_runtime()` copies these settings
-into the set before registering it. Omission leaves it unloaded. The set registers those tools and their skill without opening a startup connection.
+`HubRemoteCallToolSet` with the `plan`, `ask_user` and subagent tools by default.
+An explicit `hub_remote_call.tools` list selects the native and inline tools
+in order. `construct_runtime()` builds them once before refreshing the prompt.
+Omitting the mapping leaves the set unloaded. No startup connection is opened.
 See the [package guide](../tools/intrinsic/toolsets/hub_remote_call/README.md) for
 the request base and [wire protocol](../docs/core/worker-protocol.md#remote-tool-requests).
 

@@ -1,29 +1,11 @@
 #pragma once
-#include "tools/intrinsic/hub_remote_call/export.hpp"
-
-#include <functional>
-#include <chrono>
-#include <optional>
-
+#include "tools/intrinsic/hub_remote_call/client.hpp"
 #include "tools/intrinsic/tool_base.hpp"
-#include "intercom/cancellable_exchange.hpp"
 
 namespace tools::intrinsic {
 
-/** Trusted identity snapshot, copied at invocation time by the application. */
-struct HubRemoteCallRunContext {
-    std::string worker_id;
-    std::string session_id;
-    std::string run_id;
-    /// Only operator waits opt into cancellation. Other remote tools settle normally.
-    std::stop_token stop{};
-};
-using HubRemoteCallIdentity = HubRemoteCallRunContext;
-using HubRemoteCallIdentityProvider = std::function<HubRemoteCallIdentity()>;
-
-
 /**
- * Abstract base for future YAML-declared hub request tools. It owns an immutable
+ * Base for the native Hub adapters. It owns an immutable
  * endpoint and deadline; it borrows no Application or AgentInputState. Each call
  * creates its own connection and correlation ID, so requests share no mutable
  * transport state. The owning tool must remain alive until its request completes.
@@ -36,7 +18,7 @@ class SIMPLEX_HUB_REMOTE_CALL_TOOLS_API HubRemoteCallToolBase : public DeclaredT
 public:
     ~HubRemoteCallToolBase() override;
 
-    /// Keep the base abstract: only a future concrete operation may be registered.
+    /// Keep the base abstract: only a concrete operation may be registered.
     boost::asio::awaitable<model_io::Content> invoke(
         const model_io::InvokeQuery& query) override = 0;
 
@@ -84,8 +66,7 @@ protected:
         std::stop_token stop = {}) const;
 
 private:
-    const endpoint::ResolvedEndpoint endpoint_;
-    const std::chrono::milliseconds timeout_;
+    const HubRemoteCallClient client_;
 };
 
 } // namespace tools::intrinsic

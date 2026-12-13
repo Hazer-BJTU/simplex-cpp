@@ -2,7 +2,7 @@
 import type { Conversation } from './conversation.ts';
 
 /** Keep a valid UTF-8 prefix within the model-facing preview allowance. */
-function clip(text: string, allowance: number): string {
+export function clip(text: string, allowance: number): string {
     const bytes = Buffer.from(text);
     let end = Math.min(bytes.length, allowance);
     while (end > 0 && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;

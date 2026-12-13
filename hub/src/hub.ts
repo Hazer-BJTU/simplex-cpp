@@ -28,6 +28,7 @@ import type { Session } from './state/registry.ts';
 import { isSubagentId, isValidSessionId } from './state/session-id.ts';
 import { TranscriptStore } from './state/transcript.ts';
 import { createWorkerToolRoute } from './worker/tools.ts';
+import { toolRoutes } from './worker/tool-routes.ts';
 import type { WorkerEndpoints } from './launch/invocation.ts';
 import { createWorkerConfirmationRoute } from './worker/confirmation.ts';
 import type { PendingConfirmation } from './worker/confirmation.ts';
@@ -276,10 +277,8 @@ export function createHub({
         removed: id => panel?.broadcast({ type: 'session_removed', session: id }),
     });
     const family = subagents;
-    const handlers = new Map(['subagent/clean-fork', 'subagent/receive', 'subagent/send']
-        .map(route => [route, family.dispatch.bind(family)] as const));
-    const toolRequests = createWorkerToolRoute({ registry, config, log, plans, questions, handlers,
-        onPlanChanged: session => safely('plan update', () => panel?.broadcastPlan(session)),
+    const handlers = toolRoutes(plans, session => safely('plan update', () => panel?.broadcastPlan(session)), family);
+    const toolRequests = createWorkerToolRoute({ registry, config, log, questions, handlers,
         onQuestionsChanged: session => safely('question update', () => {
             panel?.broadcastQuestions(session);
             // Non-subscribed panels still need the sidebar count.

@@ -62,6 +62,9 @@ struct Configuration {
     std::chrono::milliseconds confirmation_timeout{120000};
     /** Optional base URL for one-shot remote tool requests, including the plan tool. */
     std::optional<endpoint::ResolvedEndpoint> hub_remote_call;
+    /** Absent selects the bundled tools. An explicit array is the complete
+     * ordered selection. The toolset owns per-entry validation at startup. */
+    std::optional<nlohmann::json> hub_remote_call_tools;
     /** Total request deadline for remote tool clients; retries are not implicit. */
     std::chrono::milliseconds hub_remote_call_timeout{120000};
     /** Operator reply budget for ask_user; the hub enforces its own ceiling. */
