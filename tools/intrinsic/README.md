@@ -109,8 +109,11 @@ loader does not know, by name. A declaration that would reach a model as a
 contract nothing here could check fails at load time instead.
 
 `minLength` and `maxLength` count Unicode code points, including supplementary-plane
-characters, rather than UTF-8 bytes or displayed glyphs. Explicit tool argument
-and transport byte budgets remain separate constraints.
+characters. The loader checks defaults and enum members with the same Unicode
+`pattern` matcher used by compiled argument validators. For example, `^.$`
+matches `a`, `好` and `🐈` individually. Combining sequences can span multiple
+code points. Explicit tool argument and transport byte budgets remain separate
+constraints.
 
 What the loader does **not** read is as much a part of the design as what it
 does: an `InvokeType`/`InvokeSecurity` pair may be written in the file for the

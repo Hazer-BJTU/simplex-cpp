@@ -13,6 +13,21 @@ export type ToolRoute = {
     queue?: 'plan';
 };
 
+/** Apply the worker's numeric boundary even to other clients. JSON.parse
+ * can round large integers, including those inside opaque provider options. */
+function checkNumbers(args: Record<string, unknown>): void {
+    const pending: unknown[] = [args];
+    while (pending.length) {
+        const value = pending.pop();
+        if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+            throw new ToolFailure('invalid_arguments', 'send integers outside the safe range as strings');
+        }
+        if (value !== null && typeof value === 'object') {
+            for (const item of Object.values(value)) pending.push(item);
+        }
+    }
+}
+
 function sessionInfo({ request, caller }: ToolContext): RemoteResult {
     if (Object.keys(request.arguments).length) {
         throw new ToolFailure('invalid_arguments', 'session/info takes no arguments');
@@ -40,7 +55,13 @@ export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
     function declare(route: string, execute: Handler<RemoteResult>, queue?: 'plan'): void {
         const key = 'declared/' + route;
         if (routes.has(key)) throw new Error('duplicate declared tool route');
-        routes.set(key, { execute, ...(queue ? { queue } : {}) });
+        routes.set(key, {
+            ...(queue ? { queue } : {}),
+            execute(context) {
+                checkNumbers(context.request.arguments);
+                return execute(context);
+            },
+        });
     }
     declare('session/info', sessionInfo);
     declare('plan', context => declaredPlan(context, plans, changed), 'plan');

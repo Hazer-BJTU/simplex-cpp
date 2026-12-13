@@ -62,6 +62,7 @@
 # and the async runtime shared.
 # =============================================================================
 add_library(tools_intrinsic SHARED
+    src/schema_pattern.cpp
     src/skill_declaration.cpp
     src/tool_base.cpp
     src/tool_declaration.cpp

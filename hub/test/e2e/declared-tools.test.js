@@ -1,10 +1,10 @@
 /** Exercise startup configuration, real approvals and the one-shot tool transport. */
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { it } from 'node:test';
 import { stringify } from 'yaml';
-import { renderSessionConfig, workerConfigPath } from '../../src/launch/config-render.ts';
+import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
 import { e2eSkip, startE2eHub } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 
@@ -92,4 +92,87 @@ it('binds declared tools before the first run, settles before approval and only 
         await run('after-restart');
         assert.deepEqual(requests.at(-1).tools ?? [], []);
         assert.equal(paths.length, 3);
+    });
+
+it('keeps declared numbers lossless from settlement through approval and the Hub handler',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const ctx = await startE2eHub();
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            rmSync(ctx.config.dataDir, { recursive: true, force: true });
+        });
+        const spec = { provider: 'mock', model: 'mock-auto' };
+        const session = ctx.hub.registry.create('declared-values', spec);
+        const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
+            endpoints: ctx.hub.supervisor.endpointsFor(session.id, session.token),
+            mock: { baseUrl: ctx.hub.mock.baseUrl } });
+        document.tools = { intrinsic: ['hub_remote_call'] };
+        document.hub_remote_call.tools = [{
+            name: 'review_values', description: 'Test the argument boundary.', route: 'subagent/receive',
+            argument_schema: { type: 'object', properties: {
+                n: { type: 'integer', description: 'Number.' },
+                bounded: { type: 'integer', description: 'Count.', maximum: 10 },
+                choice: { type: 'integer', description: 'Choice.', enum: [-1, 2] },
+                letter: { type: 'string', description: 'Symbol.', pattern: '^.$', minLength: 1, maxLength: 1 },
+                nested: { type: 'object', description: 'Nested.', properties: {
+                    offset: { type: 'integer', description: 'Offset.', default: Number.MIN_SAFE_INTEGER },
+                } },
+            } },
+        }];
+        const path = workerConfigPath(ctx.config, session.id);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, stringify(document));
+        const upgrades = [], received = [];
+        ctx.hub.toolHttp.server.on('upgrade', () => upgrades.push(true));
+        // Observe the arguments *after* the real Hub decoder and live-run authorization.
+        ctx.hub.subagents.declared = async context => {
+            received.push(context.request.arguments);
+            return { content: { type: 'text', modality: 'text', raw: 'accepted' } };
+        };
+        let args;
+        ctx.hub.mock.scenarioDelta = (_scenario, body) => body.messages.at(-1).role === 'tool'
+            ? { text: 'done' }
+            : { toolCall: { index: 0, id: 'call-' + ctx.hub.mock.requests.length, type: 'function',
+                function: { name: 'review_values', arguments: args } } };
+        const started = await ctx.hub.supervisor.start(session);
+        assert.equal(started.ok, true, started.error);
+        await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        let sequence = 0;
+        async function run(raw, expected) {
+            args = raw; // Keep unsafe decimal literals intact in the model's argument string.
+            const id = 'request-' + ++sequence;
+            const from = panel.messages.length;
+            const finished = m => m.envelope?.event === 'run_finished' && m.envelope.request_id === id;
+            panel.send({ type: 'input', session: session.id, request_id: id,
+                content: [{ type: 'text', modality: 'text', raw: id }] });
+            const first = await panel.waitFor(m => finished(m) || (m.type === 'confirmation' && m.open
+                && panel.messages.indexOf(m) >= from), { timeout: 10000 });
+            if (expected) {
+                assert.deepEqual(first.confirmation?.call.arguments, expected);
+                panel.send({ type: 'confirmation', session: session.id,
+                    confirmation_id: first.confirmation.confirmation_id, decision: 'approved' });
+            } else {
+                assert.ok(finished(first), 'invalid call prompted for approval: ' + raw);
+            }
+            assert.equal((await panel.waitFor(finished, { timeout: 10000 })).envelope.data.status, 'completed');
+            const state = JSON.parse(readFileSync(join(sessionDir(ctx.config, session.id), 'state/state.json'), 'utf8'));
+            const [item] = state.turns.at(-1).agent_loop_step.flatMap(step => step.invoke_returns ?? []);
+            if (expected) assert.deepEqual(item.invoke_return.query.arguments, expected);
+            else assert.equal(item.invoke_return.extras.error.stage, 'argument_parse');
+        }
+        for (const raw of ['{"n":9007199254740993}', '{"bounded":9223372036854775808}',
+            '{"choice":18446744073709551615}', '{"nested":{"offset":-9007199254740992}}', '{"letter":"好🐈"}']) {
+            await run(raw);
+        }
+        assert.equal(upgrades.length, 0);
+        assert.deepEqual(received, []);
+        const expected = { n: Number.MAX_SAFE_INTEGER, bounded: 10, choice: -1, letter: '🐈',
+            nested: { offset: Number.MIN_SAFE_INTEGER } };
+        await run('{"n":9007199254740991,"bounded":10,"choice":-1,"letter":"🐈","nested":{}}', expected);
+        assert.equal(upgrades.length, 1);
+        assert.deepEqual(received, [expected]);
     });

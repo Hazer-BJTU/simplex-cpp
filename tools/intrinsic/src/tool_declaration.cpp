@@ -1,5 +1,6 @@
 #include "tools/intrinsic/tool_declaration.hpp"
 
+#include "schema_pattern.hpp"
 #include "textformat/path.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -7,7 +8,7 @@
 #include <format>
 #include <initializer_list>
 #include <memory>
-#include <regex>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 
@@ -152,7 +153,7 @@ struct ValueClauses {
     const json* maximum = nullptr;        ///< `maximum`, when stated
     const json* min_length = nullptr;     ///< `minLength`, when stated
     const json* max_length = nullptr;
-    const json* pattern = nullptr;
+    detail::SchemaPattern pattern;
     const json* min_items = nullptr;
 
     /// Nothing stated about the values, so any value of the declared kind is a
@@ -161,7 +162,7 @@ struct ValueClauses {
     {
         return allowed_values == nullptr && minimum == nullptr && maximum == nullptr
                && min_length == nullptr && max_length == nullptr
-               && pattern == nullptr && min_items == nullptr;
+               && !pattern && min_items == nullptr;
     }
 };
 
@@ -226,9 +227,7 @@ void check_value_against_clauses(const json& value, std::string_view kind,
             fail(file, path, "value exceeds maxLength");
         }
     }
-    if (clauses.pattern != nullptr
-        && !std::regex_search(value.get_ref<const std::string&>(),
-            std::regex(clauses.pattern->get<std::string>()))) {
+    if (clauses.pattern && !clauses.pattern(value.get_ref<const std::string&>())) {
         fail(file, path, "value does not match pattern");
     }
     if (clauses.min_items != nullptr && value.size() < clauses.min_items->get<std::size_t>()) {
@@ -325,11 +324,10 @@ void check_value_against_clauses(const json& value, std::string_view kind,
             fail(file, path + "/pattern", "pattern must be a string on a string property");
         }
         try {
-            (void)std::regex(pattern->get<std::string>());
-        } catch (const std::regex_error&) {
+            clauses.pattern = detail::compile_pattern(pattern->get_ref<const std::string&>());
+        } catch (const std::exception&) {
             fail(file, path + "/pattern", "invalid ECMAScript regular expression");
         }
-        clauses.pattern = &*pattern;
     }
 
     if (clauses.allowed_values != nullptr) {
@@ -729,7 +727,11 @@ json require_argument_schema(const json& document, const std::filesystem::path& 
     // validator's optional default patch is irrelevant to the advertised schema.
     static const nlohmann::json_schema::json_validator draft7(
         nlohmann::json_schema::draft7_schema_builtin, nullptr,
-        nlohmann::json_schema::default_string_format_check);
+        [](const std::string& format, const std::string& value) {
+            // check_clauses already compiled every pattern as Unicode. The
+            // default regex format checker would re-parse UTF-8 byte ranges.
+            if (format != "regex") nlohmann::json_schema::default_string_format_check(format, value);
+        });
     try {
         (void)draft7.validate(*schema);
     } catch (const std::invalid_argument& error) {
@@ -786,10 +788,40 @@ ToolDeclaration parse_tool_declaration(const json& document, const std::filesyst
     return declaration;
 }
 
+namespace {
+using Patterns = std::unordered_map<std::string, detail::SchemaPattern>;
+
+// The pinned validator applies pattern to bytes. Use its format callback in
+// a private schema copy so nested properties and anyOf branches retain their
+// normal validation scope. The public vocabulary does not include format.
+void bind_patterns(json& schema, Patterns& patterns)
+{
+    if (auto item = schema.find("pattern"); item != schema.end()) {
+        const auto source = item->get<std::string>();
+        if (!patterns.contains(source)) patterns.emplace(source, detail::compile_pattern(source));
+        schema.erase(item);
+        schema["format"] = source;
+    }
+    if (auto properties = schema.find("properties"); properties != schema.end()) {
+        for (auto& property : *properties) bind_patterns(property, patterns);
+    }
+    if (auto items = schema.find("items"); items != schema.end()) bind_patterns(*items, patterns);
+    if (auto branches = schema.find("anyOf"); branches != schema.end()) {
+        for (auto& branch : *branches) bind_patterns(branch, patterns);
+    }
+}
+} // namespace
+
 std::function<bool(const json&)> compile_argument_validator(const ToolDeclaration& declaration)
 {
+    auto schema = declaration.argument_schema;
+    Patterns patterns;
+    bind_patterns(schema, patterns);
     auto validator = std::make_shared<const nlohmann::json_schema::json_validator>(
-        declaration.argument_schema);
+        std::move(schema), nullptr,
+        [patterns = std::move(patterns)](const std::string& name, const std::string& text) {
+            if (!patterns.at(name)(text)) throw std::invalid_argument("value does not match pattern");
+        });
     return [validator = std::move(validator)](const json& arguments) {
         nlohmann::json_schema::basic_error_handler errors;
         (void)validator->validate(arguments, errors);

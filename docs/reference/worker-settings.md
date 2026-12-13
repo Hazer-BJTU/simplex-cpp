@@ -146,6 +146,14 @@ before requesting approval. The Hub checks the active run, permissions and
 arguments independently on each call. An unsupported route returns
 `not_implemented`. Use the native `subagent_receive` for an approved file
 export on the worker host.
+
+For inline tools, use integers from `-9007199254740991` through
+`9007199254740991` so the worker, operator panel and Hub agree on the value.
+Declare larger IDs as strings. This limit includes defaults, enums, bounds
+and nested arguments. String lengths and patterns operate on Unicode code
+points. In a pattern such as `^.$`, a single non-line-break character like
+`好` or `🐈` matches at startup and at invocation.
+
 [Available routes and result formats](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/tools/intrinsic/toolsets/hub_remote_call/README.md#choose-tools-at-startup)
 
 ## Connections and queues

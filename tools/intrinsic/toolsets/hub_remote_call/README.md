@@ -57,6 +57,15 @@ settled arguments before approval. Explicit null values are never defaulted.
 All generic tools use SerialWrite and RequireConfirm. Each invocation uses
 fresh host identities and follows the worker's current confirmation policy.
 
+Declared tools use the JavaScript safe integer range
+(`-9007199254740991` through `9007199254740991`, inclusive). This keeps the
+call record, operator confirmation and Hub handler input consistent. The
+worker checks bounds, enum members and defaults at startup and checks every
+settled argument before approval, including nested arrays and open objects.
+Declare larger identifiers as strings and send their decimal digits in quotes.
+The Hub also rejects out-of-range numbers on declared routes. String patterns
+and length constraints both operate on Unicode code points.
+
 The bundled Hub implements these declared routes. It authorizes each request
 against the current worker and run and independently validates its arguments.
 

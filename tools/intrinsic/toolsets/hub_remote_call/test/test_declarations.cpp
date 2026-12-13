@@ -130,4 +130,125 @@ BOOST_AUTO_TEST_CASE(declared_anyof_checks_the_final_argument_object)
     query.arguments.erase("items");
     BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
 }
+
+BOOST_AUTO_TEST_CASE(declared_integers_are_lossless_before_approval_including_opaque_values)
+{
+    auto entry = sample();
+    auto& properties = entry["argument_schema"]["properties"];
+    properties["count"] = {{"type","integer"}, {"description","Unconstrained count."}};
+    properties["choice"] = {{"type","integer"}, {"description","Choice."}, {"enum", {-1, 2}}};
+    properties["opaque"] = {{"type","object"}, {"description","Provider options."}};
+    auto& nested = properties["items"]["items"]["properties"];
+    nested["offset"] = {{"type","integer"}, {"description","Position."}, {"default", -9007199254740991LL}};
+    auto set = configured(Json::array({entry}));
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    query.arguments = Json::parse(R"({"key":"a","count":9007199254740991,"choice":-1,"items":[{}]})");
+    BOOST_REQUIRE(set.prepare(query));
+    BOOST_TEST(query.arguments.at("count") == 9007199254740991LL);
+    BOOST_TEST(query.arguments.at("items").at(0).at("offset") == -9007199254740991LL);
+    for (const char* value : {
+        R"({"count":9007199254740992})", R"({"count":-9007199254740992})",
+        R"({"count":9007199254740993})", R"({"count":18446744073709551615})",
+        R"({"choice":18446744073709551615})", R"({"choice":3})",
+        R"({"items":[{},{"offset":-9007199254740993}]})",
+        R"({"opaque":{"nested":[{"value":9007199254740993}]}})",
+        R"({"opaque":{"nested":[18446744073709551616]}})"
+    }) {
+        BOOST_TEST_CONTEXT(value) {
+            query.arguments = Json::parse(value);
+            query.arguments["key"] = "a";
+            BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+        }
+    }
+    properties["count"]["maximum"] = 10;
+    auto bounded = configured(Json::array({entry}));
+    for (const char* value : {"11", "9223372036854775808", "18446744073709551615"}) {
+        query.arguments = {{"key","a"}, {"count", Json::parse(value)}};
+        BOOST_CHECK_THROW((void)bounded.prepare(query), tools::InvokeException);
+    }
+    for (const char* keyword : {"minimum", "maximum", "default", "enum"}) {
+        auto invalid = entry;
+        auto& offset = invalid["argument_schema"]["properties"]["items"]["items"]["properties"]["offset"];
+        offset.erase("default");
+        offset[keyword] = Json::parse(std::string_view(keyword) == "enum"
+            ? "[9007199254740993]" : "9007199254740993");
+        BOOST_CHECK_THROW(configured(Json::array({invalid})), std::exception);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(declared_patterns_use_unicode_scalars_at_startup_and_during_calls)
+{
+    auto entry = sample();
+    auto& schema = entry["argument_schema"];
+    schema.erase("required");
+    auto& key = schema["properties"]["key"];
+    key["maxLength"] = 1;
+    key["pattern"] = "^.$";
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    auto set = configured(Json::array({entry}));
+    for (const std::string value : {"a", "好", "🐈"}) {
+        BOOST_TEST_CONTEXT(value) {
+            query.arguments = {{"key", value}};
+            BOOST_CHECK_NO_THROW((void)set.prepare(query));
+            key["enum"] = {value};
+            key["default"] = value;
+            auto with_default = configured(Json::array({entry}));
+            query.arguments = Json::object();
+            BOOST_REQUIRE(with_default.prepare(query));
+            BOOST_TEST(query.arguments.at("key") == value);
+        }
+    }
+    key.erase("enum");
+    key["default"] = "🐈a";
+    key.erase("maxLength");
+    BOOST_CHECK_THROW(configured(Json::array({entry})), std::exception);
+    key.erase("default");
+    key["enum"] = {"好","🐈a"};
+    BOOST_CHECK_THROW(configured(Json::array({entry})), std::exception);
+    key.erase("enum");
+    key["pattern"] = "^[好🐈]$";
+    key["default"] = "🐈";
+    auto literals = configured(Json::array({entry}));
+    for (const char* invalid : {"a", "好🐈", "猫", "🐕"}) {
+        query.arguments = {{"key",invalid}};
+        BOOST_CHECK_THROW((void)literals.prepare(query), tools::InvokeException);
+    }
+    query.arguments = {{"key","好"}};
+    BOOST_REQUIRE(literals.prepare(query));
+}
+
+BOOST_AUTO_TEST_CASE(unicode_patterns_keep_branch_scope_and_the_advertised_schema)
+{
+    auto entry = sample();
+    auto& schema = entry["argument_schema"];
+    schema.erase("required");
+    schema["additionalProperties"] = false;
+    schema["anyOf"] = Json::parse(R"([
+        {"required":["key"],"properties":{"key":{"pattern":"^[一-龥]$"}}},
+        {"required":["key","items"],"properties":{"key":{"pattern":"^\\uD83D\\uDC08$"}}}
+    ])");
+    schema["properties"]["items"]["items"]["properties"]["pattern"] = {
+        {"type","string"}, {"description","Literal symbol and digit."},
+        {"pattern",R"(^.\d$)"}, {"default","好5"}
+    };
+    auto set = configured(Json::array({entry}));
+    BOOST_TEST(set.get_tools().at(0).argument_schema == schema);
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    query.arguments = {{"key","好"}};
+    BOOST_REQUIRE(set.prepare(query));
+    query.arguments["key"] = "🐈";
+    BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+    query.arguments["items"] = Json::array({Json::object()});
+    BOOST_REQUIRE(set.prepare(query));
+    BOOST_TEST(query.arguments.at("items").at(0).at("pattern") == "好5");
+    query.arguments["items"][0]["pattern"] = "🐈1";
+    BOOST_REQUIRE(set.prepare(query));
+    query.arguments["items"][0]["pattern"] = "🐈a";
+    BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+    query.arguments["key"] = "好";
+    BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+}
 } // namespace

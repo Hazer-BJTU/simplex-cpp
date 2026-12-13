@@ -79,6 +79,13 @@ it('keeps local export, internal cursors and child payload construction out of g
         assert.equal((await call('send', { subagent_id: 'other', operation: 'message', ...args })).error.code,
             'invalid_arguments');
     }
+    const withNumber = n => call('send', { operation: 'continue', subagent_id: 'other',
+        options: { model: { nested: [n] } } });
+    // A safe number reaches the direct-child ownership check. An unsafe one
+    // fails at the common declared handler boundary before dispatch.
+    assert.equal((await withNumber(Number.MAX_SAFE_INTEGER)).error.code, 'unauthorized');
+    assert.equal((await withNumber(Number.MAX_SAFE_INTEGER + 1)).error.code, 'invalid_arguments');
+    assert.equal((await withNumber(Number.MIN_SAFE_INTEGER - 1)).error.code, 'invalid_arguments');
     // Conversion to a text part still has to fit the child RPC budget.
     const args = { subagent_id: 'other', operation: 'message', request: '' };
     args.request = 'x'.repeat(65536 - Buffer.byteLength(JSON.stringify(args)));

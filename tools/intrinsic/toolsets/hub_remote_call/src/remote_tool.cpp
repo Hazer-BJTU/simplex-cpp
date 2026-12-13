@@ -1,6 +1,8 @@
 #include "remote_tool.hpp"
 
 #include <boost/asio/this_coro.hpp>
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 #include "tools/intrinsic/hub_remote_call/result.hpp"
@@ -9,6 +11,26 @@
 namespace tools::intrinsic::hub_remote_call {
 namespace {
 using Json = nlohmann::json;
+
+// The validator narrows unsigned integers to int64_t. Both the confirmation
+// panel and the Hub decode numbers as JS Number. Check the complete tree,
+// including opaque objects and arrays, before either conversion can lose data.
+bool safe_numbers(const Json& value)
+{
+    constexpr std::int64_t limit = 9007199254740991LL;
+    if (value.is_number_unsigned()) return value.get<std::uint64_t>() <= std::uint64_t(limit);
+    if (value.is_number_integer()) {
+        const auto number = value.get<std::int64_t>();
+        return number >= -limit && number <= limit;
+    }
+    if (value.is_number_float()) {
+        // An integer literal outside the JSON library's 64-bit range can
+        // arrive here as a double, including inside an open object.
+        const auto number = value.get<double>();
+        return number >= -limit && number <= limit;
+    }
+    return !value.is_structured() || std::all_of(value.begin(), value.end(), safe_numbers);
+}
 
 // Settle once before approval. Never replace an explicit null or create an
 // optional parent object. Bound expansion of defaults in arrays of objects.
@@ -60,6 +82,9 @@ GenericRemoteTool::GenericRemoteTool(const Json& entry, const std::string& sourc
         || !entry.contains("route") || !entry.at("route").is_string()) {
         throw std::invalid_argument(source + " requires exactly name, description, argument_schema and route");
     }
+    if (!safe_numbers(entry.at("argument_schema"))) {
+        throw std::invalid_argument(source + ".argument_schema integers must be in the JavaScript safe integer range");
+    }
     auto declaration = parse_tool_declaration(entry, source);
     const auto& name = declaration.name;
     if (name != entry.at("name").get_ref<const std::string&>() || name.size() > 64
@@ -90,12 +115,17 @@ void GenericRemoteTool::ensure_arguments(model_io::InvokeQuery& query) const
         const auto bytes = settled.dump().size();
         if (bytes <= limit) {
             auto remaining = limit - bytes;
-            if (settle(settled, _details.argument_schema, remaining)
-                && settled.dump().size() <= limit && valid_(settled)) {
+            if (!settle(settled, _details.argument_schema, remaining))
+                bad_argument("arguments do not match the declared types or exceed the request budget");
+            if (!safe_numbers(settled))
+                bad_argument("integers must be in -9007199254740991..9007199254740991, use strings for larger IDs");
+            if (settled.dump().size() <= limit && valid_(settled)) {
                 query.arguments = std::move(settled);
                 return;
             }
         }
+    } catch (const InvokeException&) {
+        throw;
     } catch (const std::exception&) {
         // Keep validator and JSON diagnostics, including input values, private.
     }
