@@ -1,0 +1,95 @@
+/** Exercise startup configuration, real approvals and the one-shot tool transport. */
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { it } from 'node:test';
+import { stringify } from 'yaml';
+import { renderSessionConfig, workerConfigPath } from '../../src/launch/config-render.ts';
+import { e2eSkip, startE2eHub } from '../helpers/e2e.js';
+import { connectWorker, until } from '../helpers/worker.js';
+
+it('binds declared tools before the first run, settles before approval and only refreshes on restart',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const ctx = await startE2eHub();
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            rmSync(ctx.config.dataDir, { recursive: true, force: true });
+        });
+        const spec = { provider: 'mock', model: 'mock-auto' };
+        const session = ctx.hub.registry.create('declarations', spec);
+        const path = workerConfigPath(ctx.config, session.id);
+        const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
+            endpoints: ctx.hub.supervisor.endpointsFor(session.id, session.token),
+            mock: { baseUrl: ctx.hub.mock.baseUrl } });
+        const empty = { type: 'object', properties: {}, additionalProperties: false };
+        document.tools = { intrinsic: ['hub_remote_call'] };
+        document.hub_remote_call.tools = [
+            { name: 'inspect_session', description: 'Read session info.', route: 'session/info', argument_schema: empty },
+            { builtin: 'plan' },
+            { name: 'inspect_plan', description: 'Read the current plan.', route: 'plan',
+                argument_schema: { ...empty, properties: {
+                    operation: { type: 'string', description: 'Read the plan.', enum: ['read'], default: 'read' },
+                } } },
+            { name: 'future_tool', description: 'Call a future capability.', route: 'future/tool', argument_schema: empty },
+        ];
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, stringify(document));
+
+        const paths = [], requests = [];
+        ctx.hub.toolHttp.server.on('upgrade', request => paths.push(request.url.split('?')[0]));
+        let next;
+        ctx.hub.mock.scenarioDelta = (_scenario, body) => {
+            requests.push(body);
+            if (!next || body.messages.at(-1).role === 'tool') return { text: 'done' };
+            return { toolCall: { index: 0, id: 'call-' + requests.length, type: 'function',
+                function: { name: next, arguments: '{}' } } };
+        };
+        const start = async () => {
+            const started = await ctx.hub.supervisor.start(session);
+            assert.equal(started.ok, true, started.error);
+            await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+        };
+        await start();
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        assert.deepEqual(paths, []);
+        const run = async (request, name, decision = 'approved') => {
+            next = name;
+            const seen = panel.messages.length;
+            panel.send({ type: 'input', session: session.id, request_id: request,
+                content: [{ type: 'text', modality: 'text', raw: request }] });
+            if (name) {
+                const { confirmation } = await panel.waitFor((m) => m.type === 'confirmation' && m.open
+                    && panel.messages.indexOf(m) >= seen, { timeout: 10000, label: 'tool approval' });
+                assert.equal(confirmation.call.name, name);
+                assert.deepEqual(confirmation.call.arguments, name === 'inspect_plan' ? { operation: 'read' } : {});
+                panel.send({ type: 'confirmation', session: session.id,
+                    confirmation_id: confirmation.confirmation_id, decision });
+            }
+            const { envelope } = await panel.waitFor(m => m.envelope?.event === 'run_finished'
+                && m.envelope.request_id === request, { timeout: 15000 });
+            assert.equal(envelope.data.status, 'completed');
+            return requests.at(-1).messages.at(-1).content;
+        };
+        assert.match(await run('inspect', 'inspect_session'), /\[\[session_id\]\]: declarations/);
+        const offered = (requests[0].tools ?? []).map(tool => tool.function.name);
+        assert.deepEqual(offered, ['inspect_session', 'plan', 'inspect_plan', 'future_tool']);
+        assert.doesNotMatch(JSON.stringify(requests[0]), /session\/info|future\/tool|subagent_fork/);
+
+        // An edited startup document cannot change the live registry, even on the next run.
+        document.hub_remote_call.tools = [];
+        writeFileSync(path, stringify(document));
+        await run('no', 'inspect_session', 'denied');
+        assert.deepEqual(paths, ['/agent/declarations/tools/declared/session/info']);
+        assert.match(await run('plan', 'inspect_plan'), /\[\[revision\]\]: 0/);
+        assert.match(await run('unsupported', 'future_tool'), /not_implemented/);
+        assert.deepEqual(paths, ['/agent/declarations/tools/declared/session/info',
+            '/agent/declarations/tools/declared/plan', '/agent/declarations/tools/declared/future/tool']);
+        assert.equal((await ctx.hub.supervisor.stop(session)).ok, true);
+        await start();
+        await run('after-restart');
+        assert.deepEqual(requests.at(-1).tools ?? [], []);
+        assert.equal(paths.length, 3);
+    });
