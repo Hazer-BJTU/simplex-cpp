@@ -56,6 +56,7 @@ for (const required of [
         .map(name => `package/dist/src/install/${name}.js`),
     'package/dist/schemas/local.jsonc',
     'package/dist/schemas/worker.yaml',
+    'package/dist/schemas/computer-use.yaml',
     'package/dist/schemas/skills/code-review.yaml',
     'package/dist/schemas/skills/markdown.yaml',
     'package/dist/web/dist/index.html',

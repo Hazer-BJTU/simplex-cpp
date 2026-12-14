@@ -113,8 +113,9 @@ hub_remote_call:
   to 300000 and accepts 60000–1800000 ms.
 - `hub_remote_call.tools` is the ordered list of tools to register for this
   process. Omit it to keep all five builtins or use `[]` to disable them all.
-  Each entry is either a single `builtin` name or an inline declaration.
-  Restart the worker after edits. Older workers may ignore this setting.
+  The worker accepts a single `builtin` name or an inline declaration per
+  entry. Hub profiles also support [bundled tool files](#declare-a-hub-tool-at-startup).
+  Restart a standalone worker after edits. Older workers may ignore this setting.
 - `ptc.executable` and optional string list `ptc.arguments` select the interpreter
   and modules. This requires enabled persistence, an explicit directory and
   the `ptc` toolset. [PTC configuration](../plugins/ptc.md)
@@ -178,8 +179,27 @@ Windows scripts still require confirmation. PowerShell 7 supports `&&` and
 
 ### Declare a Hub tool at startup
 
-For desktop access see the [complete computer use YAML](../deployment/computer-use.md#save-the-worker-yaml)
+In the Hub's **Configurations** editor, add `- schema_file: computer-use.yaml`
+under `hub_remote_call.tools` to insert `computer_observe` and `computer_act`
+at that position. Keep any builtins or inline declarations you need. Desktop
+permissions and the vision model are configured separately. See the
+[complete computer use profile](../deployment/computer-use.md#save-the-worker-yaml)
 and [first-run catalogue check](../deployment/computer-use.md#verify-the-first-run).
+
+The Hub checks references when saving a profile and expands them when
+creating the session snapshot. Changes to the profile or installed files
+leave existing snapshots unchanged. A standalone worker needs the full
+declarations inline.
+
+- Give `schema_file` as the only key in its entry. Paths are relative to
+  the Hub's `dist/schemas/` in the npm package or `hub/schemas/` in source.
+  Use a literal `.yaml` or `.yml` path with `/` between directories.
+  Absolute paths, parent traversal and symbolic links are rejected.
+- A file must contain a nonempty list of complete inline declarations,
+  each with `name`, `description`, `route` and `argument_schema`. Files cannot
+  contain builtins, nested imports, YAML anchors, aliases or explicit tags.
+  Names must be unique across the expanded list.
+- Each file and the expanded worker configuration must fit within 1 MiB.
 
 For example, in a Hub worker template the following selection keeps native
 operator questions and subagent exports and adds a session lookup.

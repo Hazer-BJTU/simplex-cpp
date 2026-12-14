@@ -140,8 +140,7 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         const yaml = block('yaml');
         store.validate('worker', yaml);
         const worker = parse(yaml);
-        assert.deepEqual(worker.hub_remote_call.tools.slice(5),
-            parse(readFileSync(new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8')));
+        assert.deepEqual(worker.hub_remote_call.tools.slice(5), [{ schema_file: 'computer-use.yaml' }]);
         // Keep the documented roles, declarations, endpoints and SQLite policy.
         // Only provider connections are redirected to the offline model.
         for (const provider of Object.values(worker.providers)) {
@@ -154,6 +153,9 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         store.save('launch', 'observe', JSON.stringify(launch), null);
         const session = ctx.hub.registry.create('desktop', {});
         snapshotConfigs(store, session.id, { launchConfig: 'observe', workerConfig: 'observe' });
+        const snapshot = parse(readFileSync(workerConfigPath(ctx.config, session.id), 'utf8'));
+        const desktop = parse(readFileSync(new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
+        assert.deepEqual(snapshot.hub_remote_call.tools, [...worker.hub_remote_call.tools.slice(0, 5), ...desktop]);
 
         const { png, events } = installTestScreen(t, root);
         const driver = [], vision = [];
@@ -187,6 +189,7 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         await run('ready');
         const names = driver[0].tools.map(tool => tool.function.name);
         for (const name of ['computer_observe', 'computer_act', 'modality_assist']) assert.ok(names.includes(name));
+        assert.doesNotMatch(JSON.stringify(driver[0].tools), /schema_file|computer-use\.yaml/);
         const script = join(root, 'check-desktop.mjs');
         writeFileSync(script, block('js'));
         const { stdout } = await promisify(execFile)(process.execPath, [script, session.id],

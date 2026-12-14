@@ -35,6 +35,71 @@ import { snapshotConfigs, sessionLaunch, launchEndpoints } from '../src/configur
 import { prepareSessionConfig } from '../src/launch/config-file.ts';
 import { parseDocument } from 'yaml';
 
+test('Hub expands bundled tool files in order only in the managed and local session snapshots', t => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'simplex-tool-files-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const config = { ...defaultConfig(), dataDir };
+    const store = new ConfigurationStore(config);
+    const desktop = parseDocument(readFileSync(new URL('../schemas/computer-use.yaml', import.meta.url), 'utf8')).toJS();
+    const custom = { name: 'info', route: 'session/info', description: 'Inspect this session.',
+        argument_schema: { type: 'object', properties: {}, additionalProperties: false } };
+    const source = store.read('worker', 'default').text + '\n# Operator note\nopaque_id: 9007199254740993\nhub_remote_call:\n'
+        + '  endpoint: "{{hub.tools_endpoint}}"\n  tools:\n    - builtin: plan\n'
+        + '    - schema_file: computer-use.yaml\n    - ' + JSON.stringify(custom) + '\n';
+    const saved = store.save('worker', 'desktop', source, null);
+    store.save('launch', 'legacy', JSON.stringify({ launcher: { kind: 'command', command: ['custom-worker', '{config}'] } }), null);
+    for (const launchConfig of ['local', 'docker', 'legacy']) {
+        snapshotConfigs(store, launchConfig, { launchConfig, workerConfig: 'desktop' });
+        const file = join(dataDir, 'sessions', launchConfig, 'config/config.yaml');
+        const text = readFileSync(file, 'utf8');
+        assert.match(text, /# Operator note/);
+        assert.match(text, /opaque_id: 9007199254740993/);
+        assert.doesNotMatch(text, /schema_file|computer-use\.yaml/);
+        const worker = parseDocument(text).toJS();
+        assert.deepEqual(worker.hub_remote_call.tools, [{ builtin: 'plan' }, ...desktop, custom]);
+        assert.equal(worker.hub_remote_call.endpoint, '{{hub.tools_endpoint}}');
+        if (launchConfig === 'legacy') assert.equal(worker.persistence.directory, join(dataDir, 'sessions', launchConfig));
+    }
+    assert.deepEqual(store.read('worker', 'desktop'), saved);
+    assert.equal(saved.text, source);
+    store.remove('worker', 'desktop', saved.revision);
+    const endpoints = { events: 'ws://localhost/events', confirm: 'ws://localhost/confirm', tools: 'ws://localhost/tools' };
+    const rendered = prepareSessionConfig({ config, sessionId: 'legacy', rawSpec: {}, endpoints });
+    assert.deepEqual(rendered.document.hub_remote_call.tools, [{ builtin: 'plan' }, ...desktop, custom]);
+    assert.equal(rendered.document.hub_remote_call.endpoint, endpoints.tools);
+});
+
+test('worker validation and snapshot replacement reject invalid tool imports before publication', t => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'simplex-tool-files-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const store = new ConfigurationStore({ ...defaultConfig(), dataDir });
+    const original = store.read('worker', 'default').text;
+    const selection = { launchConfig: 'local', workerConfig: 'default' };
+    const file = join(dataDir, 'sessions/demo/config/config.yaml');
+    snapshotConfigs(store, 'demo', selection);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    const ref = { schema_file: 'computer-use.yaml' };
+    const source = tools => original + '\nhub_remote_call:\n  endpoint: "{{hub.tools_endpoint}}"\n  tools: '
+        + JSON.stringify(tools) + '\n';
+    for (const tools of [ref, [ref, ref], [{ builtin: 'computer_act' }, ref],
+        [ref, { name: 'computer_observe', description: 'Duplicate', route: 'other', argument_schema: { type: 'object' } }],
+        [{ ...ref, builtin: 'plan' }], [{ ...ref, name: 'override' }], [{ schema_file: null }],
+        ...['', 'missing.yaml', 'worker.yaml', '../schemas/computer-use.yaml', '/absolute.yaml',
+            'C:/local.yaml', '..\\file.yaml', 'https://example.com/remote.yaml'].map(schema_file => [{ schema_file }])]) {
+        assert.throws(() => store.validate('worker', source(tools)),
+            error => error.status === 400 && error.message.includes('hub_remote_call.tools'));
+    }
+    assert.throws(() => store.save('worker', 'bad', source([ref, ref]), null), /duplicates/);
+    assert.ok(!store.list('worker').includes('bad'));
+    const large = source([ref]);
+    assert.throws(() => store.validate('worker', large + '#'.padEnd(1024 * 1024 - Buffer.byteLength(large), 'x')),
+        { status: 413 });
+    // A host editor can change a saved file after validation.
+    writeFileSync(store.path('worker', 'default'), source([{ schema_file: 'missing.yaml' }]));
+    assert.throws(() => snapshotConfigs(store, 'demo', selection, true), /schema_file/);
+    assert.equal(readFileSync(file, 'utf8'), original);
+});
+
 test('Docker template targets an existing managed container and snapshots it independently', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'simplex-config-'));
     try {
