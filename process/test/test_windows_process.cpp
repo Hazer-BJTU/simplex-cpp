@@ -221,6 +221,8 @@ BOOST_FIXTURE_TEST_CASE(pwsh_preserves_native_quotes_and_empty_arguments, Scratc
     const auto shell = test_shell();
     auto s = spec("inspect");
     s.executable = shell.executable;
+    // Allow the same cold-start window as the other PowerShell tests.
+    s.initial_wait_timeout_milliseconds = 10000;
     s.arguments = shell.arguments_for(R"(& '.\probe app.exe' inspect 'a"b' '' 'two words' 2>$null
 exit $LASTEXITCODE)");
     const auto result = process_test::run_scenario(s);

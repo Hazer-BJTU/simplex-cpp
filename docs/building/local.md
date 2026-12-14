@@ -76,10 +76,13 @@ $env:SIMPLEX_E2E_REQUIRED = '1'
 npm.cmd --prefix hub ci
 npm.cmd --prefix hub run typecheck
 npm.cmd --prefix hub run build
-node --test --test-concurrency=1 hub/test/e2e/local-managed-lifecycle.test.js hub/test/e2e/windows-powershell.test.js
+node --test hub/test/e2e/local-managed-lifecycle.test.js
+python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release --hub-worker $env:SIMPLEX_WORKER_BIN
 ```
 
-The test uses loopback services and temporary managed allocations. For a
+The tests use loopback services and temporary managed allocations. The last
+command runs the native matrix and supplies its verified 7.3.0 ZIP to the
+Hub test before removing the temporary installation. For a
 deployment, provision a private Hub data directory and select the
 [local launch profile](../reference/launch-profiles.md#local-worker).
 

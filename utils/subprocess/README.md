@@ -50,16 +50,18 @@ directory. The process tool calls `resolve_windows_shell()` once at startup.
 It can select that system engine or stable x64 PowerShell 7.x from 7.3 onward.
 The resolver checks the Program Files known folder and uses
 `GetPackagesByPackageFamily` and `GetPackagePathByFullName` for the current
-user's `Microsoft.PowerShell_8wekyb3d8bbwe` MSIX package. An explicit path
-skips both lookups. It checks PE architecture, version resources and adjacent
-runtime files without executing candidates or searching PATH. These checks
-establish compatibility only. Operators must trust the installation directory.
+user's `Microsoft.PowerShell_8wekyb3d8bbwe` MSIX package. The resolver checks
+PE architecture, version resources and adjacent runtime files without
+executing candidates or searching PATH. These checks establish compatibility
+only. Operators must trust the installation directory.
 
 MSIX activation can put the shell and its children outside the worker's
 Windows Job. The resolver excludes packages if `IsProcessInJob` indicates
-membership or fails. It also checks the resolved executable directory for
-`AppxManifest.xml` so an explicit path or link into an MSIX installation
-cannot accidentally opt out of supervision.
+membership or fails. An explicit path skips candidate discovery. Inside a Job,
+the resolver still compares the executable's physical directory with the
+registered package locations, including when the path traverses a link.
+Some portable ZIPs contain `AppxManifest.xml` too. The manifest alone does
+not establish a package registration.
 
 Both engines share the same script transport. `arguments_for()` uses
 `-NoLogo -NoProfile -NonInteractive

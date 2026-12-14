@@ -45,14 +45,16 @@ and reopening. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
 
 The manual baseline also runs
-`python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release`.
+`python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release --hub-worker <staged-worker>`.
 It repeats the Release process tests with Windows PowerShell 5.1 and portable
-x64 PowerShell 7.6.11 and 7.7.1. It verifies the official ZIPs against pinned
+x64 PowerShell 7.3.0, 7.6.11 and 7.7.1. It verifies the official ZIPs against pinned
 SHA-256 digests and extracts them to temporary directories. Use
-`--archive-dir <directory>` with both original ZIPs for an offline run.
-The normal CTest run exercises the host's packaged `auto` policy. A staged
-Hub/worker test checks the engine reported to the model, startup-only settings,
-native arguments on pwsh, and rejection of invalid configuration.
+`--archive-dir <directory>` with all three original ZIPs for an offline run.
+The Hub test runs while the 7.3.0 directory still exists. It verifies that
+a supervised worker accepts the ZIP with its bundled `AppxManifest.xml`,
+keeps executing 7.3.0 after a configuration edit, and selects 5.1 on restart.
+It also checks native arguments and the actual tool error sent to the model.
+Omit `--hub-worker` for the native matrix alone.
 
 The same manual job stages Release in a path containing spaces, installs the
 locked Hub dependencies on Node 24, typechecks and builds the panel, then runs

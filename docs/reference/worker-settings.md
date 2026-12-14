@@ -154,6 +154,9 @@ can run outside that job. A worker in any Windows Job excludes MSIX, even
 when given the package's real executable path. With only MSIX installed,
 `auto` uses 5.1 and `pwsh` leaves `run_command` unavailable. Install the x64
 MSI in the standard location or configure a trusted ZIP installation as above.
+Some official ZIPs, including 7.3.0, contain `AppxManifest.xml`. Leave the
+extracted files intact. The worker checks the Windows package registration
+and the actual installation directory to identify MSIX.
 
 A standalone worker outside a Job can use MSIX. The `pwsh.exe` reported by
 `Get-Command` under `%LOCALAPPDATA%\Microsoft\WindowsApps` can be an app
@@ -165,7 +168,9 @@ The startup log records the selected version and source. The tool description
 gives the model the version. Calls cannot change this selection. A missing
 required engine or invalid configuration leaves `run_command` unavailable
 and logs a configuration error. The worker never retries a script with
-another shell after a launch or command failure.
+another shell after a launch or command failure. The full launch diagnostic
+stays in the worker log. The model receives the error stage and available
+system error details without the configured executable path.
 
 Windows scripts still require confirmation. PowerShell 7 supports `&&` and
 `||`. Use `spawn_process` for literal native arguments, especially with

@@ -12,34 +12,42 @@ namespace {
 using namespace win;
 namespace fs = std::filesystem;
 
+using PackageDirectories = std::vector<fs::path>;
+
 // Store execution aliases are reparse points. Resolve the stable Microsoft
 // package registered for this worker's user to its real versioned directory.
-void add_packages(std::vector<PwshCandidate>& candidates) {
+std::optional<PackageDirectories> registered_packages() {
     constexpr auto family = L"Microsoft.PowerShell_8wekyb3d8bbwe";
     UINT32 count = 0, length = 0;
-    if (GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr) != ERROR_INSUFFICIENT_BUFFER)
-        return;
+    const auto status = GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr);
+    if (status == ERROR_SUCCESS && count == 0) return PackageDirectories{};
+    if (status != ERROR_INSUFFICIENT_BUFFER) return std::nullopt;
     std::vector<PWSTR> names(count);
     std::vector<wchar_t> buffer(length);
     if (GetPackagesByPackageFamily(family, &count, names.data(), &length, buffer.data()) != ERROR_SUCCESS)
-        return;
+        return std::nullopt;
+    PackageDirectories result;
     for (UINT32 index = 0; index < count; ++index) {
         UINT32 size = 0;
-        if (GetPackagePathByFullName(names[index], &size, nullptr) != ERROR_INSUFFICIENT_BUFFER) continue;
+        if (GetPackagePathByFullName(names[index], &size, nullptr) != ERROR_INSUFFICIENT_BUFFER)
+            return std::nullopt;
         std::vector<wchar_t> directory(size);
-        if (GetPackagePathByFullName(names[index], &size, directory.data()) == ERROR_SUCCESS)
-            candidates.push_back({fs::path(directory.data()) / L"pwsh.exe", Source::Package});
+        if (GetPackagePathByFullName(names[index], &size, directory.data()) != ERROR_SUCCESS)
+            return std::nullopt;
+        result.emplace_back(directory.data());
     }
+    return result;
 }
 
-std::vector<PwshCandidate> discover() {
+std::vector<PwshCandidate> discover(const PackageDirectories& packages) {
     std::vector<PwshCandidate> candidates;
     PWSTR directory = nullptr;
     const auto status = SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DONT_VERIFY, nullptr, &directory);
     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> storage(directory, CoTaskMemFree);
     if (SUCCEEDED(status))
         candidates.push_back({fs::path(directory) / L"PowerShell/7/pwsh.exe", Source::ProgramFiles});
-    add_packages(candidates);
+    for (const auto& root : packages)
+        candidates.push_back({root / L"pwsh.exe", Source::Package});
     return candidates;
 }
 
@@ -60,7 +68,7 @@ bool amd64_executable(const fs::path& path) {
         && (file.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) && !(file.Characteristics & IMAGE_FILE_DLL);
 }
 
-std::optional<PwshInstallation> inspect(const fs::path& path) {
+std::optional<PwshInstallation> inspect(const fs::path& path, const PackageDirectories& packages) {
     std::error_code ec;
     if (!path.is_absolute() || _wcsicmp(path.filename().c_str(), L"pwsh.exe") != 0
         || !fs::is_regular_file(path, ec) || !amd64_executable(path)) return {};
@@ -90,13 +98,18 @@ std::optional<PwshInstallation> inspect(const fs::path& path) {
         return {static_cast<const wchar_t*>(value), length - 1};
     };
     if (field(L"ProductName") != L"PowerShell" || !supported_pwsh(version, field(L"ProductVersion"))) return {};
-    // An explicit path or the Program Files directory may link to the
-    // package. Inspect the physical executable's directory in both cases.
-    const auto physical = fs::canonical(path, ec);
-    if (ec) return {};
-    const bool packaged = fs::exists(physical.parent_path() / L"AppxManifest.xml", ec);
-    if (ec) return {};
-    return PwshInstallation{version, packaged};
+    // Official 7.3 ZIPs also contain AppxManifest.xml. Only the Windows
+    // registration identifies an MSIX install. Resolve links to the EXE
+    // before comparing directory identities, including for explicit paths.
+    if (!packages.empty()) {
+        const auto physical = fs::canonical(path, ec);
+        if (ec) return {};
+        for (const auto& root : packages) {
+            if (fs::equivalent(physical.parent_path(), root, ec)) return PwshInstallation{version, true};
+            if (ec) return {};
+        }
+    }
+    return PwshInstallation{version, false};
 }
 
 } // namespace
@@ -104,7 +117,22 @@ std::optional<PwshInstallation> inspect(const fs::path& path) {
 WindowsShell resolve_windows_shell(WindowsShellMode mode, std::string_view executable) {
     BOOL member = FALSE;
     const bool in_job = !IsProcessInJob(GetCurrentProcess(), nullptr, &member) || member;
-    auto selected = win::select_shell(mode, fs::path(win::wide(executable)), in_job, discover, inspect);
+    // Share the same registrations between discovery and the Job check.
+    // A failed lookup is different from a successful, empty result.
+    PackageDirectories packages;
+    if (mode != WindowsShellMode::PowerShell && (in_job || executable.empty())) {
+        if (auto registered = registered_packages()) {
+            packages = std::move(*registered);
+        } else if (in_job) {
+            if (mode == WindowsShellMode::Pwsh)
+                throw std::invalid_argument("cannot verify PowerShell package registration for Windows Job supervision");
+            mode = WindowsShellMode::PowerShell;
+        }
+    }
+    const PackageDirectories none;
+    auto selected = win::select_shell(mode, fs::path(win::wide(executable)), in_job,
+        [&] { return discover(packages); },
+        [&](const fs::path& path) { return inspect(path, in_job ? packages : none); });
     std::error_code ec;
     if (selected.source == WindowsShell::Source::System
         && !fs::is_regular_file(fs::path(win::wide(selected.invocation.executable)), ec))
