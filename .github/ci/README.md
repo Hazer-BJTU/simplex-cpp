@@ -58,7 +58,10 @@ Omit `--hub-worker` for the native matrix alone.
 
 The same manual job stages Release in a path containing spaces, installs the
 locked Hub dependencies on Node 24, typechecks and builds the panel, then runs
-the local launcher and supervisor suites. The required offline Hub/worker
+the local launcher and supervisor suites. The computer use tests run real
+helper processes with simulated displays and input. They check that Windows
+DPI awareness applies to the helper without changing the Hub environment.
+The required offline Hub/worker
 tests create a managed session through the API, approve a real process tool,
 and verify its SQLite snapshot, restored model conversation and removal. They
 also exercise startup failure, oversized management requests, retrying removal,

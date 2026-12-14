@@ -25,11 +25,25 @@ const failures: Record<string, string> = {
     capture_failed: 'the desktop helper could not capture a screenshot',
 };
 
+function helperEnvironment(): NodeJS.ProcessEnv {
+    if (process.platform !== 'win32') return process.env;
+    // Without DPI awareness, Windows can report scaled display bounds while
+    // RobotJS captures physical pixels. Set the layer before Node starts so
+    // capture and pointer input use the same coordinates in every helper.
+    const env = { ...process.env };
+    const key = Object.keys(env).find(name => name.toUpperCase() === '__COMPAT_LAYER') ?? '__COMPAT_LAYER';
+    const layers = (env[key] ?? '').split(/\s+/)
+        .filter(layer => layer && !/^(DPIUNAWARE|GDIDPISCALING|HIGHDPIAWARE)$/i.test(layer));
+    env[key] = [...layers, 'HIGHDPIAWARE'].join(' ');
+    return env;
+}
+
 export function robotDesktop(dataDir: string): Desktop {
     const helper = new URL(import.meta.url.endsWith('.ts') ? './helper.ts' : './helper.js', import.meta.url);
     const dependencies = join(dataDir, 'computer-use', 'node_modules');
     return (job, signal, validate, dispatched) => new Promise<Capture>((resolve, reject) => {
         const child = fork(helper, [dependencies], {
+            env: helperEnvironment(),
             execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
         let sent = false;

@@ -1113,6 +1113,9 @@ permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries and
 outputs are active. A single active output is unambiguous. The helper refuses
 unverified layouts, panning and non-identity output transforms.
 The helper needs the RobotJS prebuild for that platform. Wayland is unsupported.
+On Windows the Hub starts each desktop helper with `HIGHDPIAWARE` so capture
+and pointer input agree on a scaled display. Use the returned PNG coordinates
+directly, including for crops. The v1.5.0 Hub predates this fix.
 Verify display scaling, keyboard layout and input permissions on a test
 window first. The desktop may change focus after a screenshot. Avoid entering
 secrets since tool arguments and analysis text can appear in history.

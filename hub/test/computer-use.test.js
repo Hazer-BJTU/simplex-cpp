@@ -357,6 +357,35 @@ function installNativeFixture(t, root, width, height, methods) {
     return { events, release, layout, captures };
 }
 
+it('sets DPI awareness only for Windows desktop helpers', async t => {
+    const previous = process.env.__COMPAT_LAYER;
+    t.after(() => {
+        if (previous === undefined) delete process.env.__COMPAT_LAYER;
+        else process.env.__COMPAT_LAYER = previous;
+    });
+    delete process.env.__COMPAT_LAYER;
+    // Each observation and input starts a fresh helper. Record the environment
+    // inside its RobotJS fixture, before the first display query.
+    const { observe, act, events } = nativeFixture(t, 4, 4, [
+        'getScreenCapturePermission() {',
+        '    log((process.env.__COMPAT_LAYER ?? "").toUpperCase() + "\\n");',
+        '    return true;',
+        '},',
+    ].join('\n'));
+    const frame = await observe();
+    const win = process.platform === 'win32';
+    assert.equal(readFileSync(events, 'utf8'), win ? 'HIGHDPIAWARE\n' : '\n');
+    assert.equal(process.env.__COMPAT_LAYER, undefined);
+
+    const inherited = 'DisableDXMaximizedWindowedMode DPIUnaware';
+    process.env.__COMPAT_LAYER = inherited;
+    const result = await act(frame.frame_id, { action: 'move', x: 3, y: 3 });
+    assert.equal(result.input_dispatched, true);
+    const expected = win ? 'DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE' : inherited.toUpperCase();
+    assert.deepEqual(readFileSync(events, 'utf8').split('\n').slice(1), [expected, '3,3']);
+    assert.equal(process.env.__COMPAT_LAYER, inherited);
+});
+
 for (const cancel of ['run', 'disconnect', 'deadline']) it('lets a started key finish on ' + cancel, async t => {
     const { observe, act, finish, client, events, release } = nativeFixture(t, 4, 4, [
         'typeString(text) { log("down:"+text);',

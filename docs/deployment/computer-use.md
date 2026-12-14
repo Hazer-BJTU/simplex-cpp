@@ -41,7 +41,9 @@ with keyboard access can operate applications with your desktop privileges.
   In folder security settings verify that the Hub account can create and
   delete files, the intended reader can traverse and read them, and unrelated
   accounts have no inherited access. Test in an ordinary window. Elevated
-  windows and the secure desktop can reject input.
+  windows and the secure desktop can reject input. The Hub requests DPI
+  awareness for each desktop helper at launch. Keep Windows display scaling
+  as configured and use coordinates from the returned PNG directly.
 - **macOS** — Grant the app launching the Hub screen recording permission
   under Privacy & Security. Grant Accessibility when enabling input. Restart
   the app if prompted. The worker can run on a separate supported target.
@@ -218,8 +220,10 @@ does not verify the catalogue.
    additional approval. Stop if the returned word is incorrect.
 2. **Mouse.** Change only `computerUse.permissions.mouse` to `true`,
    restart the Hub and reconnect the session. Ask the model to observe
-   again, locate a harmless target using the original image pixels and
-   move the pointer there. Check the proposed coordinates before approving.
+   again and check that the image includes the bottom-right corner of the
+   primary display. Locate a harmless target away from the top-left corner
+   and move the pointer there using the PNG's own pixels. Check the proposed
+   coordinates before approving. Stop if the pointer misses the target.
    Only then try one click in the test window and inspect the new frame.
 3. **Keyboard.** Enable `computerUse.permissions.keyboard` separately,
    restart the Hub and focus an empty test editor. Ask for a fresh
