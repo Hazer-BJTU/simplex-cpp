@@ -183,6 +183,7 @@ hub_remote_call:
 ![Create a session with desktop observation enabled and both input devices off](./assets/desktop-session.png)
 
 For an existing session, stop the worker and wait for it to disconnect.
+Wait for process cleanup or launch recovery to finish as well.
 Open **More actions → Computer Use**, make the same selections and choose
 **Save changes**. Start the worker again. Permission changes take effect
 without a Hub restart and leave the worker configuration intact.

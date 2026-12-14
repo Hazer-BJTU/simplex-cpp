@@ -49,7 +49,8 @@ Disabled Hubs, older versions and headless sessions omit this status.
 
 - Send a launch and worker selection or `{"session":"desk"}` to
   `POST /api/configurations/computer-use` to check the library pair or
-  saved session snapshot. Optional `observationBlocked`, `inputBlocked`
+  saved session snapshot. Once bound, the allocation record supplies
+  the worker configuration and target. Optional `observationBlocked`, `inputBlocked`
   and `warning` strings describe missing requirements. Checks inspect
   configuration only. The Hub repeats them when granting access.
 - `POST /api/sessions` and WebSocket `create_session` accept a top-level
@@ -59,8 +60,9 @@ Disabled Hubs, older versions and headless sessions omit this status.
 - To replace the grant, stop and disconnect the worker. Send the current
   `revision` and the complete `computerUse` object to
   `PUT /api/sessions/:id/computer-use`. Send all three flags as `false` to
-  revoke. The response contains the updated `session`. A busy session or
-  stale revision returns 409. Refresh and review before retrying.
+  revoke. The response contains the updated `session`. A busy session,
+  pending process cleanup, unconfirmed managed launch or stale revision
+  returns 409. Wait for cleanup or recovery, then refresh before retrying.
 
 The grant belongs to this ordinary session. It survives a Hub restart,
 requires no worker configuration change and ends with the session.

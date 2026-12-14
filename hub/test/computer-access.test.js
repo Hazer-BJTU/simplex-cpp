@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { ConfigurationStore } from '../src/configurations/store.ts';
+import { ConfigurationStore, launchDocument, workerSnapshot } from '../src/configurations/store.ts';
+import { snapshotConfigs } from '../src/configurations/session.ts';
+import { bindManagedSession, completeManagedDispatch, managedRecordPath, markManagedDispatch } from '../src/launch/managed-sessions.ts';
+import { workerDirectory } from '../src/computer/screenshots.ts';
 import { defaultConfig, validateConfig } from '../src/config.ts';
 import { HubState } from '../src/state/persist.ts';
 import { startTestHub } from './helpers/hub.js';
@@ -146,15 +149,130 @@ test('only declared routes can be granted and revocation works with an unreadabl
 });
 
 test('a failed state write cannot publish a new grant or acknowledge a revocation', async t => {
-    const { ctx, api } = await fixture(t);
+    const { ctx, api, dataDir } = await fixture(t);
     const fail = () => t.mock.method(HubState.prototype, 'save', () => false, { times: 1 });
     fail();
     await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 500);
     assert.equal(ctx.hub.registry.get('desk'), undefined);
+    assert.equal(existsSync(join(dataDir, 'sessions/desk/config')), false);
     const created = await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 201);
     const revision = created.session.computer_use.revision;
     fail();
     await api(access, 'PUT', { revision, computerUse: off }, 500);
     assert.deepEqual((await api(sessions + '/desk')).session.computer_use, created.session.computer_use);
     await api(access, 'PUT', { revision, computerUse: off });
+});
+
+test('failed creation restores an existing snapshot and its original selection on a selector-free retry', async t => {
+    const { store, dataDir, api, restart } = await fixture(t);
+    const original = { launchConfig: 'docker', workerConfig: 'default' };
+    snapshotConfigs(store, 'desk', original);
+    const read = () => ['launch.jsonc', 'config.yaml', 'source.json'].map(name =>
+        readFileSync(join(dataDir, 'sessions/desk/config', name), 'utf8'));
+    const before = read();
+    t.mock.method(HubState.prototype, 'save', () => false, { times: 1 });
+    await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 500);
+    assert.deepEqual(read(), before);
+    await api(sessions, 'POST', { session: 'desk' }, 201);
+    await restart();
+    const { session } = await api(sessions + '/desk');
+    assert.deepEqual(session.spec, original);
+    assert.deepEqual(session.computer_use.access, off);
+});
+
+function bind(ctx, store, launch, worker) {
+    const policy = launchDocument(store.read('launch', launch).text, ctx.config).management;
+    return bindManagedSession(ctx.config, 'desk', policy, workerSnapshot(store.read('worker', worker).text));
+}
+
+for (const [launch, worker, blocker] of [['local', 'default', /computer_observe/], ['docker', 'desktop', /screenshotDirectory/]]) {
+    test(`desktop checks use the bound ${launch} target and ${worker} configuration over the local snapshot`, async t => {
+        const { api, store, ctx } = await fixture(t);
+        const { session } = await api(sessions, 'POST', { session: 'desk', spec }, 201);
+        bind(ctx, store, launch, worker);
+        try {
+            assert.match((await api(check, 'POST', { session: 'desk' })).observationBlocked, blocker);
+            if (launch === 'docker') {
+                assert.throws(() => workerDirectory(ctx.config, 'desk'), { code: 'screenshot_directory_unavailable' });
+            }
+            await api(access, 'PUT', { revision: session.computer_use.revision, computerUse: mouse }, 400);
+            assert.deepEqual((await api(sessions + '/desk')).session.computer_use, session.computer_use);
+        } finally {
+            // No worker was launched. Shutdown must not probe a synthetic target.
+            ctx.hub.registry.remove('desk');
+        }
+    });
+}
+
+test('a damaged binding cannot fall back to local declarations and still allows full revocation', async t => {
+    const { api, ctx } = await fixture(t);
+    const { session } = await api(sessions, 'POST', { session: 'desk', spec, computerUse: observe }, 201);
+    const revision = session.computer_use.revision;
+    writeFileSync(managedRecordPath(ctx.config, 'desk'), 'invalid');
+    try {
+        assert.ok((await api(check, 'POST', { session: 'desk' })).observationBlocked);
+        await api(access, 'PUT', { revision, computerUse: mouse }, 400);
+        const revoked = await api(access, 'PUT', { revision, computerUse: off });
+        assert.deepEqual(revoked.session.computer_use.access, off);
+    } finally { ctx.hub.registry.remove('desk'); }
+});
+
+test('pending root Job cleanup and unreconciled managed dispatch each fence grant edits', async t => {
+    const { api, store, ctx, dataDir } = await fixture(t);
+    const { session } = await api(sessions, 'POST', { session: 'desk', spec, computerUse: observe }, 201);
+    const edit = { revision: session.computer_use.revision, computerUse: mouse };
+    const current = ctx.hub.registry.require('desk');
+    const saved = () => readFileSync(join(dataDir, 'hub.json'), 'utf8');
+    const before = saved();
+    current.process = { state: 'exited', windowsJob: 'pending', describe: () => ({
+        state: 'exited', process_group_cleanup_pending: true,
+    }) };
+    try {
+        await api(access, 'PUT', edit, 409);
+        assert.equal(saved(), before);
+        assert.deepEqual((await api(sessions + '/desk')).session.computer_use, session.computer_use);
+    } finally { current.process = null; }
+    const record = bind(ctx, store, 'local', 'desktop');
+    record.lifecycle = { id: 'prior', revision: 1, dispatch: 'prepared' };
+    markManagedDispatch(ctx.config, 'desk', record);
+    ctx.hub.supervisor.restoreProcess(current, null, record);
+    assert.equal(current.process, null);
+    try {
+        await api(access, 'PUT', edit, 409);
+        assert.equal(saved(), before);
+        assert.deepEqual((await api(sessions + '/desk')).session.computer_use, session.computer_use);
+        completeManagedDispatch(ctx.config, 'desk', record);
+        assert.deepEqual((await api(access, 'PUT', edit)).session.computer_use.access, mouse);
+    } finally { ctx.hub.registry.remove('desk'); }
+});
+
+test('desktop preflight, creation and editing require complete declarations and allow custom names', async t => {
+    const { store, api } = await fixture(t);
+    const inspect = { name: 'inspect_screen', route: 'computer/observe', description: 'Inspect the screen.',
+        argument_schema: { type: 'object' } };
+    const act = { ...inspect, name: 'drive_pointer', route: 'computer/act' };
+    const yaml = store.read('worker', 'default').text + '\nhub_remote_call:\n  endpoint: "{{hub.tools_endpoint}}"\n';
+    const save = entries => store.save('worker', 'desktop',
+        yaml + '  tools: ' + JSON.stringify(entries) + '\n', store.read('worker', 'desktop').revision);
+    for (const invalid of [{ route: inspect.route }, { ...inspect, name: '' }, { ...inspect, name: 'bad name' },
+        { ...inspect, description: ' ' }, { ...inspect, argument_schema: [] },
+        { ...inspect, argument_schema: { type: 'string' } }, { ...inspect, extra: true },
+        { ...inspect, argument_schema: { type: 'object', properties: [] } },
+        { ...inspect, argument_schema: { type: 'object', properties: { region: 0 } } },
+        { ...inspect, argument_schema: { type: 'object', anyOf: [{}] } },
+        { ...inspect, argument_schema: { type: 'object', unknown: 'field' } },
+        { ...inspect, argument_schema: { type: 'object', required: ['unknown'] } }]) {
+        save([invalid, act]);
+        assert.match((await api(check, 'POST', spec)).observationBlocked, /computer_observe/);
+    }
+    save([{ route: inspect.route }, { route: act.route }]);
+    await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 400);
+    const { session } = await api(sessions, 'POST', { session: 'desk', spec }, 201);
+    await api(access, 'PUT', { revision: session.computer_use.revision, computerUse: observe }, 400);
+    save([inspect, { route: act.route }]);
+    assert.match((await api(check, 'POST', spec)).inputBlocked, /computer_act/);
+    await api(sessions, 'POST', { session: 'input', spec, computerUse: mouse }, 400);
+    save([inspect, act]);
+    const valid = await api(sessions, 'POST', { session: 'custom', spec, computerUse: mouse }, 201);
+    assert.deepEqual(valid.session.computer_use.access, mouse);
 });

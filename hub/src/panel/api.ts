@@ -408,15 +408,20 @@ export function createPanelApi({
         const grant = request === undefined ? undefined : requestedGrant(config.computerUse, request);
         const selected = selection(spec);
         if (grant && !selected) throw configError('Select launch and worker configurations for desktop access');
-        // Missing hub.json can leave an orphaned snapshot with no registered owner.
-        if (selected) snapshotConfigs(configurations, id, selected, true, checkBeforeSave(grant));
-        const session = registry.create(id, spec);
-        if (grant) {
-            try { saveAccess(session, grant); }
-            catch (error) { registry.remove(id); throw error; }
-        } else {
-            persist({ immediate: true });
+        function register(): undefined {
+            const session = registry.create(id, spec);
+            try {
+                if (grant) saveAccess(session, grant);
+                else persist({ immediate: true });
+            } catch (error) {
+                registry.remove(id);
+                throw error;
+            }
         }
+        // Missing hub.json can leave an orphaned snapshot with no registered owner.
+        if (selected) snapshotConfigs(configurations, id, selected, true, { check: checkBeforeSave(config, grant), commit: register });
+        else register();
+        const session = registry.require(id);
         broadcastSession(session);
         return session;
     }
@@ -770,7 +775,7 @@ export function createPanelApi({
             if ('session' in body) {
                 if (typeof body.session !== 'string') throw configError('Expected a session ID');
                 const session = requireSession(res, body.session);
-                if (session) sendJson(res, 200, snapshotCheck(config, session.id));
+                if (session) sendJson(res, 200, snapshotCheck(config, session.id).check);
                 return;
             }
             const selected = selection(body);
@@ -787,11 +792,16 @@ export function createPanelApi({
                 sendError(res, 409, 'stale_revision', 'Desktop access changed. Reopen Computer Use and try again.');
                 return;
             }
-            if (supervisor.isRunning(session) || session.connected || supervisor.hasChildJobs?.(session)) {
+            if (supervisor.isRunning(session) || session.connected || session.process?.windowsJob || supervisor.hasChildJobs?.(session)) {
                 sendError(res, 409, 'session_busy', 'Stop and disconnect the worker before changing desktop access.');
                 return;
             }
-            if (grant) requireProfile(snapshotCheck(config, session.id), grant);
+            const { check, dispatchPending } = snapshotCheck(config, session.id);
+            if (dispatchPending) {
+                sendError(res, 409, 'session_busy', 'The previous managed launch is still unconfirmed.');
+                return;
+            }
+            if (grant) requireProfile(check, grant);
             saveAccess(session, grant);
             broadcastSession(session);
             sendJson(res, 200, { session: describeForPanel(session) } satisfies SessionResponse);
@@ -815,7 +825,7 @@ export function createPanelApi({
                 return;
             }
             const grant = config.computerUse.enabled && config.computerUse.authorization === 'session' ? session.computerUse : undefined;
-            snapshotConfigs(configurations, session.id, selected, true, checkBeforeSave(grant));
+            snapshotConfigs(configurations, session.id, selected, true, { check: checkBeforeSave(config, grant) });
             session.computerUseRevision = randomUUID();
             session.spec = { ...session.spec, ...selected };
             persist({ immediate: true });
