@@ -10,8 +10,8 @@ keywords: [process, subprocess, command, shell, session, stdout, stdin, wait, po
 text: |
   ## Choose and launch
 
-  - `run_command`: Windows uses system Windows PowerShell with confirmation for
-    each script. Linux uses bash if available, otherwise /bin/sh. Only
+  - `run_command`: Windows uses the PowerShell version in the tool description
+    with confirmation for each script. Linux uses bash if available, otherwise /bin/sh. Only
     `command`, `working_directory`, and `expected_runtime_milliseconds` are
     exposed. It inherits the host environment. Use PowerShell environment
     assignments on Windows or `export` on Linux. Complete initial results always

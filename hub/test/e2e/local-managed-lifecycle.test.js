@@ -152,6 +152,9 @@ test('Hub runs, inspects, resumes and removes a local managed worker', { skip: e
         ? "[Console]::WriteLine('hub-tool-' + [Guid]::NewGuid().ToString())"
         : "printf 'hub-tool-'; cat /proc/sys/kernel/random/uuid";
     const ctx = await startE2eHub({ dataDir: join(scratch, 'hub data'), mock: { toolCommand } });
+    // This round trip needs the completed output in the first tool result.
+    // Starting a cold PowerShell runspace can exceed the mock's one-second wait.
+    if (process.platform === 'win32') ctx.hub.mock.toolExpectedRuntimeMs = 10_000;
     let panel;
     try {
         const id = 'local-managed', route = `/api/sessions/${id}`;

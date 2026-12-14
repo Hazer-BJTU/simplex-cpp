@@ -167,9 +167,15 @@ BOOST_AUTO_TEST_CASE(manager_delivers_binary_input_before_eof_and_drains_separat
 }
 
 namespace {
+subprocess::ShellInvocation test_shell() {
+    const auto* pinned = _wgetenv(L"SIMPLEX_TEST_PWSH_EXECUTABLE");
+    return pinned ? subprocess::resolve_windows_shell(subprocess::WindowsShellMode::Pwsh, utf8(pinned)).invocation
+                  : subprocess::platform_shell();
+}
+
 void check_powershell_input(std::string script, std::string input, std::string expected_output,
                             bool close_input = true) {
-    const auto shell = subprocess::platform_shell();
+    const auto shell = test_shell();
     process::LaunchSpec s;
     s.executable = shell.executable;
     s.arguments = shell.arguments_for(script);
@@ -208,6 +214,23 @@ BOOST_AUTO_TEST_CASE(direct_console_read_keeps_prequeued_utf8_input) {
 BOOST_AUTO_TEST_CASE(native_command_in_powershell_keeps_its_stdin) {
     check_powershell_input("Start-Sleep -Milliseconds 80; & $env:ComSpec /d /q /v:on /c 'set /p line=&echo(!line!'",
                            "native-child\r\n", "native-child\r\n", false);
+}
+
+BOOST_FIXTURE_TEST_CASE(pwsh_preserves_native_quotes_and_empty_arguments, Scratch) {
+    if (!_wgetenv(L"SIMPLEX_TEST_PWSH_EXECUTABLE")) return;
+    const auto shell = test_shell();
+    auto s = spec("inspect");
+    s.executable = shell.executable;
+    // Allow the same cold-start window as the other PowerShell tests.
+    s.initial_wait_timeout_milliseconds = 10000;
+    s.arguments = shell.arguments_for(R"(& '.\probe app.exe' inspect 'a"b' '' 'two words' 2>$null
+exit $LASTEXITCODE)");
+    const auto result = process_test::run_scenario(s);
+    BOOST_REQUIRE(result.finished_on_time);
+    BOOST_CHECK_EQUAL(result.handle->status().exit_code.value(), 259);
+    const auto report = nlohmann::json::parse(result.handle->standard_output());
+    BOOST_CHECK(report.at("arguments") == nlohmann::json::array({"a\"b", "", "two words"}));
+    BOOST_CHECK(report.at("cwd") == utf8(root));
 }
 
 BOOST_FIXTURE_TEST_CASE(timeout_with_pending_write_and_repeated_shutdown, Scratch) {

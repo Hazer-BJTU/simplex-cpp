@@ -119,6 +119,63 @@ hub_remote_call:
   and modules. This requires enabled persistence, an explicit directory and
   the `ptc` toolset. [PTC configuration](../plugins/ptc.md)
 
+### Choose PowerShell for Windows commands
+
+Edit `config.windows_shell` in the worker's `bin/schemas/process/run_command.yaml`
+and restart the worker. Keep the rest of the declaration, including `config.bypass`.
+If you use `SIMPLEX_PROCESS_SCHEMA_DIR`, copy the entire process schema directory
+there and edit the copy. These settings belong to the process tool declaration,
+outside the session YAML.
+
+| `mode` | Behavior at worker startup |
+| --- | --- |
+| `auto` (shipped) | Choose the newest eligible PowerShell 7 installation. Use system Windows PowerShell 5.1 if none qualifies. |
+| `powershell` | Always use system Windows PowerShell 5.1. |
+| `pwsh` | Require an eligible PowerShell 7 installation. Optionally specify its absolute `executable` path. |
+
+Older declarations that omit `windows_shell` keep using 5.1. For automatic
+discovery, the worker checks `Program Files\PowerShell\7\pwsh.exe` and the
+official stable MSIX package registered to the worker's Windows account.
+It accepts stable x64 PowerShell 7.x releases from 7.3 onward and prefers
+Program Files on a version tie. It ignores the working directory and `PATH`.
+To use a trusted portable installation, point to its real executable.
+
+```yaml
+config:
+  windows_shell:
+    mode: pwsh
+    executable: 'D:\Tools\PowerShell\7\pwsh.exe'
+```
+
+**Choose MSI or ZIP for Hub-managed workers.** The Windows Hub uses a
+[Windows Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+to stop a worker and its descendants together. MSIX PowerShell and its children
+can run outside that job. A worker in any Windows Job excludes MSIX, even
+when given the package's real executable path. With only MSIX installed,
+`auto` uses 5.1 and `pwsh` leaves `run_command` unavailable. Install the x64
+MSI in the standard location or configure a trusted ZIP installation as above.
+Some official ZIPs, including 7.3.0, contain `AppxManifest.xml`. Leave the
+extracted files intact. The worker checks the Windows package registration
+and the actual installation directory to identify MSIX.
+
+A standalone worker outside a Job can use MSIX. The `pwsh.exe` reported by
+`Get-Command` under `%LOCALAPPDATA%\Microsoft\WindowsApps` can be an app
+execution alias. Leave `executable` unset so the worker resolves the versioned
+package directory for its own account. Restart the worker after an MSIX
+upgrade to pick up the new path.
+
+The startup log records the selected version and source. The tool description
+gives the model the version. Calls cannot change this selection. A missing
+required engine or invalid configuration leaves `run_command` unavailable
+and logs a configuration error. The worker never retries a script with
+another shell after a launch or command failure. The full launch diagnostic
+stays in the worker log. The model receives the error stage and available
+system error details without the configured executable path.
+
+Windows scripts still require confirmation. PowerShell 7 supports `&&` and
+`||`. Use `spawn_process` for literal native arguments, especially with
+5.1 or when invoking another shell. Linux keeps its bash/sh selection.
+
 ### Declare a Hub tool at startup
 
 For desktop access see the [complete computer use YAML](../deployment/computer-use.md#save-the-worker-yaml)

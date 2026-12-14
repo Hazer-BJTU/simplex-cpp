@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -13,6 +14,10 @@
 
 #include "tools/intrinsic/process/schemas.hpp"
 #include "tools/invoke_exception.hpp"
+#include "logging/logger.hpp"
+#ifdef _WIN32
+#include <boost/winapi/error_codes.hpp>
+#endif
 
 namespace tools::intrinsic {
 namespace {
@@ -260,78 +265,70 @@ void ProcessToolBase::apply_launch_arguments(
 boost::asio::awaitable<model_io::Content> ProcessToolBase::launch_and_report(
     process::LaunchSpec spec, std::string still_running_hint, bool auto_release)
 {
-    try {
-        const SpawnResult spawned = co_await _store->spawn(std::move(spec));
-        const std::optional<SessionSnapshot> snapshot = co_await _store->snapshot(spawned.id);
-        if (!snapshot) {
-            // Only reachable if the session went away between the spawn and
-            // this read — nothing in this module does that, and answering
-            // with the id alone is still a usable result.
-            ToolResult lone;
-            lone.field("session_id", spawned.id);
-            lone.field("released", false);
-            co_return lone.render();
-        }
-
-        ToolResult result;
-        write_session(result, *snapshot);
-        result.field("finished", spawned.finished);
-        // The second, separate fact (SpawnResult): the child ended inside the
-        // window, but a descendant holding the inherited pipes open keeps the
-        // capture from being complete. Reported rather than folded into
-        // `finished`, because a caller told only "finished" would read the
-        // output below as the whole of what the child printed.
-        result.field("output_complete", spawned.output_drained);
-
-        if (!spawned.finished) {
-            // Still running: the id is the useful part of the answer, the
-            // output would be a partial slice the caller did not ask for, and
-            // what to do about it is the caller's own sentence (the hint its
-            // tool passed in).
-            result.field("released", false);
-            result.field("hint", std::move(still_running_hint));
-            co_return result.render();
-        }
-
-        // Finished inside the window, which is the whole point of waiting: the
-        // caller gets what it would otherwise have needed a second call for.
-        // The FULL capture, and read with full=true so the delta cursor is left
-        // alone — a later read still reports everything, and nothing is
-        // silently consumed here.
-        const auto read = co_await _store->read_output(spawned.id, OutputStream::Both, true, true);
-        if (read) {
-            write_output(result, *read);
-        }
-        // Retain sessions whose descendants may still produce output. Automatic
-        // release is scoped to this initial call; background completion never
-        // schedules a later release. Copy the captured output before removal.
-        const bool released =
-            auto_release && spawned.output_drained && read && co_await _store->release(spawned.id);
-        result.field("released", released);
-        if (released) {
-            co_return result.render();
-        }
-        if (!spawned.output_drained) {
-            // The one case where "finished" alone would mislead: the text
-            // above is what has arrived SO FAR. The usual cause is a child
-            // that started something with the same stdout/stderr and exited
-            // itself, leaving the pipes open in the descendant's hands. The
-            // session is still the way to the rest of it.
-            result.field(
-                "hint",
-                std::format(
-                    "Output capture incomplete; use {} to collect the rest.", tool_names::kPoll));
-            co_return result.render();
-        }
-        result.field("hint", std::format("Use {} with release=true when done.", tool_names::kRead));
-        co_return result.render();
-    } catch (const process::ProcessException& failure) {
-        // The launch failed: translated at this boundary into the tool
-        // module's own failure type, at the Invoke checkpoint. what() already
-        // carries the whole launch context (stage, executable, description),
-        // which is exactly what the model needs to see.
-        throw InvokeException(InvokeException::Stage::Invoke, failure.what());
+    const SpawnResult spawned = co_await _store->spawn(std::move(spec));
+    const std::optional<SessionSnapshot> snapshot = co_await _store->snapshot(spawned.id);
+    if (!snapshot) {
+        // Only reachable if the session went away between the spawn and
+        // this read — nothing in this module does that, and answering
+        // with the id alone is still a usable result.
+        ToolResult lone;
+        lone.field("session_id", spawned.id);
+        lone.field("released", false);
+        co_return lone.render();
     }
+
+    ToolResult result;
+    write_session(result, *snapshot);
+    result.field("finished", spawned.finished);
+    // The second, separate fact (SpawnResult): the child ended inside the
+    // window, but a descendant holding the inherited pipes open keeps the
+    // capture from being complete. Reported rather than folded into
+    // `finished`, because a caller told only "finished" would read the
+    // output below as the whole of what the child printed.
+    result.field("output_complete", spawned.output_drained);
+
+    if (!spawned.finished) {
+        // Still running: the id is the useful part of the answer, the
+        // output would be a partial slice the caller did not ask for, and
+        // what to do about it is the caller's own sentence (the hint its
+        // tool passed in).
+        result.field("released", false);
+        result.field("hint", std::move(still_running_hint));
+        co_return result.render();
+    }
+
+    // Finished inside the window, which is the whole point of waiting: the
+    // caller gets what it would otherwise have needed a second call for.
+    // The FULL capture, and read with full=true so the delta cursor is left
+    // alone — a later read still reports everything, and nothing is
+    // silently consumed here.
+    const auto read = co_await _store->read_output(spawned.id, OutputStream::Both, true, true);
+    if (read) {
+        write_output(result, *read);
+    }
+    // Retain sessions whose descendants may still produce output. Automatic
+    // release is scoped to this initial call; background completion never
+    // schedules a later release. Copy the captured output before removal.
+    const bool released =
+        auto_release && spawned.output_drained && read && co_await _store->release(spawned.id);
+    result.field("released", released);
+    if (released) {
+        co_return result.render();
+    }
+    if (!spawned.output_drained) {
+        // The one case where "finished" alone would mislead: the text
+        // above is what has arrived SO FAR. The usual cause is a child
+        // that started something with the same stdout/stderr and exited
+        // itself, leaving the pipes open in the descendant's hands. The
+        // session is still the way to the rest of it.
+        result.field(
+            "hint",
+            std::format(
+                "Output capture incomplete; use {} to collect the rest.", tool_names::kPoll));
+        co_return result.render();
+    }
+    result.field("hint", std::format("Use {} with release=true when done.", tool_names::kRead));
+    co_return result.render();
 }
 
 // ---- spawn_process ----------------------------------------------------------
@@ -382,16 +379,38 @@ SpawnProcessTool::invoke(const model_io::InvokeQuery& query)
 
     // The launch and the whole report are the shared body; what this tool adds
     // is the one sentence that fits a program nobody told it how long to run.
-    co_return co_await launch_and_report(
-        std::move(spec),
-        std::format(
-            "Still running; use {} to wait or {} for output.",
-            tool_names::kPoll,
-            tool_names::kRead),
-        optional_bool(query, "auto_release", true));
+    try {
+        co_return co_await launch_and_report(
+            std::move(spec),
+            std::format(
+                "Still running; use {} to wait or {} for output.",
+                tool_names::kPoll,
+                tool_names::kRead),
+            optional_bool(query, "auto_release", true));
+    } catch (const process::ProcessException& failure) {
+        // The executable and description came from this call.
+        throw InvokeException(InvokeException::Stage::Invoke, failure.what());
+    }
 }
 
 // ---- run_command ------------------------------------------------------------
+
+struct RunCommandTool::Startup {
+    explicit Startup(const nlohmann::json& bypass) : policy(bypass) {}
+
+    CommandPolicy policy;
+#ifdef _WIN32
+    subprocess::ShellInvocation shell;
+#endif
+};
+
+const RunCommandTool::Startup& RunCommandTool::startup() const
+{
+    if (!startup_) {
+        throw std::logic_error("run_command configuration is unavailable");
+    }
+    return *startup_;
+}
 
 RunCommandTool::RunCommandTool(StorePtr store, eventbus::AsyncEventBus* bus)
     // Name, description and argument schema: schemas/run_command.yaml.
@@ -399,15 +418,60 @@ RunCommandTool::RunCommandTool(StorePtr store, eventbus::AsyncEventBus* bus)
 {
     initialize_configuration([this](const nlohmann::json& config) {
         for (const auto& [key, value] : config.items()) {
-            if (key != "bypass") {
+            if (key != "bypass" && key != "windows_shell") {
                 configuration_error(key, "unknown run_command configuration field");
             }
         }
+        // Old custom declarations without this block keep the system engine.
+        std::string mode = "powershell";
+        std::string executable;
+        if (auto it = config.find("windows_shell"); it != config.end()) {
+            if (!it->is_object()) configuration_error("windows_shell", "must be a mapping");
+            for (const auto& [key, value] : it->items()) {
+                if (key != "mode" && key != "executable")
+                    configuration_error("windows_shell", "unknown shell configuration field");
+            }
+            const auto choice = it->find("mode");
+            if (choice == it->end() || (*choice != "auto" && *choice != "pwsh" && *choice != "powershell"))
+                configuration_error("windows_shell/mode", "must be auto, pwsh or powershell");
+            mode = choice->get<std::string>();
+            if (auto path = it->find("executable"); path != it->end()) {
+                if (mode != "pwsh" || !path->is_string())
+                    configuration_error("windows_shell/executable", "requires mode pwsh and a string path");
+                executable = path->get<std::string>();
+                if (executable.empty() || executable.find('\0') != std::string::npos)
+                    configuration_error("windows_shell/executable", "requires a nonempty path without NUL");
+            }
+        }
+        std::shared_ptr<Startup> settings;
         try {
-            policy_ = CommandPolicy(config.value("bypass", nlohmann::json::object()));
+            settings = std::make_shared<Startup>(config.value("bypass", nlohmann::json::object()));
         } catch (const std::invalid_argument& error) {
             configuration_error("bypass", error.what());
         }
+#ifdef _WIN32
+        using Mode = subprocess::WindowsShellMode;
+        using Source = subprocess::WindowsShell::Source;
+        try {
+            auto selected = subprocess::resolve_windows_shell(
+                mode == "pwsh" ? Mode::Pwsh : mode == "auto" ? Mode::Auto : Mode::PowerShell, executable);
+            const auto source = selected.source;
+            const char* origin = source == Source::Package ? "MSIX" : source == Source::ProgramFiles
+                ? "Program Files" : source == Source::Explicit ? "explicit" : "system";
+            logging::Logger::info("run_command selected PowerShell {} ({})", selected.version, origin);
+            if (source == Source::System) {
+                _details.description += " This worker uses Windows PowerShell 5.1. Avoid && and ||. "
+                    "Legacy native argument passing can change embedded quotes and empty arguments.";
+            } else {
+                _details.description += " This worker uses PowerShell " + selected.version
+                    + " (pwsh). Pipeline chain operators && and || are supported.";
+            }
+            settings->shell = std::move(selected.invocation);
+        } catch (const std::invalid_argument& error) {
+            configuration_error("windows_shell", error.what());
+        }
+#endif
+        startup_ = std::move(settings);
     });
 }
 
@@ -415,6 +479,12 @@ void RunCommandTool::ensure_arguments(model_io::InvokeQuery& query) const
 {
     (void)require_string(query, "command", "the command line to run");
     (void)settle_bool(query, "tty", false);
+    for (const char* name : {"windows_shell", "shell", "executable"}) {
+        if (query.arguments.contains(name)) {
+            bad_argument(std::format("property \"{}\" is not supported by run_command. "
+                                     "The worker selects the shell at startup.", name));
+        }
+    }
     for (const char* name : {"environment", "inherit_environment", "auto_release"}) {
         if (query.arguments.contains(name)) {
             bad_argument(std::format(
@@ -435,7 +505,7 @@ void RunCommandTool::write_attributes(model_io::InvokeQuery& query) const
 {
     // Classification only changes admission/scheduling, not the command that
     // is executed. Keep writes serial even when the operator trusts them.
-    const auto decision = policy_.classify(require_string(query, "command", "the command line to run"));
+    const auto decision = startup().policy.classify(require_string(query, "command", "the command line to run"));
     query.type = decision == CommandPolicy::Decision::Readonly
         ? model_io::InvokeType::ReadOnly
         : model_io::InvokeType::SerialWrite;
@@ -447,7 +517,11 @@ void RunCommandTool::write_attributes(model_io::InvokeQuery& query) const
 boost::asio::awaitable<model_io::Content> RunCommandTool::invoke(const model_io::InvokeQuery& query)
 {
     const std::string command = require_string(query, "command", "the command line to run");
+#ifdef _WIN32
+    const auto& shell = startup().shell;
+#else
     const auto shell = subprocess::platform_shell();
+#endif
 
     process::LaunchSpec spec;
     // The interpreter IS the executable, and the command line is ONE argument
@@ -492,7 +566,30 @@ boost::asio::awaitable<model_io::Content> RunCommandTool::invoke(const model_io:
                            ? std::format("Started without waiting.{}", tail)
                            : std::format("Still running after {} ms; not killed.{}", window, tail);
 
-    co_return co_await launch_and_report(std::move(spec), std::move(hint), true);
+    try {
+        co_return co_await launch_and_report(std::move(spec), std::move(hint), true);
+    } catch (const process::ProcessException& failure) {
+#ifdef _WIN32
+        // what() contains the operator's private interpreter path. Build
+        // model text only from the stage, OS error and caller-supplied input.
+        logging::Logger::error("run_command launch failed: {}", failure.what());
+        using Stage = process::ProcessException::Stage;
+        std::string detail = "could not launch PowerShell";
+        if (failure.stage() == Stage::ResolveExecutable) {
+            detail = "the selected PowerShell executable is unavailable";
+        } else if (failure.stage() == Stage::Spawn
+                   && failure.error_code() == boost::system::error_code(
+                       boost::winapi::ERROR_DIRECTORY_, boost::system::system_category())) {
+            detail = "invalid working directory";
+            const auto directory = optional_string(query, "working_directory");
+            if (!directory.empty()) detail += ": " + directory;
+        }
+        const process::ProcessException report(failure.stage(), std::move(detail), failure.error_code());
+        throw InvokeException(InvokeException::Stage::Invoke, report.to_string());
+#else
+        throw InvokeException(InvokeException::Stage::Invoke, failure.what());
+#endif
+    }
 }
 
 // ---- poll_process -----------------------------------------------------------

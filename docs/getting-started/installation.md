@@ -16,8 +16,11 @@ contains a worker archive for your host. [GitHub Releases](https://github.com/Ha
 
 Both Linux packages require Bash and util-linux `flock`. On Windows, install
 the x64 redistributable at least as recent as the MSVC tools recorded in the
-archive's `BUILD-INFO.json`. The installed worker uses Windows PowerShell for
-shell commands. Interactive terminal sessions (`tty: true`) require Windows
+archive's `BUILD-INFO.json`. The default Windows `run_command` configuration
+prefers stable x64 PowerShell 7.x (7.3 or newer) and falls back to Windows
+PowerShell 5.1. Use an MSI or ZIP installation of PowerShell 7 for
+[Hub-managed workers](../reference/worker-settings.md#choose-powershell-for-windows-commands).
+Interactive terminal sessions (`tty: true`) require Windows
 11 24H2 or Windows Server 2025 (build 26100 or newer) with the required
 ConPTY functions. [Microsoft runtime download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 

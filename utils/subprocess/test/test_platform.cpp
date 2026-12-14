@@ -13,11 +13,78 @@
 #include <type_traits>
 #ifdef _WIN32
 #include "../src/windows/conpty.hpp"
+#include "../src/windows/shell.hpp"
 #endif
 
 static_assert(std::is_same_v<process::ProcessId, std::uint64_t>);
 
 #ifdef _WIN32
+BOOST_AUTO_TEST_CASE(windows_shell_selection_is_stable_and_does_not_search_for_pinned_engines) {
+    using namespace subprocess;
+    using namespace subprocess::win;
+    using Mode = WindowsShellMode;
+    BOOST_CHECK(supported_pwsh({7, 3, 0}, L"7.3.0"));
+    BOOST_CHECK(supported_pwsh({7, 7, 1}, L"7.7.1 SHA: abc"));
+    BOOST_CHECK(!supported_pwsh({7, 2, 0}, L"7.2.0"));
+    BOOST_CHECK(!supported_pwsh({8, 0, 0}, L"8.0.0"));
+    BOOST_CHECK(!supported_pwsh({7, 7, 0}, L"7.7.0-preview.5 SHA: abc"));
+
+    int searches = 0;
+    std::vector<PwshCandidate> candidates;
+    auto discover = [&] { ++searches; return candidates; };
+    auto inspect = [](const std::filesystem::path& path) -> std::optional<PwshInstallation> {
+        if (path == L"broken") return {};
+        return PwshInstallation{{7, 6, path == L"newer" ? 11u : 9u}, path == L"package"};
+    };
+    auto choose = [&](Mode mode, const std::filesystem::path& path, bool in_job = false) {
+        return select_shell(mode, path, in_job, discover, inspect);
+    };
+    BOOST_CHECK(choose(Mode::PowerShell, {}).source == Source::System);
+    BOOST_CHECK(choose(Mode::Pwsh, L"pinned").source == Source::Explicit);
+    BOOST_CHECK_THROW(choose(Mode::Pwsh, L"broken"), std::invalid_argument);
+    BOOST_CHECK_THROW(choose(Mode::Auto, L"pinned"), std::invalid_argument);
+    BOOST_TEST(searches == 0);
+    BOOST_CHECK(choose(Mode::Auto, {}).source == Source::System);
+    BOOST_CHECK_THROW(choose(Mode::Pwsh, {}), std::invalid_argument);
+    candidates.push_back({L"machine", Source::ProgramFiles});
+    BOOST_CHECK(choose(Mode::Auto, {}).source == Source::ProgramFiles);
+    candidates.push_back({L"package", Source::Package});
+    BOOST_CHECK(choose(Mode::Auto, {}).source == Source::ProgramFiles);
+    candidates.back().executable = L"newer";
+    const auto selected = choose(Mode::Auto, {});
+    BOOST_CHECK(selected.source == Source::Package);
+    BOOST_TEST(selected.version == "7.6.11");
+    BOOST_CHECK(choose(Mode::Auto, {}, true).source == Source::ProgramFiles);
+    BOOST_CHECK(choose(Mode::Pwsh, L"pinned", true).source == Source::Explicit);
+    BOOST_CHECK_THROW(choose(Mode::Pwsh, L"package", true), std::invalid_argument);
+    candidates.front().executable = L"package"; // Machine path links to MSIX.
+    BOOST_CHECK(choose(Mode::Auto, {}, true).source == Source::System);
+    BOOST_CHECK_THROW(choose(Mode::Pwsh, {}, true), std::invalid_argument);
+    candidates.front().executable = L"broken";
+    BOOST_CHECK(choose(Mode::Pwsh, {}).source == Source::Package);
+    candidates.pop_back();
+    BOOST_CHECK(choose(Mode::Auto, {}).source == Source::System);
+}
+
+BOOST_AUTO_TEST_CASE(windows_shell_uses_real_absolute_executables) {
+    using namespace subprocess;
+    using Mode = WindowsShellMode;
+    const auto system = resolve_windows_shell(Mode::PowerShell);
+    BOOST_TEST(system.invocation.executable == platform_shell().executable);
+    BOOST_TEST(system.version == "5.1");
+    for (const auto& path : {"pwsh.exe", "C:pwsh.exe", "\\pwsh.exe", "C:\\missing\\pwsh.exe"})
+        BOOST_CHECK_THROW((void)resolve_windows_shell(Mode::Pwsh, path), std::invalid_argument);
+    BOOST_CHECK_THROW((void)resolve_windows_shell(Mode::Pwsh, system.invocation.executable), std::invalid_argument);
+    const auto selected = resolve_windows_shell(Mode::Auto);
+    BOOST_CHECK(std::filesystem::u8path(selected.invocation.executable).is_absolute());
+    BOOST_CHECK(selected.invocation.argument_prefix == system.invocation.argument_prefix);
+    if (selected.source != WindowsShell::Source::System) {
+        const auto forced = resolve_windows_shell(Mode::Pwsh, selected.invocation.executable);
+        BOOST_TEST(forced.version == selected.version);
+        BOOST_CHECK(forced.source == WindowsShell::Source::Explicit);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(missing_conpty_capability_names_the_required_api) {
     // Resolution never calls the returned functions. Supply an existing export
     // for the others so each partial API table is testable on any Windows host.

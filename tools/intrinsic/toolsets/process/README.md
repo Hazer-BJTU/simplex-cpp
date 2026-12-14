@@ -11,7 +11,7 @@ in `utils/subprocess`.
 | Tool | Purpose | Scheduling / security |
 | --- | --- | --- |
 | `spawn_process` | Executable and literal argv; explicit environment and auto-release options | SerialWrite / RequireConfirm |
-| `run_command` | Shell command in system Windows PowerShell on Windows, or bash/sh on Linux | SerialWrite / RequireConfirm by default |
+| `run_command` | Shell command in the selected PowerShell on Windows, or bash/sh on Linux | SerialWrite / RequireConfirm by default |
 | `send_process` | Queue input, request input-end and/or signal a direct child | SerialWrite / RequireConfirm |
 | `read_process` | Immediate generic output, optionally full or releasing an exited session | ReadOnly / Trusted |
 | `poll_process` | Bounded wait for any selected session, report all selected sessions | ReadOnly / Trusted |
@@ -24,11 +24,39 @@ them. Only the explicitly supported `config.bypass` policy changes `run_command`
 classification.
 A rejected launch creates no child or terminal. Respect approval denials.
 
-## Startup command bypass policy
+## Windows shell selection
 
-Windows always requests confirmation for each PowerShell script. The bypass
-rules below apply to the Linux shell. Windows scripts inherit the host
-environment and can set variables with `$env:NAME = 'value'`.
+The host selects a shell once when constructing `run_command`. In
+`schemas/run_command.yaml`, the packaged `config.windows_shell.mode` is
+`auto`. It chooses the highest stable x64 PowerShell 7.x version from 7.3
+onward, falling back to system Windows PowerShell 5.1 if none qualifies.
+Use `powershell` to force 5.1, or `pwsh` to require 7.x. Older custom
+declarations without `config.windows_shell` retain 5.1.
+
+Discovery checks the machine's `Program Files\PowerShell\7\pwsh.exe`
+and, outside a Windows Job, the worker account's stable Microsoft PowerShell
+MSIX registration. A packaged shell and its descendants can outlive the
+Hub's job. Workers in a Job therefore exclude MSIX, even for explicit paths.
+Use the standard MSI or a portable ZIP installation for these workers.
+The machine install wins ties. A WindowsApps `pwsh.exe` on PATH can be an
+app execution alias. The worker uses the actual package directory, which
+can change on upgrade. Restart the worker to select the new path.
+
+Only `mode: pwsh` accepts `executable`, an absolute path to a real
+`pwsh.exe` in a trusted installation. This bypasses discovery for portable
+or nonstandard locations. Invalid settings or a missing required engine
+prevent registration of `run_command` and produce a startup diagnostic.
+Launch and script failures never trigger a retry under another engine.
+On launch failure the worker logs the full diagnostic locally. The model
+receives the failure stage, available OS error details and any invalid
+working directory it supplied. The worker keeps the interpreter path private.
+For `spawn_process`, the caller supplies the executable and sees it in diagnostics.
+The model sees the version in the description and cannot select the engine.
+See the [configuration example](../../../../docs/reference/worker-settings.md#choose-powershell-for-windows-commands).
+
+Windows always requests confirmation for each PowerShell script.
+Windows scripts inherit the host environment and can set variables with
+`$env:NAME = 'value'`.
 PowerShell reads stdin as UTF-8 lines and writes UTF-8 output and error
 records. A command that has finished can return while stdin is open.
 On normal completion, the final PowerShell command determines the exit status,
@@ -38,6 +66,9 @@ For example,
 `[Console]::Write([char]0x732B)` returns `猫`. Programs launched directly
 through `spawn_process` retain their original pipe bytes.
 
+## Startup command bypass policy
+
+These rules apply to the Linux shell.
 Edit `config.bypass` in `schemas/run_command.yaml` (installed at
 `<prefix>/bin/schemas/process/run_command.yaml`) and restart the worker. This
 configuration is not exposed to the model, merged from tool arguments, or hot
@@ -136,10 +167,12 @@ Environment entries merge by key, or form the entire environment when
 `inherit_environment: false`. An explicit `working_directory` affects only the
 child. Invalid paths or unsupported TTY allocation fail visibly.
 
-On Windows, `run_command` executes Windows PowerShell 5.1. Its native
-argument handling can discard embedded quotes or empty arguments when calling
-another interpreter. To run Bash in WSL, use `spawn_process` and pass the
-script as one argument after `-c`. This example prints `[two words]`.
+PowerShell 7 supports pipeline chains with `&&` and `||`. PowerShell 7.3+
+preserves embedded quotes and empty arguments for most native programs,
+with [legacy exceptions such as cmd.exe](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing#passing-arguments-to-native-commands).
+Windows PowerShell 5.1 can discard those arguments. To run Bash in WSL,
+use `spawn_process` and pass the script as one argument after `-c`.
+This example prints `[two words]`.
 
 ```json
 {"executable":"wsl.exe","arguments":["--exec","/bin/bash","-c","printf '[%s]\\n' \"two words\""]}
@@ -149,7 +182,7 @@ To select a specific distribution, insert `"-d", "Ubuntu"` before `"--exec"`
 and substitute its installed name.
 
 `run_command` exposes `command`, `working_directory` and
-`expected_runtime_milliseconds` to the model. It uses the shell's `-c` mode,
+`expected_runtime_milliseconds` to the model. It uses `-Command` on Windows or `-c` on Linux,
 inherits the host environment, and always enables initial auto-release. Use shell
 syntax for environment changes, or `spawn_process` for explicit environment/retention.
 Its runtime still accepts `tty`, defaulting to false, but this parameter is

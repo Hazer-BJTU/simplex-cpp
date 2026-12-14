@@ -29,8 +29,8 @@ exchange exercises shared Asio across a DLL boundary. A PE inspection checks
 factory exports and shared runtime imports. Relocated hosts exercise Unicode
 installation and schema paths. A separate host loads a module with its own
 vcpkg DLL dependency. Process tests drive native child launch, separate
-byte streams, timeouts, descendant-held output, and confirmed Windows
-PowerShell commands through the intrinsic process tool. The ConPTY suite
+byte streams, timeouts, descendant-held output, and confirmed PowerShell
+commands through the intrinsic process tool. The ConPTY suite
 exercises console I/O, host resize, descendant output, shutdown and handle
 cleanup. A tool-level session checks input admission and merged output. The
 native CLI suite installs the complete worker, manager and bundled plugins,
@@ -43,6 +43,18 @@ previous pipe tool result in the first model request after restart, and repeats
 removal after shutdown. A SQLite store test checks the main database DACL after creation
 and reopening. See the
 [local Windows commands](../../docs/building/local.md#windows-x64-dependency-build).
+
+The manual baseline also runs
+`python -X utf8 cmake/windows/test/check_powershell.py build-windows-msvc-release --hub-worker <staged-worker>`.
+It repeats the Release process tests with Windows PowerShell 5.1 and portable
+x64 PowerShell 7.3.0, 7.6.11 and 7.7.1. It verifies the official ZIPs against pinned
+SHA-256 digests and extracts them to temporary directories. Use
+`--archive-dir <directory>` with all three original ZIPs for an offline run.
+The Hub test runs while the 7.3.0 directory still exists. It verifies that
+a supervised worker accepts the ZIP with its bundled `AppxManifest.xml`,
+keeps executing 7.3.0 after a configuration edit, and selects 5.1 on restart.
+It also checks native arguments and the actual tool error sent to the model.
+Omit `--hub-worker` for the native matrix alone.
 
 The same manual job stages Release in a path containing spaces, installs the
 locked Hub dependencies on Node 24, typechecks and builds the panel, then runs
