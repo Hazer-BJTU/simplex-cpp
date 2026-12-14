@@ -230,7 +230,11 @@ exit $LASTEXITCODE)");
     BOOST_CHECK_EQUAL(result.handle->status().exit_code.value(), 259);
     const auto report = nlohmann::json::parse(result.handle->standard_output());
     BOOST_CHECK(report.at("arguments") == nlohmann::json::array({"a\"b", "", "two words"}));
-    BOOST_CHECK(report.at("cwd") == utf8(root));
+    // pwsh can expand an 8.3 temp path or restore the directory's original casing.
+    const auto cwd = report.at("cwd").get<std::string>();
+    const auto actual = fs::u8path(cwd);
+    BOOST_CHECK_MESSAGE(actual.is_absolute() && fs::equivalent(actual, root),
+                        "Expected working directory " << utf8(root) << ", got " << cwd);
 }
 
 BOOST_FIXTURE_TEST_CASE(timeout_with_pending_write_and_repeated_shutdown, Scratch) {
