@@ -11,6 +11,7 @@ import { persistenceChild } from '../launch/config-file.ts';
 import type { HubConfig } from '../config.ts';
 import { managementPolicy, separateLocalRoot, defaultLocalRoot } from '../launch/managed-sessions.ts';
 import type { ManagementPolicy } from '../launch/managed-sessions.ts';
+import { expandToolSchemas } from './tool-schemas.ts';
 
 import type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
 export type { ConfigKind, ConfigFile } from '../../shared/configurations.ts';
@@ -50,8 +51,8 @@ export function writeConfigFile(path: string, text: string): void {
 /** Parse worker YAML with bounded aliases, retaining comments and unknown keys.
  * Only Hub-managed fields and selected model references are checked here;
  * plugin-specific values remain the worker's responsibility. */
-export function workerDocument(text: string) {
-    const doc = parseDocument(text);
+function parseWorker(text: string, intAsBigInt = false) {
+    const doc = parseDocument(text, { intAsBigInt });
     if (doc.errors.length) {
         const error = doc.errors[0];
         throw configError(`Invalid YAML at line ${error?.linePos?.[0]?.line ?? '?'}: ${error?.code}`);
@@ -98,7 +99,31 @@ export function workerDocument(text: string) {
             } catch { throw configError(`${path.join('.')} must be a WebSocket URL or its Hub placeholder`); }
         }
     }
-    return doc;
+    return { doc, tools: (value.hub_remote_call as { tools?: unknown } | undefined)?.tools };
+}
+
+export function workerDocument(text: string) {
+    return parseWorker(text).doc;
+}
+
+/** Validate against the installed Hub resources without rewriting library text.
+ * Managed launches keep their original bytes when no expansion is requested. */
+export function workerSnapshot(text: string, localDirectory?: string): string {
+    // Expanding a list must preserve exact integers in unrelated plugin settings.
+    const { doc, tools } = parseWorker(text, true);
+    try {
+        const expanded = expandToolSchemas(doc, tools, join(hubRoot, 'schemas'));
+        if (localDirectory === undefined && !expanded) return text;
+        if (localDirectory !== undefined) doc.setIn(['persistence', 'directory'], localDirectory);
+        const snapshot = doc.toString();
+        if (expanded && Buffer.byteLength(snapshot) > 1024 * 1024) {
+            throw configError('Expanded worker configuration exceeds 1 MiB', 413);
+        }
+        return snapshot;
+    } catch (error) {
+        if (error instanceof ConfigError) throw configError(error.message);
+        throw error;
+    }
 }
 
 /** Validate launcher fields using existing runtime validation, without accepting
@@ -243,7 +268,7 @@ export class ConfigurationStore {
     validate(kind: ConfigKind, text: string): void {
         if (typeof text !== 'string' || Buffer.byteLength(text) > 1024 * 1024) throw configError('Configuration must be text, at most 1 MiB');
         if (kind === 'launch') launchDocument(text, this.config);
-        else if (kind === 'worker') workerDocument(text);
+        else if (kind === 'worker') workerSnapshot(text);
         else throw configError('Invalid configuration kind');
     }
 

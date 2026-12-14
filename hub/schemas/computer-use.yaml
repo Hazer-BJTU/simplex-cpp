@@ -1,4 +1,6 @@
-# Append both entries to hub_remote_call.tools. Keep any desired builtins.
+# Add "- schema_file: computer-use.yaml" to hub_remote_call.tools in a Hub
+# worker profile. Keep any desired builtins. Standalone workers need both
+# declarations inline instead of the Hub file reference.
 # Enable hub_remote_call and modality_assist under tools.intrinsic and set
 # modality_assist_model to a vision-capable provider in the worker profile.
 - name: computer_observe

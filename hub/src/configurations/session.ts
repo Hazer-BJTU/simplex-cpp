@@ -6,7 +6,7 @@ import { sessionDir } from '../launch/config-render.ts';
 import { mergeConfig, resolveLauncherCwd } from '../config.ts';
 import type { HubConfig } from '../config.ts';
 import type { WorkerEndpoints } from '../launch/invocation.ts';
-import { ConfigurationStore, launchDocument, workerDocument, writeConfigFile, configError } from './store.ts';
+import { ConfigurationStore, launchDocument, workerSnapshot, writeConfigFile, configError } from './store.ts';
 import type { LaunchDocument } from './store.ts';
 import { managedRecordPath } from '../launch/managed-sessions.ts';
 
@@ -29,14 +29,13 @@ export function snapshotConfigs(store: ConfigurationStore, sessionId: string, se
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw configError('Invalid session ID');
     const launch = store.read('launch', selected.launchConfig);
     const worker = store.read('worker', selected.workerConfig);
-    store.validate('launch', launch.text);
-    store.validate('worker', worker.text);
+    const managed = launchDocument(launch.text, store.config).management;
     const root = sessionDir(store.config, sessionId);
+    const snapshot = workerSnapshot(worker.text, managed ? undefined : root);
     const destination = join(root, 'config');
     if (existsSync(managedRecordPath(store.config, sessionId))) {
         throw configError('Managed allocation configuration is immutable; create a new session to change its source or target', 409);
     }
-    const managed = launchDocument(launch.text, store.config).management;
     if (managed && (existsSync(join(root, 'session.lock'))
         || existsSync(join(destination, 'startup-worker.yaml')) || existsSync(join(root, 'state')))) {
         throw configError('Legacy worker data requires explicit migration; create a fresh managed session instead', 409);
@@ -49,9 +48,7 @@ export function snapshotConfigs(store: ConfigurationStore, sessionId: string, se
     let moved = false;
     try {
         writeConfigFile(join(temporary, 'launch.jsonc'), launch.text);
-        const doc = workerDocument(worker.text);
-        if (!managed) doc.setIn(['persistence', 'directory'], root);
-        writeConfigFile(join(temporary, 'config.yaml'), managed ? worker.text : doc.toString());
+        writeConfigFile(join(temporary, 'config.yaml'), snapshot);
         writeConfigFile(join(temporary, 'source.json'), JSON.stringify({ ...selected, launchRevision: launch.revision, workerRevision: worker.revision }));
         if (existsSync(destination)) { renameSync(destination, backup); moved = true; }
         try { renameSync(temporary, destination); }

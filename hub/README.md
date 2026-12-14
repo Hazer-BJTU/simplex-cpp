@@ -997,6 +997,15 @@ unknown fields are preserved; an absent mapping remains disabled even if hub
 defaults change. A missing timeout in an enabled mapping is filled from hub
 settings. A template launcher may also use `{tools_endpoint}`.
 
+In a worker profile saved through **Configurations**, you can mix builtins,
+inline declarations and entries such as `- schema_file: computer-use.yaml`.
+The Hub resolves each file relative to its bundled `schemas/` directory
+(`dist/schemas/` in the npm package). It validates the reference on save
+and inserts the file's declarations in order when creating a session
+snapshot. The profile keeps the reference. Local, Docker and SSH workers
+receive the expanded list. Restarting a session reuses its snapshot.
+See [tool file requirements](../docs/reference/worker-settings.md#declare-a-hub-tool-at-startup).
+
 A worker appends a route such as `files/read` to the URL pathname, opens one
 connection, sends one `tool_request`, and receives one `tool_response`. The `plan/read` and `plan/replace` routes operate on the current session plan
 after verifying the live worker and active run. The `ask_user/ask` route
@@ -1031,11 +1040,9 @@ confirmation bypass, or durable remote-call queue.
 
 Read the [computer use tutorial and complete worker YAML](../docs/deployment/computer-use.md)
 before creating a session. The npm package includes this guide at
-`dist/docs/deployment/computer-use.md`. The published v1.4.2 worker predates
-the startup declarations from #368 and can silently load just the five
-original remote tools. Until compatible releases ship, build the Hub
-(including the #369 desktop routes) and worker from the same reviewed revision.
-Check the actual tool catalogue even when the version strings match.
+`dist/docs/deployment/computer-use.md`. Desktop access requires the Hub and
+worker from v1.5.0 or later. The v1.4.2 worker can silently load just the five
+original remote tools. Check the actual tool catalogue even when versions match.
 
 Use an isolated interactive desktop. Each approved session can read the
 primary display, transmit screenshots to its configured vision provider and,
@@ -1079,8 +1086,10 @@ routes. Other processes with file access can still read the PNGs.
 4. The seeded worker YAML already selects `modality_assist` and
    `hub_remote_call` under `tools.intrinsic`. Enable the commented
    `modality_assist_model` selector and remote-call mapping. Set the
-   vision profile, retain the builtin entries you use and append the two
-   [desktop declarations](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/schemas/computer-use.yaml).
+   vision profile, retain the builtin entries you use and append
+   `- schema_file: computer-use.yaml` under `hub_remote_call.tools`.
+   This adds both desktop declarations. The v1.5.0 Hub requires those
+   declarations inline as described in the tutorial.
    Select the saved launch and worker files in a new session. A bound
    managed allocation retains its configuration even after a restart.
 
