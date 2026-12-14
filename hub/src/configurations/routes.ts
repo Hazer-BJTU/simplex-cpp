@@ -8,6 +8,7 @@ import type { ConfigKind } from './store.ts';
 import type { WorkerSupervisor } from '../launch/supervisor.ts';
 import { launchEditor } from './editor.ts';
 import { launchEndpoints } from './session.ts';
+import { panelPolicy } from '../computer/access.ts';
 
 /** Require an object body before reading fields, including for malformed clients. */
 async function objectBody(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
@@ -28,6 +29,7 @@ export function configurationRoutes(store: ConfigurationStore, supervisor: Worke
     return {
         'GET /api/configurations': ({ res }) => {
             sendJson(res, 200, { launch: store.list('launch'), worker: store.list('worker'),
+                ...(store.config.computerUse.enabled ? { computerUse: panelPolicy(store.config.computerUse) } : {}),
                 ...(store.config.panel.editor ? { editorAvailable: true } : {}) } satisfies ConfigList);
         },
         'GET /api/configurations/:kind/template': ({ res, params, url }) => {

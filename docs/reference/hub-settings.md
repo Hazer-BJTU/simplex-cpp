@@ -76,18 +76,19 @@ frame opacity as the surrounding panel when the current theme shows a wallpaper.
 
 ## Computer use
 
-Desktop access defaults to off. Use an isolated desktop and authorize only
-trusted ordinary session IDs. Follow the
+Desktop access defaults to off. Use an isolated desktop and a trusted panel.
+Follow the
 [computer use tutorial](../deployment/computer-use.md)
 to install the optional RobotJS and PNG modules and declare the two remote
-tools. This example permits observation for a session named `desktop`.
+tools. This example lets panel operators authorize observation and mouse
+control for individual ordinary sessions. Keyboard input remains unavailable.
 
 ```json
 {
   "computerUse": {
     "enabled": true,
-    "allowedSessions": ["desktop"],
-    "permissions": {"mouse": false, "keyboard": false},
+    "authorization": "session",
+    "permissions": {"mouse": true, "keyboard": false},
     "frameTtlSeconds": 60,
     "screenshots": {
       "directory": "",
@@ -98,6 +99,19 @@ tools. This example permits observation for a session named `desktop`.
   }
 }
 ```
+
+| `authorization` | Who can use the desktop |
+| --- | --- |
+| `allowlist` (default) | Only ordinary sessions named in `allowedSessions` (default `[]`). A reused ID gets the same access. The panel can display this policy. |
+| `session` | Only explicitly granted sessions. Omit `allowedSessions` or set it to `[]`. Every panel operator can grant access within the host's device limits. |
+
+In session mode, choose **Allow desktop observation** in **Create a session**.
+Mouse and keyboard are separate options. New sessions start with no grant
+unless you opt in. Use **More actions → Computer Use** to inspect access.
+Stop and disconnect the worker before editing. Clear observation and save
+to revoke access. The Hub persists grants across restarts in `hub.json`.
+Deleting a session also deletes its grant. Headless workers cannot use the
+desktop. Only host settings require a Hub restart.
 
 An empty directory selects `<dataDir>/cache/screenshots`. Relative paths
 resolve against the Hub startup file. On Windows use a relative directory

@@ -7,12 +7,11 @@ time. The worker receives a temporary PNG path. When the driver calls
 in a separate conversation. The driver sees the analysis in text. Screenshot
 paths, tool arguments and analysis can remain in session history.
 
-**Hub version.** This guide uses `schema_file`. Use a Hub build with support
-for [bundled tool files](../reference/worker-settings.md#declare-a-hub-tool-at-startup).
-You can keep the v1.5.0 worker. With the v1.5.0 Hub, replace the
-`- schema_file: computer-use.yaml` line with the two list entries from
-the installed package's `dist/schemas/computer-use.yaml`, indented under
-`tools`.
+**Hub version.** Use a Hub build with session permissions in **Create a
+session** and support for [bundled tool files](../reference/worker-settings.md#declare-a-hub-tool-at-startup).
+You can keep the v1.5.0 worker. The v1.5.0 Hub requires the
+[session ID allowlist](../reference/hub-settings.md#computer-use) and the
+two entries from `dist/schemas/computer-use.yaml` inline under `tools`.
 
 ## Check both installations
 
@@ -67,17 +66,19 @@ npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-sav
 
 ## Prepare storage and profiles before creating a session
 
-1. Merge the following into the Hub's `hub.config.jsonc`. Keep existing
-   listener and authentication settings. Use your planned session ID in
-   `allowedSessions`. The grant applies again if you reuse that ID.
-   Headless subagents cannot use the desktop routes.
+1. Configure the host once. Merge the following into `hub.config.jsonc`,
+   remove any old `allowedSessions` list and restart the Hub. Keep existing
+   listener and authentication settings. Use `session` only with trusted
+   panel operators. Anyone with panel access can grant desktop access up
+   to these device limits. Set either device to `false` to prohibit it
+   across all sessions. New sessions start with no grant.
 
 ```json
 {
   "computerUse": {
     "enabled": true,
-    "allowedSessions": ["desktop"],
-    "permissions": { "mouse": false, "keyboard": false },
+    "authorization": "session",
+    "permissions": { "mouse": true, "keyboard": true },
     "screenshots": { "directory": "" }
   }
 }
@@ -168,12 +169,27 @@ hub_remote_call:
     - schema_file: computer-use.yaml
 ```
 
-Choose **Validate** on both saved files. Now create the ordinary session
-`desktop` with that pair and select **Start**. A managed allocation keeps
-its startup snapshot. If it was already bound with missing declarations,
-the wrong executable or a missing path mapping, select the corrected
-profiles in a **new session** and update the Hub grant for that ID.
-Restarting a bound session reuses its old settings. See
+## Grant observation in the panel
+
+1. Choose **Validate** on both saved files. Open **Create a session**,
+   enter an ID such as `desktop` and select the launch and worker profiles.
+2. Under **Computer Use**, select **Allow desktop observation**. Leave
+   **Mouse control** and **Keyboard input** unchecked. Changing profiles
+   resets these choices. The panel checks declarations and path settings.
+   Verify actual file access and vision support separately.
+3. Choose **Create session**. Check for **View only** in the session header,
+   then select **Start**. A tool declaration alone grants no desktop access.
+
+![Create a session with desktop observation enabled and both input devices off](./assets/desktop-session.png)
+
+For an existing session, stop the worker and wait for it to disconnect.
+Wait for process cleanup or launch recovery to finish as well.
+Open **More actions → Computer Use**, make the same selections and choose
+**Save changes**. Start the worker again. Permission changes take effect
+without a Hub restart and leave the worker configuration intact.
+
+A managed allocation keeps its startup snapshot. If it lacks tools or a
+path mapping, create a new session with the corrected profiles. See
 [session lifecycle](../hub/configurations.md#session-lifecycle).
 
 ## Verify the first run
@@ -218,19 +234,30 @@ does not verify the catalogue.
    Expect a path, frame ID and dimensions, then a separate vision request
    and a text answer. File transmission to the auxiliary provider has no
    additional approval. Stop if the returned word is incorrect.
-2. **Mouse.** Change only `computerUse.permissions.mouse` to `true`,
-   restart the Hub and reconnect the session. Ask the model to observe
+2. **Mouse.** Stop the worker and wait for disconnection. In **More actions
+   → Computer Use**, enable **Mouse control**, save and start the worker.
+   Ask the model to observe
    again and check that the image includes the bottom-right corner of the
    primary display. Locate a harmless target away from the top-left corner
    and move the pointer there using the PNG's own pixels. Check the proposed
    coordinates before approving. Stop if the pointer misses the target.
    Only then try one click in the test window and inspect the new frame.
-3. **Keyboard.** Enable `computerUse.permissions.keyboard` separately,
-   restart the Hub and focus an empty test editor. Ask for a fresh
+3. **Keyboard.** Repeat the stop, edit and start steps with **Keyboard
+   input**. Focus an empty test editor. Ask for a fresh
    observation and a short printable test string. Review the target and
    text before approving. Never type credentials. Focus can change between
-   observation and dispatch. Revoke unnecessary grants and restart the Hub
-   after testing.
+   observation and dispatch.
+
+To revoke access, cancel any active run, stop the worker and wait for it
+to disconnect. In **More actions → Computer Use**, clear **Allow desktop
+observation** and choose **Save changes**. This clears both devices too.
+Already dispatched input cannot be undone. Grants survive a Hub restart
+and end when the session is deleted. Headless subagents never inherit them.
+
+The panel disables devices that the host prohibits. For example, this
+Hub allows mouse control and prohibits keyboard input.
+
+![Computer Use on a narrow screen with keyboard input disabled by the Hub](./assets/desktop-permissions.png)
 
 ## Frame lifetime and recovery
 
@@ -246,7 +273,7 @@ cancellation, disconnection and shutdown trigger cleanup. See
 | --- | --- |
 | Missing tools or `not_implemented` | Check the two builds, worker YAML and the launch executable. Verify the catalogue in a fresh managed session. |
 | `backend_unavailable`, `unsupported_environment` or `desktop_unavailable` | Check the optional modules under the effective Hub data directory, the interactive login, OS permissions and primary display. On X11 verify that the Hub can run `xrandr`. |
-| `computer_disabled` or `permission_denied` | Check the exact ordinary session grant, device flags and operating system permissions. Restart the Hub after settings changes. |
+| `computer_disabled` or `permission_denied` | Check **More actions → Computer Use** and the host device limits. If the controls are missing, check the Hub version and `computerUse.enabled`. Restart the Hub only after editing its startup file. |
 | `desktop_busy` | Wait for the other operation or run to finish, or have its operator cancel it. |
 | Missing path or `screenshot_directory_unavailable` | Check the launch snapshot, worker-side mount and file permissions. Inspect the PNG during the same run. |
 | `stale_frame`, `frame_expired` or `click_dispatched: false` | Request a fresh observation. A layout change can stop a click after the pointer moved. Verify the new primary and target first. |

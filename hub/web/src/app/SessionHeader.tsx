@@ -17,6 +17,7 @@ import {
     Tooltip,
 } from '../ui/overlays.tsx';
 import { useClient } from './ClientContext.tsx';
+import { accessLabel, ComputerUseDialog } from './ComputerUse.tsx';
 
 /** What the worker process is doing, in the words the buttons use. */
 function processState(session: SessionDescription): {
@@ -121,6 +122,8 @@ export function SessionHeader() {
     const inspectorOpen = usePanel((state) => state.inspectorOpen);
     const setInspectorOpen = usePanel((state) => state.setInspectorOpen);
     const [pending, setPending] = useState<Confirmation | null>(null);
+    const [desktopSession, setDesktopSession] = useState<string | null>(null);
+    useEffect(() => { setDesktopSession(null); }, [selected]);
     const cancelRef = useRef<HTMLButtonElement>(null);
     // What the open menu asked for, readable from the menu's close handler: the
     // state update has not rendered there yet, and the ref is the only way to
@@ -211,6 +214,11 @@ export function SessionHeader() {
                 <Status tone={session.connected ? 'info' : 'warn'}>
                     {session.connected ? 'worker attached' : 'worker disconnected'}
                 </Status>
+                {session.computer_use?.access.observe && (
+                    <Badge tone="warn" title="Desktop access for this session">
+                        <Glyph name="desktop" size="sm" />{accessLabel(session.computer_use.access)}
+                    </Badge>
+                )}
                 {pendingApprovals > 0 && (
                     <span title="tool calls waiting for a decision" data-testid="session-approval-count">
                         <Status tone="warn">
@@ -292,6 +300,14 @@ export function SessionHeader() {
                             </span>
                         </MenuItem>
 
+                        {session.computer_use && (
+                            <MenuItem hint={accessLabel(session.computer_use.access)}
+                                onSelect={() => { dismiss(); setDesktopSession(sessionId); }}>
+                                <span className="inline-flex items-center gap-2">
+                                    <Glyph name="desktop" size="sm" /> Computer Use
+                                </span>
+                            </MenuItem>
+                        )}
                         <MenuSeparator />
                         <MenuLabel>destructive</MenuLabel>
                         <MenuItem
@@ -320,6 +336,13 @@ export function SessionHeader() {
                 </Menu>
             </div>
 
+            {desktopSession === sessionId && session.computer_use && (
+                <ComputerUseDialog session={sessionId} status={session.computer_use} busy={busy}
+                    onClose={() => {
+                        setDesktopSession(null);
+                        requestAnimationFrame(() => moreRef.current?.focus());
+                    }} />
+            )}
             {pending && (
                 // The question is answered in place, where it was asked: the
                 // header is already the operator's, and a scrim over the

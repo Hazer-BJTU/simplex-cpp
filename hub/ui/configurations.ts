@@ -1,3 +1,5 @@
+import type { ComputerUsePolicy } from './protocol.ts';
+
 /** Authenticated configuration-library API. IDs never contain paths or suffixes. */
 export type ConfigKind = 'launch' | 'worker';
 
@@ -15,6 +17,8 @@ export interface ConfigFile {
 
 /** Lists contain names only, never source text, credentials or session tokens. */
 export interface ConfigList {
+    /** Present when this Hub offers desktop access. No session IDs are disclosed. */
+    computerUse?: ComputerUsePolicy;
     /** True when the Hub administrator configured a host editor. */
     editorAvailable?: boolean;
     /** Saved launcher names only; no source text or credentials. */
@@ -29,6 +33,13 @@ export interface ConfigSelection {
     launchConfig: string;
     /** Selected worker library name. */
     workerConfig: string;
+}
+
+/** Static profile checks only. The Hub does not capture a frame or contact providers. */
+export interface ComputerUseCheck {
+    observationBlocked?: string;
+    inputBlocked?: string;
+    warning?: string;
 }
 
 /** Source selection affects template text only, never creates a session. */

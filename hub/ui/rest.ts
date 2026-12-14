@@ -3,11 +3,11 @@ import type { SkillList, SkillDocument, SkillTemplate } from './skills.ts';
 import type {
     ApiErrorBody, HubMetadata, SessionSpec, SessionResponse, SessionListResponse,
     RemovedResponse, SupervisorResult, EventsResponse, LogsResponse, SnapshotView,
-    SubagentDescription, PanelMessage,
+    SubagentDescription, PanelMessage, ComputerUseGrant,
 } from './protocol.ts';
 import type { AnswerQuery, AnswerPage } from './answers.ts';
 import type {
-    ConfigKind, ConfigList, ConfigFile, ConfigSelection, ConfigTemplateQuery,
+    ConfigKind, ConfigList, ConfigFile, ConfigSelection, ConfigTemplateQuery, ComputerUseCheck,
     ConfigTemplateResponse, ConfigPreviewRequest, ConfigPreviewResponse,
     ConfigValidateRequest, ConfigValidateResponse, ConfigSaveRequest,
     ConfigRemoveRequest, ConfigRemoveResponse, ConfigRenameRequest,
@@ -23,6 +23,8 @@ export type SubagentPolicy = SubagentDescription['policy'];
 export type RecoveryAction = 'retry' | 'confirm-terminated';
 /** Create an ordinary session. Starting its worker is a separate action. */
 export interface CreateSessionRequest {
+    /** Omit to leave session-mode access off. Independent of worker configuration. */
+    computerUse?: ComputerUseGrant;
     /** New ordinary session ID: 1-128 characters from [A-Za-z0-9_-]. */
     session: string;
     /** Operator launch/configuration description, distinct from private launcher state. */
@@ -145,6 +147,8 @@ export interface RestOperations {
     'GET /api/configurations/:kind/template': RestOperation<{ kind: ConfigKind }, ConfigTemplateQuery, never, { 200: ConfigTemplateResponse }>;
     /** Preview worker endpoint URL strings from operator launcher source. */
     'POST /api/configurations/preview': RestOperation<never, never, ConfigPreviewRequest, { 200: ConfigPreviewResponse }>;
+    /** Check a library pair or an existing session's immutable snapshot. */
+    'POST /api/configurations/computer-use': RestOperation<never, never, ConfigSelection | { session: string }, { 200: ComputerUseCheck }>;
     /** Validate source without saving it or starting a worker. */
     'POST /api/configurations/:kind/validate': RestOperation<{ kind: ConfigKind }, never, ConfigValidateRequest, { 200: ConfigValidateResponse }>;
     /** Read the saved file and its host path, including files named template. */
@@ -186,6 +190,8 @@ export interface RestOperations {
     'GET /api/sessions/:id/snapshot': RestOperation<{ id: string }, never, never, { 200: SnapshotView }>;
     /** Replace saved configuration snapshots for a stopped, disconnected session. */
     'POST /api/sessions/:id/configurations': RestOperation<{ id: string }, never, ConfigSelection, { 200: SessionResponse }>;
+    /** Replace a stopped ordinary session's desktop grant without rewriting its snapshot. */
+    'PUT /api/sessions/:id/computer-use': RestOperation<{ id: string }, never, { revision: string; computerUse: ComputerUseGrant }, { 200: SessionResponse }>;
     /** Set operator-owned approval policy for a live headless session. */
     'POST /api/sessions/:id/subagent-policy': RestOperation<{ id: string }, never, SubagentPolicyRequest, { 200: SessionResponse }>;
     /** Inspect the global child-ownership recovery gate. */
@@ -207,6 +213,7 @@ export const REST_ROUTES = [
     'GET /api/configurations',
     'GET /api/configurations/:kind/template',
     'POST /api/configurations/preview',
+    'POST /api/configurations/computer-use',
     'POST /api/configurations/:kind/validate',
     'GET /api/configurations/:kind/:id/source',
     'GET /api/configurations/:kind/:id',
@@ -227,6 +234,7 @@ export const REST_ROUTES = [
     'POST /api/sessions/:id/answer',
     'GET /api/sessions/:id/snapshot',
     'POST /api/sessions/:id/configurations',
+    'PUT /api/sessions/:id/computer-use',
     'POST /api/sessions/:id/subagent-policy',
     'GET /api/subagents/recovery',
     'GET /api/sessions/:id/recovery',

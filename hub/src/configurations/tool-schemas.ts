@@ -6,6 +6,28 @@ import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from 'yaml';
 import type { Document, YAMLMap } from 'yaml';
 import { ConfigError } from '../config.ts';
 
+function mapping(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Check the same declaration envelope for bundled and inline tools.
+ * The worker still compiles the nested schema and validates arguments. */
+export function isToolDeclaration(value: unknown): value is { name: string; route: string } {
+    if (!mapping(value) || Object.keys(value).length !== 4) return false;
+    const { name, description, route, argument_schema: schema } = value;
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(name)
+        || typeof description !== 'string' || !description.trim()
+        || typeof route !== 'string' || route.length > 256 || !/^[a-z][a-z0-9_-]*(\/[a-z][a-z0-9_-]*)*$/.test(route)
+        || !mapping(schema) || schema.type !== 'object') return false;
+    const { properties = {}, required = [], additionalProperties = false, anyOf } = schema;
+    if (Object.keys(schema).some(key => !['type', 'properties', 'required', 'additionalProperties', 'anyOf'].includes(key))
+        || !mapping(properties) || !Object.values(properties).every(mapping) || additionalProperties !== false) return false;
+    const validNames = (names: unknown) => Array.isArray(names)
+        && names.every(key => typeof key === 'string' && Object.hasOwn(properties, key));
+    return validNames(required) && (anyOf === undefined || (Array.isArray(anyOf) && anyOf.length > 0
+        && anyOf.every(branch => mapping(branch) && validNames(branch.required))));
+}
+
 function readDeclarations(root: string, file: string, source: string): YAMLMap[] {
     const parts = file.split('/');
     if (!/\.ya?ml$/.test(file) || parts.some(part => !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))) {
@@ -43,18 +65,8 @@ function readDeclarations(root: string, file: string, source: string): YAMLMap[]
     });
     return doc.contents.items.map((entry, index) => {
         const at = source + '[' + index + ']';
-        if (!isMap(entry) || entry.items.length !== 4 || !entry.has('name') || !entry.has('description')
-            || !entry.has('route') || !entry.has('argument_schema')) {
-            throw new ConfigError(at + ' requires only name, description, route and argument_schema');
-        }
-        const name: unknown = entry.get('name');
-        const description: unknown = entry.get('description');
-        const route: unknown = entry.get('route');
-        if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(name)
-            || typeof description !== 'string' || !description.trim()
-            || typeof route !== 'string' || route.length > 256 || !/^[a-z][a-z0-9_-]*(\/[a-z][a-z0-9_-]*)*$/.test(route)
-            || entry.getIn(['argument_schema', 'type']) !== 'object') {
-            throw new ConfigError(at + ' has an invalid tool name, description, route or object argument schema');
+        if (!isMap(entry) || !isToolDeclaration(entry.toJS(doc))) {
+            throw new ConfigError(at + ' requires only a valid name, description, route and object argument_schema');
         }
         return entry;
     });

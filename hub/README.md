@@ -368,8 +368,9 @@ their base prompts.
 | `toolRequests.questionTimeoutMs` | `1800000` | ceiling for an `ask_user` wait (at least `1000`); the route uses the worker's declared budget, clamped to this value, instead of `timeoutMs` |
 | `listen.host`, `listen.port` | `127.0.0.1`, `8800` | panel and API listener |
 | `dataDir` | `~/.simplex/hub` | Hub records, config sources, logs and event history; managed worker allocations are separate |
-| `computerUse.enabled`, `computerUse.allowedSessions` | `false`, `[]` | [Desktop access](#desktop-access) requires both opt-in and an explicitly listed ordinary session ID |
-| `computerUse.permissions.mouse`, `computerUse.permissions.keyboard` | `false`, `false` | grant each input device separately after testing observation |
+| `computerUse.enabled`, `computerUse.authorization` | `false`, `"allowlist"` | Enable [desktop access](#desktop-access) and choose static IDs or per-session panel grants (`"session"`). |
+| `computerUse.allowedSessions` | `[]` | Ordinary session IDs in allowlist mode. Leave empty in session mode. |
+| `computerUse.permissions.mouse`, `computerUse.permissions.keyboard` | `false`, `false` | Host limits for each input device. Session mode also requires an individual grant. |
 | `computerUse.frameTtlSeconds` | `60` | maximum age of the latest frame for input or cropping |
 | `computerUse.screenshots.directory` | `""` | dedicated Hub directory, empty selects `<dataDir>/cache/screenshots` |
 | `computerUse.screenshots.maxFrames`, `computerUse.screenshots.maxBytes`, `computerUse.screenshots.ttlSeconds` | `20`, `134217728`, `600` | retained PNG count, total byte limit and lifetime in seconds |
@@ -1047,8 +1048,7 @@ original remote tools. Check the actual tool catalogue even when versions match.
 Use an isolated interactive desktop. Each approved session can read the
 primary display, transmit screenshots to its configured vision provider and,
 with input enabled, operate the focused desktop applications. Protect the
-panel, session credentials, Hub data and the desktop account. A session ID
-grant also applies if you reuse that ID. Headless subagents cannot call these
+panel, session credentials, Hub data and the desktop account. Headless subagents cannot call these
 routes. Other processes with file access can still read the PNGs.
 
 1. Install optional dependencies into the trusted Hub data directory. Replace
@@ -1059,18 +1059,27 @@ routes. Other processes with file access can still read the PNGs.
    npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
    ```
 
-2. Merge the following into `hub.config.jsonc`, replace `desktop` with the
-   exact session ID you intend to authorize and restart the Hub.
+2. On a Hub with per-session permissions, merge the following into
+   `hub.config.jsonc`, remove any previous `allowedSessions` entries and
+   restart the Hub once. Anyone with panel access can grant desktop
+   access up to these device limits. Disable either device here to
+   prevent its use by every session.
 
    ```json
    {
      "computerUse": {
        "enabled": true,
-       "allowedSessions": ["desktop"],
-       "permissions": {"mouse": false, "keyboard": false}
+       "authorization": "session",
+       "permissions": {"mouse": true, "keyboard": true}
      }
    }
    ```
+
+   Existing installations default to `"authorization": "allowlist"`.
+   They grant access by exact ID in `allowedSessions`, including when
+   an ID is reused. The panel shows that policy read-only. Session mode
+   starts each new session with no grant. It stores permissions in
+   `hub.json` and removes them with the session.
 
 3. A local worker reads the same absolute PNG path. For Docker, SSH or a
    custom command launcher, share the dedicated cache directory in advance
@@ -1090,18 +1099,23 @@ routes. Other processes with file access can still read the PNGs.
    `- schema_file: computer-use.yaml` under `hub_remote_call.tools`.
    This adds both desktop declarations. The v1.5.0 Hub requires those
    declarations inline as described in the tutorial.
-   Select the saved launch and worker files in a new session. A bound
+   In **Create a session**, select the saved launch and worker files.
+   Check **Allow desktop observation** only, then create the session
+   and start its worker. Changing either selector resets the grant. A bound
    managed allocation retains its configuration even after a restart.
 
 5. Keep confirmation on Ask. After a text turn, [verify the registered
    tools](../docs/deployment/computer-use.md#verify-the-first-run)
    include `computer_observe`, `computer_act` and `modality_assist`.
    Observe a test window and read it through the auxiliary model before
-   granting mouse and then keyboard access. Restart the Hub after each
-   change. Cancel the run in
-   the panel to revoke access for that run. Already dispatched input cannot
-   be undone. Disable desktop access in the startup file and restart to
-   revoke the grant for future runs. Cancellation, disconnect and timeout
+   granting mouse and then keyboard access. The header shows active access.
+   Stop and disconnect the worker, open **More actions → Computer Use**,
+   edit the devices and choose **Save changes**. Start the worker again.
+   Clear observation to revoke all three permissions. Edits preserve the
+   worker snapshot and require no Hub restart.
+
+   Cancel the run in the panel to revoke access for that run. Already
+   dispatched input cannot be undone. Cancellation, disconnect and timeout
    stop new input steps. A native key or button press already in progress
    gets two seconds to complete its release. If the helper stalls, the
    Hub terminates it and suspends desktop access. Check for held keys

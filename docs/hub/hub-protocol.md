@@ -15,6 +15,7 @@ and the response body for supervisor outcomes.
 | Sessions and processes | List, create, inspect or delete sessions under `/api/sessions`. Force kill is bound to one supervised launch. |
 | Display and inspection | Read event/log tails and a saved snapshot by session. Use `POST /api/sessions/:id/answer` for exact answer pages. |
 | Configuration | Read templates and validate, save or preview reusable launch and worker files under `/api/configurations`. |
+| Desktop access | [Inspect or change grants](#desktop-access) for ordinary sessions with the authenticated panel API. |
 | Delegation | Inspect recovery and update headless approval policy. See [Headless subagents](subagents.md). |
 | Skills and decoration | Read the skill library or fetch configured background image bytes. |
 
@@ -37,6 +38,36 @@ action returns `worker_action_failed` with the same result. In either reply,
 `forced: true` can refer to a descendant. A `process` WebSocket update also
 carries the launch ID for the process it displays.
 
+### Desktop access
+
+Read `GET /api/configurations` before offering grants. An optional
+`computerUse` object reports `authorization` (`allowlist` or `session`)
+and the host's `mouse` and `keyboard` limits. Only `session` mode accepts
+grants. Session descriptions carry `computer_use.policy`, effective
+`computer_use.access` and, in session mode, an opaque `computer_use.revision`.
+Disabled Hubs, older versions and headless sessions omit this status.
+
+- Send a launch and worker selection or `{"session":"desk"}` to
+  `POST /api/configurations/computer-use` to check the library pair or
+  saved session snapshot. Once bound, the allocation record supplies
+  the worker configuration and target. Optional `observationBlocked`, `inputBlocked`
+  and `warning` strings describe missing requirements. Checks inspect
+  configuration only. The Hub repeats them when granting access.
+- `POST /api/sessions` and WebSocket `create_session` accept a top-level
+  `"computerUse":{"observe":true,"mouse":false,"keyboard":false}` alongside
+  `spec`. Select both configurations to grant access. Omission leaves a
+  new session ungranted in session mode. Input requires observation.
+- To replace the grant, stop and disconnect the worker. Send the current
+  `revision` and the complete `computerUse` object to
+  `PUT /api/sessions/:id/computer-use`. Send all three flags as `false` to
+  revoke. The response contains the updated `session`. A busy session,
+  pending process cleanup, unconfirmed managed launch or stale revision
+  returns 409. Wait for cleanup or recovery, then refresh before retrying.
+
+The grant belongs to this ordinary session. It survives a Hub restart,
+requires no worker configuration change and ends with the session.
+See [Computer use](../deployment/computer-use.md) for the setup and checks.
+
 ## Panel WebSocket
 
 Connect to `/panel/ws` and exchange JSON text messages with `v: 1` and
@@ -51,7 +82,7 @@ a `type` discriminator. The Hub announces its protocol and capabilities in
 | `subscribe` | `session`, optional `since`, `paged`, `replace`, `request_id` | sends `subscribed` with the transcript after `since`; `paged: true` opts into paced replay when `transcript-pages` is advertised |
 | `unsubscribe` | `session` | stops live messages for that session |
 | `list_sessions` | — | answers with `sessions` |
-| `create_session` | `session`, optional `spec` | answers with `created`, or `session_exists` / `invalid_session` |
+| `create_session` | `session`, optional `spec` and `computerUse` | answers with `created`, or `session_exists` / `invalid_session` |
 | `delete_session` | `session` | requests session removal and emits `session_removed` on success |
 | `worker` | `session`, `action`: `start`\|`stop`\|`restart`\|`force-kill`. Force kill requires the captured `lifecycle_id`. Start and restart accept `spec`. | answers with `accepted` (carrying the result) or `worker_action_failed` |
 | `input` | `session`, `operation?`: `message` \| `continue` \| `compact`, optional `content`, `request_id`, `options` | Omitted `operation` means `message`. `message` requires content; `continue` and `compact` omit it. Validates, sends a payload, answers with `accepted` and `request_id` |

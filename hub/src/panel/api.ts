@@ -8,7 +8,10 @@ import { approvalArgumentPreview } from '../protocol/approval-preview.ts';
 import { approvalSnapshot } from '../protocol/approval-snapshot.ts';
 import { readAnswer } from '../worker/answers.ts';
 import { answerQuery } from '../../shared/answers.ts';
-import { ConfigurationStore } from '../configurations/store.ts';
+import { randomUUID } from 'node:crypto';
+import { ConfigurationStore, configError } from '../configurations/store.ts';
+import { desktopAccess, panelPolicy, requestedGrant } from '../computer/access.ts';
+import { checkBeforeSave, profileCheck, requireProfile, snapshotCheck } from '../computer/profile.ts';
 import { configurationRoutes } from '../configurations/routes.ts';
 import { selection, snapshotConfigs } from '../configurations/session.ts';
 /**
@@ -335,6 +338,13 @@ export function createPanelApi({
     /** One description for panel consumers, including its pending questions. */
     function describeForPanel(session: Session): SessionDescription {
         const description = session.describe();
+        if (session.kind === 'ordinary' && config.computerUse.enabled) {
+            description.computer_use = {
+                policy: panelPolicy(config.computerUse),
+                access: desktopAccess(config.computerUse, session),
+                ...(config.computerUse.authorization === 'session' ? { revision: session.computerUseRevision } : {}),
+            };
+        }
         if (session.kind === 'ordinary' && (!session.process || ['exited', 'failed'].includes(session.process.state))
             && supervisor.hasChildJobs?.(session)) description.child_job_cleanup_pending = true;
         return { ...description, pending_questions: questions.count(session.id) };
@@ -382,11 +392,47 @@ export function createPanelApi({
         else onSessionsChanged?.(sessions);
     }
 
+    /** Never acknowledge or broadcast a grant that could not be persisted. */
+    function saveAccess(session: Session, grant: Session['computerUse']): void {
+        const previous = session.computerUse;
+        session.computerUse = grant;
+        if (!state.flush(registry.list())) {
+            session.computerUse = previous;
+            throw configError('Could not save desktop access. Check Hub storage.', 500);
+        }
+        session.computerUseRevision = randomUUID();
+    }
+
+    /** REST and WebSocket creation have exactly the same grant and snapshot checks. */
+    function createOrdinary(id: string, spec: SessionSpec, request: unknown): Session {
+        const grant = request === undefined ? undefined : requestedGrant(config.computerUse, request);
+        const selected = selection(spec);
+        if (grant && !selected) throw configError('Select launch and worker configurations for desktop access');
+        function register(): undefined {
+            const session = registry.create(id, spec);
+            try {
+                if (grant) saveAccess(session, grant);
+                else persist({ immediate: true });
+            } catch (error) {
+                registry.remove(id);
+                throw error;
+            }
+        }
+        // Missing hub.json can leave an orphaned snapshot with no registered owner.
+        if (selected) snapshotConfigs(configurations, id, selected, true, { check: checkBeforeSave(config, grant), commit: register });
+        else register();
+        const session = registry.require(id);
+        broadcastSession(session);
+        return session;
+    }
+
     /** Delete restorable history before forgetting an inactive session ID. */
     async function removeSession(session: Session): Promise<void> {
         // For managed sessions, target cleanup must succeed before forgetting
         // the Hub-local reference. Failures retain retryable cleanup intent.
         await supervisor.removeStorage(session, () => {
+            // A failed final registry write must never revive a deleted desktop grant.
+            if (session.computerUse) saveAccess(session, undefined);
             questions.cancel(session.id, 'session_removed');
             transcripts.remove(session.id);
             rmSync(sessionDir(config, session.id), { recursive: true, force: true });
@@ -723,6 +769,43 @@ export function createPanelApi({
     const routes: Record<string, RouteHandler> = {
         ...configurationRoutes(configurations, supervisor),
         ...skillRoutes(new SkillStore(config.dataDir)),
+        'POST /api/configurations/computer-use': async ({ req, res }) => {
+            const body = await readJsonBody(req, 4096);
+            if (!body || typeof body !== 'object' || Array.isArray(body)) throw configError('Expected a profile pair or session');
+            if ('session' in body) {
+                if (typeof body.session !== 'string') throw configError('Expected a session ID');
+                const session = requireSession(res, body.session);
+                if (session) sendJson(res, 200, snapshotCheck(config, session.id).check);
+                return;
+            }
+            const selected = selection(body);
+            if (!selected) throw configError('Select both configurations');
+            sendJson(res, 200, profileCheck(configurations, selected));
+        },
+        'PUT /api/sessions/:id/computer-use': async ({ req, res, params }) => {
+            const body = await readJsonBody(req, 4096);
+            const session = requireSession(res, params.id as string);
+            if (!session) return;
+            if (!body || typeof body !== 'object' || !('computerUse' in body)) throw configError('Expected a computerUse grant');
+            const grant = requestedGrant(config.computerUse, body.computerUse);
+            if (!('revision' in body) || body.revision !== session.computerUseRevision) {
+                sendError(res, 409, 'stale_revision', 'Desktop access changed. Reopen Computer Use and try again.');
+                return;
+            }
+            if (supervisor.isRunning(session) || session.connected || session.process?.windowsJob || supervisor.hasChildJobs?.(session)) {
+                sendError(res, 409, 'session_busy', 'Stop and disconnect the worker before changing desktop access.');
+                return;
+            }
+            const { check, dispatchPending } = snapshotCheck(config, session.id);
+            if (dispatchPending) {
+                sendError(res, 409, 'session_busy', 'The previous managed launch is still unconfirmed.');
+                return;
+            }
+            if (grant) requireProfile(check, grant);
+            saveAccess(session, grant);
+            broadcastSession(session);
+            sendJson(res, 200, { session: describeForPanel(session) } satisfies SessionResponse);
+        },
         'POST /api/sessions/:id/configurations': async ({ req, res, params }) => {
             const session = requireSession(res, params.id as string);
             if (!session) return;
@@ -741,7 +824,9 @@ export function createPanelApi({
                 sendError(res, 400, 'invalid_configuration', 'Select both configurations');
                 return;
             }
-            snapshotConfigs(configurations, session.id, selected, true);
+            const grant = config.computerUse.enabled && config.computerUse.authorization === 'session' ? session.computerUse : undefined;
+            snapshotConfigs(configurations, session.id, selected, true, { check: checkBeforeSave(config, grant) });
+            session.computerUseRevision = randomUUID();
             session.spec = { ...session.spec, ...selected };
             persist({ immediate: true });
             broadcastSession(session);
@@ -795,7 +880,7 @@ export function createPanelApi({
 
         'POST /api/sessions': async ({ req, res }) => {
             const parsed = await readJsonBody(req, config.limits.maxMessageBytes) as
-                { session?: unknown; spec?: unknown };
+                { session?: unknown; spec?: unknown; computerUse?: unknown };
             const id = parsed.session;
             if (!isValidSessionId(id) || isSubagentId(id)) {
                 sendError(res, 400, 'invalid_session', 'session id must be 1-128 [A-Za-z0-9_-]');
@@ -812,16 +897,10 @@ export function createPanelApi({
                 return;
             }
             try {
-                const selected = selection(rawSpec);
-                // A lost/corrupt hub.json may leave an orphan snapshot. With no
-                // registered session, a new creation may replace that snapshot.
-                if (selected) snapshotConfigs(configurations, id, selected, true);
-                const session = registry.create(id, rawSpec);
-                session.spec = rawSpec;
-                persist({ immediate: true });
-                broadcastSession(session);
+                const session = createOrdinary(id, rawSpec, parsed.computerUse);
                 sendJson(res, 201, { session: describeForPanel(session) } satisfies SessionResponse);
             } catch (error) {
+                if (error instanceof Error && 'status' in error && error.status === 500) throw error;
                 sendError(res, 400, 'invalid_session',
                     error instanceof Error ? error.message : String(error));
             }
@@ -1052,18 +1131,13 @@ export function createPanelApi({
                     return;
                 }
                 try {
-                    const selected = selection(message.spec);
-                    if (selected) snapshotConfigs(configurations, message.session, selected, true);
+                    const fresh = createOrdinary(created, message.spec ?? {}, message.computerUse);
+                    send(client, { type: 'created', session: describeForPanel(fresh) });
                 } catch (error) {
                     send(client, { type: 'error', error: 'invalid_session', request: message,
                         message: error instanceof Error ? error.message : String(error) });
                     return;
                 }
-                const fresh = registry.create(created, message.spec ?? {});
-                fresh.spec = message.spec ?? {};
-                persist({ immediate: true });
-                broadcastSession(fresh);
-                send(client, { type: 'created', session: describeForPanel(fresh) });
                 return;
             }
             case 'delete_session': {

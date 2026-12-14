@@ -22,9 +22,12 @@
     },
 
     // Desktop access requires optional local modules and a session grant.
-    // See Desktop access in README.md before enabling mouse or keyboard input.
+    // Use "session" to let trusted panel operators grant access when creating
+    // or editing a session. Leave allowedSessions empty in that mode.
+    // The device flags cap what operators can enable. See Desktop access in README.md.
     "computerUse": {
         "enabled": false,
+        "authorization": "allowlist",
         "allowedSessions": [],
         "permissions": { "mouse": false, "keyboard": false }
     },

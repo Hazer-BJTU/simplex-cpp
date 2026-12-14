@@ -2,10 +2,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { dirname, join, type posix } from 'node:path';
+import { dirname, join, win32, type posix } from 'node:path';
+import { qualifiedWindowsPath } from '../config.ts';
 import type { HubConfig } from '../config.ts';
 import { sessionLaunch } from '../configurations/session.ts';
-import { screenshotPaths } from '../configurations/store.ts';
+import type { LaunchDocument } from '../configurations/store.ts';
+import type { ManagementTarget } from '../launch/managed-launcher.ts';
+import { targetPaths } from '../launch/management.ts';
 import { readManagedSession } from '../launch/managed-sessions.ts';
 import { privateDirectory } from '../subagents/storage.ts';
 import { ToolFailure } from '../worker/tool-context.ts';
@@ -16,17 +19,27 @@ export function screenshotRoot(config: HubConfig): string {
 
 interface WorkerDirectory { root: string; paths: typeof posix }
 
-export function workerDirectory(config: HubConfig, id: string): WorkerDirectory {
-    const launch = sessionLaunch(config, id)?.launch;
-    const paths = screenshotPaths(launch);
-    if (launch?.computerUse) return { root: launch.computerUse.screenshotDirectory, paths };
-    const target = launch?.management?.target ?? readManagedSession(config, id)?.launcher.target;
+/** Use the bound target for both preflight and delivery. The launch file
+ * supplies the shared-folder mapping even after the worker is bound. */
+export function screenshotMapping(config: HubConfig, launch: LaunchDocument | undefined,
+    target: ManagementTarget | undefined = launch?.management?.target): WorkerDirectory | null {
+    const paths = targetPaths(target ?? { kind: 'local' });
+    if (launch?.computerUse) {
+        const root = launch.computerUse.screenshotDirectory;
+        const absolute = paths === win32 ? qualifiedWindowsPath(root) : paths.isAbsolute(root);
+        return absolute ? { root, paths } : null;
+    }
     const local = target ? target.kind === 'local' : (launch?.launcher ?? config.launcher).kind === 'simplex-worker';
-    if (!local) {
+    return local ? { root: screenshotRoot(config), paths } : null;
+}
+
+export function workerDirectory(config: HubConfig, id: string): WorkerDirectory {
+    const mapping = screenshotMapping(config, sessionLaunch(config, id)?.launch, readManagedSession(config, id)?.launcher.target);
+    if (!mapping) {
         throw new ToolFailure('screenshot_directory_unavailable',
             'configure the shared screenshot directory in the launch profile');
     }
-    return { root: screenshotRoot(config), paths };
+    return mapping;
 }
 
 function removeEmpty(path: string): void {

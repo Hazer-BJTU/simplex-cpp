@@ -38,9 +38,9 @@ function fixture(t, options = {}, implementation) {
     });
     service.start();
 
-    function client(id, kind = 'ordinary') {
+    function client(id, kind = 'ordinary', computerUse) {
         const lifetime = new AbortController();
-        const caller = { id, kind, runSignal: () => lifetime.signal };
+        const caller = { id, kind, computerUse, runSignal: () => lifetime.signal };
         const call = async (act, args, signal = new AbortController().signal) => {
             const result = await service.execute({ caller, request: { arguments: args }, signal, validate() {} }, act);
             return Object.fromEntries(result.records[0].fields.map(({ name, value }) => [name, value]));
@@ -104,6 +104,24 @@ it('binds immutable captures to one run and maps a crop on a negative-origin des
     assert.ok(!existsSync(first.path) && !existsSync(next.path));
     await assert.rejects(observe(), { code: 'aborted' });
     await second.observe();
+});
+
+it('intersects individual desktop grants with the host limits before accessing the desktop', async t => {
+    const { client, calls } = fixture(t, { authorization: 'session', allowedSessions: [],
+        permissions: { keyboard: false, mouse: true } });
+    const grant = { observe: true, mouse: true, keyboard: true };
+    await assert.rejects(client('other').observe(), { code: 'permission_denied' });
+    await assert.rejects(client('child', 'headless', grant).observe(), { code: 'permission_denied' });
+    const viewer = client('one', 'ordinary', { ...grant, mouse: false });
+    const frame = await viewer.observe();
+    await assert.rejects(viewer.act(frame.frame_id, { action: 'move', x: 2, y: 1 }), { code: 'permission_denied' });
+    viewer.finish();
+    const operator = client('two', 'ordinary', grant);
+    const { frame_id } = await operator.observe();
+    await assert.rejects(operator.act(frame_id, { action: 'type', text: 'test' }), { code: 'permission_denied' });
+    assert.equal(calls.length, 2);
+    await operator.act(frame_id, { action: 'move', x: 2, y: 1 });
+    assert.equal(calls.length, 3);
 });
 
 it('enforces the host policy and validates the entire action before any native input', async t => {

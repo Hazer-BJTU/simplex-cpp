@@ -9,9 +9,10 @@ import { promisify } from 'node:util';
 import { parse, stringify } from 'yaml';
 import { parseConfigText } from '../../src/config.ts';
 import { ConfigurationStore } from '../../src/configurations/store.ts';
-import { snapshotConfigs } from '../../src/configurations/session.ts';
+import { HubState } from '../../src/state/persist.ts';
+import { readManagedSession } from '../../src/launch/managed-sessions.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
-import { startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
+import { api, startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { fakeDesktop } from '../helpers/desktop.js';
 
@@ -122,6 +123,51 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         assert.equal(existsSync(file), false);
     });
 
+it('launches the normal worker when a failed desktop creation is retried without profile selectors',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const ctx = await startE2eHub({ computerUse: { enabled: true, authorization: 'session' } });
+        const target = mkdtempSync(join(tmpdir(), 'simplex-unused-target-'));
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            for (const dir of [target, ctx.config.dataDir]) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+        });
+        const store = new ConfigurationStore(ctx.config);
+        const launch = parseConfigText(store.read('launch', 'local').text, 'local.jsonc');
+        launch.management.executable = join(dirname(WORKER_BIN), process.platform === 'win32' ? 'simplex.exe' : 'simplex');
+        launch.management.root = target;
+        store.save('launch', 'unused', JSON.stringify(launch), null);
+        store.save('worker', 'desktop', store.read('worker', 'default').text
+            + '\nhub_remote_call:\n  endpoint: "{{hub.tools_endpoint}}"\n  tools: [{schema_file: computer-use.yaml}]\n', null);
+        t.mock.method(HubState.prototype, 'save', () => false, { times: 1 });
+        const failed = await api(ctx.base, '/api/sessions', { method: 'POST', body: {
+            session: 'retry', spec: { launchConfig: 'unused', workerConfig: 'desktop' },
+            computerUse: { observe: true, mouse: false, keyboard: false },
+        } });
+        assert.equal(failed.status, 500);
+        const retry = await api(ctx.base, '/api/sessions', { method: 'POST', body: { session: 'retry' } });
+        assert.equal(retry.status, 201);
+        assert.deepEqual(retry.body.session.spec, {});
+        const session = ctx.hub.registry.require('retry');
+        const started = await ctx.hub.supervisor.start(session, { provider: 'mock', model: 'mock-auto' });
+        assert.equal(started.ok, true, started.error);
+        await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+        assert.equal(readManagedSession(ctx.config, session.id), null);
+        let tools;
+        ctx.hub.mock.scenarioDelta = (_, body) => {
+            tools = body.tools.map(tool => tool.function.name);
+            return { text: 'ready' };
+        };
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        panel.send({ type: 'input', session: session.id, request_id: 'retry',
+            content: [{ type: 'text', modality: 'text', raw: 'ready' }] });
+        await panel.waitFor(m => m.envelope?.event === 'run_finished', { timeout: 15000 });
+        assert.ok(tools.includes('plan'));
+        assert.ok(!tools.includes('computer_observe') && !tools.includes('computer_act'));
+    });
+
 it('runs the documented observation-only setup and catalogue check on a managed worker',
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const guide = readFileSync(new URL('../../../docs/deployment/computer-use.md', import.meta.url), 'utf8')
@@ -151,8 +197,13 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         launch.management.root = target;
         store.save('worker', 'observe', stringify(worker), null);
         store.save('launch', 'observe', JSON.stringify(launch), null);
-        const session = ctx.hub.registry.create('desktop', {});
-        snapshotConfigs(store, session.id, { launchConfig: 'observe', workerConfig: 'observe' });
+        const created = await api(ctx.base, '/api/sessions', { method: 'POST', body: {
+            session: 'desktop', spec: { launchConfig: 'observe', workerConfig: 'observe' },
+            computerUse: { observe: true, mouse: false, keyboard: false },
+        } });
+        assert.equal(created.status, 201);
+        assert.deepEqual(created.body.session.computer_use.access, { observe: true, mouse: false, keyboard: false });
+        const session = ctx.hub.registry.require('desktop');
         const snapshot = parse(readFileSync(workerConfigPath(ctx.config, session.id), 'utf8'));
         const desktop = parse(readFileSync(new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
         assert.deepEqual(snapshot.hub_remote_call.tools, [...worker.hub_remote_call.tools.slice(0, 5), ...desktop]);
@@ -206,4 +257,31 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
         assert.ok(!existsSync(events));
         assert.match(driver.at(-1).messages.at(-1).content, /test word/);
+
+        const url = '/api/sessions/desktop/computer-use';
+        const grant = { revision: created.body.session.computer_use.revision,
+            computerUse: { observe: true, mouse: true, keyboard: false } };
+        assert.equal((await api(ctx.base, url, { method: 'PUT', body: grant })).status, 409);
+        const stopped = await ctx.hub.supervisor.stop(session);
+        assert.equal(stopped.ok, true);
+        // On Windows the root can exit before the Job is confirmed empty.
+        await until(() => !session.connected && !session.process?.describe().process_group_cleanup_pending);
+        // The manager is now bound. Editing the Hub-local copy cannot change the worker's tools.
+        const before = store.read('worker', 'default').text;
+        writeFileSync(workerConfigPath(ctx.config, session.id), before);
+        const checked = await api(ctx.base, '/api/configurations/computer-use', {
+            method: 'POST', body: { session: session.id },
+        });
+        assert.equal(checked.status, 200);
+        assert.deepEqual(checked.body, {});
+        const edited = await api(ctx.base, url, { method: 'PUT', body: grant });
+        assert.equal(edited.status, 200, edited.body.message);
+        assert.deepEqual(edited.body.session.computer_use.access, grant.computerUse);
+        assert.equal(readFileSync(workerConfigPath(ctx.config, session.id), 'utf8'), before);
+        const restarted = await ctx.hub.supervisor.start(session);
+        assert.equal(restarted.ok, true, restarted.error);
+        await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+        assert.deepEqual(session.computerUse, grant.computerUse);
+        await run('restarted');
+        assert.ok(driver.at(-1).tools.some(tool => tool.function.name === 'computer_act'));
     });

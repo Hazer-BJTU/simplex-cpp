@@ -23,15 +23,24 @@ export function selection(raw: unknown): ConfigSelection | null {
     return { launchConfig: value.launchConfig, workerConfig: value.workerConfig };
 }
 
-/** Validate both files before publication. Directory replacement is synchronous;
- * on a failed rename the old snapshot is restored before the request returns. */
-export function snapshotConfigs(store: ConfigurationStore, sessionId: string, selected: ConfigSelection, replace = false): void {
+interface SnapshotHooks {
+    check?: ((launch: LaunchDocument, snapshot: string) => void) | undefined;
+    /** The registry write must finish synchronously, before we discard the backup. */
+    commit?: () => undefined;
+}
+
+/** Keep the previous directory recoverable until the caller has persisted
+ * the session that owns the new snapshot. */
+export function snapshotConfigs(store: ConfigurationStore, sessionId: string, selected: ConfigSelection, replace = false,
+    { check, commit }: SnapshotHooks = {}): void {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw configError('Invalid session ID');
     const launch = store.read('launch', selected.launchConfig);
     const worker = store.read('worker', selected.workerConfig);
-    const managed = launchDocument(launch.text, store.config).management;
+    const document = launchDocument(launch.text, store.config);
+    const managed = document.management;
     const root = sessionDir(store.config, sessionId);
     const snapshot = workerSnapshot(worker.text, managed ? undefined : root);
+    check?.(document, snapshot);
     const destination = join(root, 'config');
     if (existsSync(managedRecordPath(store.config, sessionId))) {
         throw configError('Managed allocation configuration is immutable; create a new session to change its source or target', 409);
@@ -51,8 +60,18 @@ export function snapshotConfigs(store: ConfigurationStore, sessionId: string, se
         writeConfigFile(join(temporary, 'config.yaml'), snapshot);
         writeConfigFile(join(temporary, 'source.json'), JSON.stringify({ ...selected, launchRevision: launch.revision, workerRevision: worker.revision }));
         if (existsSync(destination)) { renameSync(destination, backup); moved = true; }
-        try { renameSync(temporary, destination); }
-        catch (error) { if (moved) renameSync(backup, destination); throw error; }
+        let published = false;
+        try {
+            renameSync(temporary, destination);
+            published = true;
+            commit?.();
+        } catch (error) {
+            // Only roll back the directory we published. A failed first rename
+            // must never remove unrelated files at the destination.
+            if (published) renameSync(destination, temporary);
+            if (moved) renameSync(backup, destination);
+            throw error;
+        }
     } finally {
         rmSync(temporary, { recursive: true, force: true });
     }
