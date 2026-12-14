@@ -276,11 +276,8 @@ protected:
     /// Both launchers share reporting and initial-wait behavior. Their callers
     /// supply a LaunchSpec, a still-running hint, and the release policy:
     /// spawn_process exposes auto_release, while run_command always enables it.
-    /// The common result logic — the fields in their order,
-    /// the full-capture read that leaves the delta cursor alone, the three
-    /// honest reports of `finished` versus `output_complete`, the translated
-    /// launch failure — is the same answer to the same question and is written
-    /// once, here.
+    /// Callers translate ProcessException according to the source of the
+    /// executable. A host-selected interpreter path stays in local diagnostics.
     ///
     /// @param spec what to launch. The caller reads the settled query so the
     ///        launch carries exactly what the confirmation was asked about

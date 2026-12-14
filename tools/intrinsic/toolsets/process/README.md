@@ -47,6 +47,10 @@ Only `mode: pwsh` accepts `executable`, an absolute path to a real
 or nonstandard locations. Invalid settings or a missing required engine
 prevent registration of `run_command` and produce a startup diagnostic.
 Launch and script failures never trigger a retry under another engine.
+On launch failure the worker logs the full diagnostic locally. The model
+receives the failure stage, available OS error details and any invalid
+working directory it supplied. The worker keeps the interpreter path private.
+For `spawn_process`, the caller supplies the executable and sees it in diagnostics.
 The model sees the version in the description and cannot select the engine.
 See the [configuration example](../../../../docs/reference/worker-settings.md#choose-powershell-for-windows-commands).
 

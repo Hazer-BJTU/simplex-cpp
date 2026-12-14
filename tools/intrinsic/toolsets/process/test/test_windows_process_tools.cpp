@@ -185,7 +185,7 @@ BOOST_FIXTURE_TEST_CASE(unused_function_input_does_not_hold_run_command_open, To
     BOOST_CHECK_EQUAL(report.block("output"), "done\r\n");
 }
 
-BOOST_FIXTURE_TEST_CASE(launch_error_is_serializable_model_text, ToolHost) {
+BOOST_FIXTURE_TEST_CASE(launch_errors_keep_only_caller_supplied_paths_in_model_text, ToolHost) {
     auto missing = std::filesystem::temp_directory_path() /
         boost::filesystem::unique_path("simplex-%%%%-%%%%-%%%%").native() / u8"不存在";
     const auto path = missing.u8string();
@@ -194,9 +194,19 @@ BOOST_FIXTURE_TEST_CASE(launch_error_is_serializable_model_text, ToolHost) {
     BOOST_REQUIRE(tools::is_error(result));
     const auto& raw = result.output.raw;
     BOOST_CHECK_EQUAL(nlohmann::json::parse(nlohmann::json(raw).dump()).get<std::string>(), raw);
+    BOOST_CHECK(raw.find("while spawning the process") != std::string::npos);
     BOOST_CHECK(raw.find("invalid working directory") != std::string::npos);
     BOOST_CHECK(raw.find(std::string(path.begin(), path.end())) != std::string::npos);
     BOOST_CHECK(raw.find("Win32 error 267") != std::string::npos);
+    BOOST_CHECK(raw.find("executable ") == std::string::npos);
+    BOOST_CHECK(raw.find("pwsh.exe") == std::string::npos);
+    BOOST_CHECK(raw.find("powershell.exe") == std::string::npos);
+
+    const auto spawn = invoke("spawn_process", {{"executable", WINDOWS_TERMINAL_CHILD},
+        {"working_directory", std::string(path.begin(), path.end())}});
+    BOOST_REQUIRE(tools::is_error(spawn));
+    BOOST_CHECK(spawn.output.raw.find(WINDOWS_TERMINAL_CHILD) != std::string::npos);
+    BOOST_CHECK(spawn.output.raw.find("Win32 error 267") != std::string::npos);
 }
 
 BOOST_FIXTURE_TEST_CASE(top_level_script_preserves_control_flow_and_exit_status, ToolHost) {
