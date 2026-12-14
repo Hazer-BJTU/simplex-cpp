@@ -9,34 +9,19 @@ paths, tool arguments and analysis can remain in session history.
 
 ## Check both installations
 
-**The published [v1.4.2 worker](https://github.com/Hazer-BJTU/simplex-cpp/releases/tag/v1.4.2)
-predates startup declarations.** It can start successfully while ignoring
-`hub_remote_call.tools` and loading the original five tools. A source build can
-also report `1.4.2`. Check the source revisions and the actual tool catalogue
-below.
+Use the [package installers](../getting-started/installation.md#install-the-hub-and-worker)
+for Hub and worker v1.5.0 or later, or follow the [local build guide](../building/local.md).
+The v1.4.2 worker can start while ignoring `hub_remote_call.tools` and loading
+only the five original tools. Verify the tool catalogue below.
 
-| Component | Required support | Minimum published version |
-| --- | --- | --- |
-| Worker on the execution target | [Startup declarations in #368](https://github.com/Hazer-BJTU/simplex-cpp/pull/368) and `modality_assist`. Use the #369 worker for desktop-specific uncertain-input guidance. | Unreleased through v1.4.2 |
-| Hub on the desktop host | [Computer use in #369](https://github.com/Hazer-BJTU/simplex-cpp/pull/369), including `declared/computer/observe` and `declared/computer/act` | Unreleased through v1.4.2 |
+**Scaled Windows displays.** Use a Hub build containing the Windows DPI fix.
+The v1.5.0 Hub can capture only the upper-left part of the desktop and click
+past the target. The fix applies to the Hub's desktop helper only. You can
+keep the v1.5.0 worker.
 
-Until compatible packages ship, build both components from the same reviewed
-revision. In a clean checkout of the [repository](https://github.com/Hazer-BJTU/simplex-cpp),
-fetch the PR and record the commit you use.
-
-```sh
-git fetch origin refs/pull/369/head
-git switch --detach FETCH_HEAD
-git rev-parse HEAD
-```
-
-Follow the [local build guide](../building/local.md) on the worker target.
 Install the complete tree, including the router, worker, manager, plugins,
 schemas and prompts. In the launch profile use the absolute path to this
 installation's `bin/simplex` or `bin/simplex.exe` for `management.executable`.
-On the desktop host, build and run the Hub from that checkout. After release,
-check both minimum versions above before using the
-[package installers](../getting-started/installation.md#install-the-hub-and-worker).
 
 ## Prepare the desktop host
 
@@ -49,7 +34,9 @@ with keyboard access can operate applications with your desktop privileges.
   In folder security settings verify that the Hub account can create and
   delete files, the intended reader can traverse and read them, and unrelated
   accounts have no inherited access. Test in an ordinary window. Elevated
-  windows and the secure desktop can reject input.
+  windows and the secure desktop can reject input. The Hub requests DPI
+  awareness for each desktop helper at launch. Keep Windows display scaling
+  as configured and use coordinates from the returned PNG directly.
 - **macOS** — Grant the app launching the Hub screen recording permission
   under Privacy & Security. Grant Accessibility when enabling input. Restart
   the app if prompted. The worker can run on a separate supported target.
@@ -277,8 +264,10 @@ does not verify the catalogue.
    additional approval. Stop if the returned word is incorrect.
 2. **Mouse.** Change only `computerUse.permissions.mouse` to `true`,
    restart the Hub and reconnect the session. Ask the model to observe
-   again, locate a harmless target using the original image pixels and
-   move the pointer there. Check the proposed coordinates before approving.
+   again and check that the image includes the bottom-right corner of the
+   primary display. Locate a harmless target away from the top-left corner
+   and move the pointer there using the PNG's own pixels. Check the proposed
+   coordinates before approving. Stop if the pointer misses the target.
    Only then try one click in the test window and inspect the new frame.
 3. **Keyboard.** Enable `computerUse.permissions.keyboard` separately,
    restart the Hub and focus an empty test editor. Ask for a fresh

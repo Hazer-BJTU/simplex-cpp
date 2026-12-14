@@ -27,6 +27,13 @@ export function fakeDesktop(t, root, width, height) {
         writeFileSync(join(directory, 'package.json'), '{"main":"index.cjs"}');
     }
     const layout = join(folder, 'xrandr.txt');
+    if (process.platform === 'win32' && process.env.SESSIONNAME?.toLowerCase() === 'services') {
+        // The Windows runner can be a service. Simulate an interactive session
+        // only for this fixture, which supplies its own RobotJS and PNG modules.
+        const session = process.env.SESSIONNAME;
+        t.after(() => { process.env.SESSIONNAME = session; });
+        process.env.SESSIONNAME = 'Console';
+    }
     if (process.platform === 'linux') {
         const env = { ...process.env };
         t.after(() => {

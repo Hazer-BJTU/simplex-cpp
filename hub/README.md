@@ -1031,11 +1031,9 @@ confirmation bypass, or durable remote-call queue.
 
 Read the [computer use tutorial and complete worker YAML](../docs/deployment/computer-use.md)
 before creating a session. The npm package includes this guide at
-`dist/docs/deployment/computer-use.md`. The published v1.4.2 worker predates
-the startup declarations from #368 and can silently load just the five
-original remote tools. Until compatible releases ship, build the Hub
-(including the #369 desktop routes) and worker from the same reviewed revision.
-Check the actual tool catalogue even when the version strings match.
+`dist/docs/deployment/computer-use.md`. Desktop access requires the Hub and
+worker from v1.5.0 or later. The v1.4.2 worker can silently load just the five
+original remote tools. Check the actual tool catalogue even when versions match.
 
 Use an isolated interactive desktop. Each approved session can read the
 primary display, transmit screenshots to its configured vision provider and,
@@ -1104,6 +1102,9 @@ permissions, or an X11 session with `DISPLAY`, X11 and XTest libraries and
 outputs are active. A single active output is unambiguous. The helper refuses
 unverified layouts, panning and non-identity output transforms.
 The helper needs the RobotJS prebuild for that platform. Wayland is unsupported.
+On Windows the Hub starts each desktop helper with `HIGHDPIAWARE` so capture
+and pointer input agree on a scaled display. Use the returned PNG coordinates
+directly, including for crops. The v1.5.0 Hub predates this fix.
 Verify display scaling, keyboard layout and input permissions on a test
 window first. The desktop may change focus after a screenshot. Avoid entering
 secrets since tool arguments and analysis text can appear in history.
