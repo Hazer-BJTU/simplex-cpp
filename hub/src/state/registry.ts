@@ -18,7 +18,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { validateSessionId } from './session-id.ts';
-import type { SubagentDescription } from '../../shared/protocol.ts';
+import type { ComputerUseGrant, SubagentDescription } from '../../shared/protocol.ts';
 import type { Logger } from '../log.ts';
 import type {
     ConfirmationPrompt,
@@ -148,6 +148,9 @@ export interface SessionOptions {
 export class Session {
     readonly id: string;
     kind: 'ordinary' | 'headless' = 'ordinary';
+    computerUse: ComputerUseGrant | undefined;
+    /** Opaque edit guard, renewed on restart, replacement or grant change. */
+    computerUseRevision = randomUUID();
     /** Changes on each supervised start, retained across a Hub restart. */
     lifecycleId = '';
     closing = false;

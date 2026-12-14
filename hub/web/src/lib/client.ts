@@ -19,6 +19,7 @@ import type {
     PayloadOptions,
     SessionId,
     SessionSpec,
+    ComputerUseGrant,
     SessionResponse,
 } from '../../../ui/index.ts';
 import type { PanelStoreApi } from '../state/store.ts';
@@ -108,7 +109,7 @@ export interface PanelClient {
     ): boolean;
     workerAction(sessionId: SessionId, ...args: [action: Exclude<WorkerAction, 'force-kill'>, spec?: SessionSpec]
         | [action: 'force-kill', lifecycleId: string]): Promise<void>;
-    createSession(sessionId: SessionId, spec?: SessionSpec): Promise<boolean>;
+    createSession(sessionId: SessionId, spec?: SessionSpec, computerUse?: ComputerUseGrant): Promise<boolean>;
     deleteSession(sessionId: SessionId): Promise<boolean>;
     /** Replace the panel token and reconnect with it. */
     setToken(value: string): Promise<void>;
@@ -936,9 +937,9 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             }
         },
 
-        async createSession(sessionId, spec) {
+        async createSession(sessionId, spec, computerUse) {
             try {
-                const created = await rest.createSession(sessionId, spec);
+                const created = await rest.createSession(sessionId, spec, computerUse);
                 store.getState().upsertSession(created.session);
                 return true;
             } catch (error) {

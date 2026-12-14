@@ -7,6 +7,7 @@ one worker YAML, and keeps its own copies.
 | I want to change… | Where to edit | When it takes effect |
 | --- | --- | --- |
 | Panel port, access token, appearance or Hub resource limits | [Hub settings](../reference/hub-settings.md) in `hub.config.jsonc` | Restart the Hub. |
+| [Desktop access](../deployment/computer-use.md#grant-observation-in-the-panel) in session mode | **Create a session** or **More actions → Computer Use** | Save while the worker is stopped and disconnected. The session keeps its existing configuration snapshot. |
 | <a id="launch-configuration"></a><a id="docker-management-template"></a>Target, container name, executable, threads or reachable Hub address | [Launch profiles](../reference/launch-profiles.md) in `configs/launch/<name>.jsonc` | Start a session with that saved profile. |
 | <a id="worker-templates-and-managed-fields"></a>Model, prompt, tools, loop budgets or storage | [Worker settings](../reference/worker-settings.md) in `configs/worker/<name>.yaml` | The worker loads its session configuration at startup. |
 | Model or approval choices offered by a running worker | Panel payload options | On admission of the next run-starting payload. [Worker protocol](../core/worker-protocol.md#operations) |

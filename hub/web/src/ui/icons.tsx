@@ -119,6 +119,7 @@ export const GLYPHS = {
     'theme-light': Sun,
     'theme-dark': Moon,
     'theme-system': Monitor,
+    desktop: Monitor,
 
     // empty states
     'empty-session': MessageSquare,

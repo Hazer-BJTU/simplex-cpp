@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { Logger } from '../log.ts';
+import type { ComputerUseGrant } from '../../ui/protocol.ts';
 
 /** Bumped when the stored shape changes incompatibly. */
 export const STATE_VERSION = 1;
@@ -40,6 +41,7 @@ export interface StoredProcess {
 
 /** One session as it is written to `hub.json`. */
 export interface StoredSession {
+    computer_use?: ComputerUseGrant;
     id: string;
     token: string;
     /** Retains raw spec fields except retired compatibility-only settings. */
@@ -85,6 +87,7 @@ export interface PersistableProcess {
 
 /** The slice of a session record this module persists. */
 export interface PersistableSession {
+    computerUse?: ComputerUseGrant | undefined;
     id: string;
     token: string;
     /** Whatever the session was launched with; `object` because both a raw spec
@@ -196,6 +199,7 @@ export class HubState {
         return {
             id: session.id,
             token: session.token,
+            ...(session.kind === 'ordinary' && session.computerUse ? { computer_use: session.computerUse } : {}),
             spec,
             created_at: session.createdAt,
             lifecycle_id: session.lifecycleId ?? '',

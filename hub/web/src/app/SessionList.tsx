@@ -1,4 +1,5 @@
 import { Configurations, ConfigurationChoices } from './Configurations.tsx';
+import { ComputerUseOptions, desktopOff, useComputerCheck } from './ComputerUse.tsx';
 import type { ConfigList } from './Configurations.tsx';
 /**
  * @file the session list.
@@ -152,7 +153,15 @@ export function SessionList({ open, onClose, collapsed }: {
     const [worker, setWorker] = useState('default');
     const [loadingConfigs, setLoadingConfigs] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const [access, setAccess] = useState(desktopOff);
+    const policy = configs.computerUse;
+    const canGrant = policy?.authorization === 'session';
+    const check = useComputerCheck(creating && !loadingConfigs && canGrant
+        ? { launchConfig: launch, workerConfig: worker } : null);
+    const blocked = access.observe && (!canGrant || !check || !!check.observationBlocked
+        || (!!check.inputBlocked && (access.mouse || access.keyboard)));
     useEffect(() => {
+        setAccess(desktopOff);
         if (!creating) return;
         let disposed = false;
         setLoadingConfigs(true);
@@ -176,9 +185,9 @@ export function SessionList({ open, onClose, collapsed }: {
         const id = field.value.trim();
         if (!id) return;
         setError('');
-        if (submitting || loadingConfigs || !configs.launch.includes(launch) || !configs.worker.includes(worker)) return;
+        if (blocked || submitting || loadingConfigs || !configs.launch.includes(launch) || !configs.worker.includes(worker)) return;
         setSubmitting(true);
-        const ok = await client.createSession(id, { launchConfig: launch, workerConfig: worker });
+        const ok = await client.createSession(id, { launchConfig: launch, workerConfig: worker }, access.observe ? access : undefined);
         setSubmitting(false);
         if (!ok) {
             setError(`could not create "${id}"`);
@@ -350,8 +359,19 @@ export function SessionList({ open, onClose, collapsed }: {
                     frosted
                     title="Create a session"
                     description="Choose an ID for a new conversation. You can start its worker afterward."
+                    footer={<div className="flex w-full justify-end gap-2 border-t border-line pt-3">
+                        <Button variant="ghost" className="mr-auto" aria-label="Edit configurations" title="Edit configurations"
+                            disabled={submitting} onClick={() => { setCreating(false); setConfiguring(true); }}>
+                            <Glyph name="options" size="sm" /><span className="hidden sm:inline">Edit configurations</span>
+                        </Button>
+                        <Button onClick={() => setCreating(false)} disabled={submitting} size="md">Cancel</Button>
+                        <Button type="submit" form="create-session" variant="primary" size="md"
+                            disabled={blocked || loadingConfigs || submitting || !configs.launch.includes(launch) || !configs.worker.includes(worker)}>
+                            Create session
+                        </Button>
+                    </div>}
                 >
-                    <form onSubmit={(event) => { void create(event); }} className="space-y-4">
+                    <form id="create-session" onSubmit={(event) => { void create(event); }} className="space-y-3 sm:space-y-4">
                         <div>
                             <label htmlFor="new-session-id" className="block text-sm font-medium text-ink">
                                 Session ID
@@ -374,13 +394,14 @@ export function SessionList({ open, onClose, collapsed }: {
                                 Use letters, numbers, hyphens, or underscores.
                             </p>
                         </div>
-                        <ConfigurationChoices list={configs} launch={launch} worker={worker} onLaunch={setLaunch} onWorker={setWorker} disabled={loadingConfigs || submitting} />
-                        <Button onClick={() => { setCreating(false); setConfiguring(true); }}>Edit configurations</Button>
+                        <ConfigurationChoices list={configs} launch={launch} worker={worker}
+                            onLaunch={value => { setLaunch(value); setAccess(desktopOff); }}
+                            onWorker={value => { setWorker(value); setAccess(desktopOff); }} disabled={loadingConfigs || submitting} />
+                        {canGrant && <div className="border-t border-line pt-3">
+                            <ComputerUseOptions value={access} onChange={setAccess} policy={policy} check={check}
+                                disabled={loadingConfigs || submitting} />
+                        </div>}
                         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-                        <div className="flex justify-end gap-2 border-t border-line pt-4">
-                            <Button onClick={() => setCreating(false)} size="md">Cancel</Button>
-                            <Button type="submit" variant="primary" size="md" disabled={loadingConfigs || submitting || !configs.launch.includes(launch) || !configs.worker.includes(worker)}>Create session</Button>
-                        </div>
                     </form>
                 </DialogContent>
             </Dialog>

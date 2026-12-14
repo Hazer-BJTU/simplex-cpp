@@ -24,6 +24,7 @@ import type {
     SessionListResponse,
     SessionResponse,
     SessionSpec,
+    ComputerUseGrant,
     SnapshotView,
     SupervisorResult,
 } from '../../../ui/index.ts';
@@ -85,7 +86,7 @@ export interface RestClient {
     /** Read operator-visible session descriptions; completed headless sessions may be absent. */
     sessions(): Promise<SessionListResponse>;
     /** Create an ordinary session without starting its worker. */
-    createSession(session: SessionId, spec?: SessionSpec): Promise<SessionResponse>;
+    createSession(session: SessionId, spec?: SessionSpec, computerUse?: ComputerUseGrant): Promise<SessionResponse>;
     /** Remove a stopped, disconnected ordinary session and its stored data. */
     deleteSession(id: SessionId): Promise<RemovedResponse>;
     /** Submit an operator lifecycle action; inspect its result and later process events. */
@@ -215,8 +216,8 @@ export function createRest(options: RestOptions = {}): RestClient {
         },
         meta: () => request<HubMetadata>('GET', '/api/meta'),
         sessions: () => request<SessionListResponse>('GET', '/api/sessions'),
-        createSession: (session, spec) => request<SessionResponse>('POST', '/api/sessions', {
-            body: (spec === undefined ? { session } : { session, spec }) satisfies RestOperations['POST /api/sessions']['body'],
+        createSession: (session, spec, computerUse) => request<SessionResponse>('POST', '/api/sessions', {
+            body: { session, ...(spec && { spec }), ...(computerUse && { computerUse }) } satisfies RestOperations['POST /api/sessions']['body'],
         }),
         deleteSession: (id) => request<RemovedResponse>(
             'DELETE', `/api/sessions/${encodeURIComponent(id)}`),

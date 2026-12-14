@@ -51,6 +51,14 @@ const socket: WebSocket = null;
 void [answer, save, recovery, preview, snapshot, legacy, subscribe, unknownError, refused, stopped];
 
 const jsonSession: CreateSessionRequest = { session: 'json', spec: { persistence: { backend: 'json' } } };
+const desktopSession: CreateSessionRequest = { session: 'desk', spec: { launchConfig: 'local', workerConfig: 'desk' },
+    computerUse: { observe: true, mouse: false, keyboard: false } };
+const desktopSocket: PanelMessage = { type: 'create_session', ...desktopSession };
+// @ts-expect-error Editing an existing grant requires a revision from the displayed session.
+const staleAccess: RestOperations['PUT /api/sessions/:id/computer-use']['body'] = { computerUse: { observe: false, mouse: false, keyboard: false } };
+// @ts-expect-error Worker launch overrides cannot carry a grant.
+const launchGrant: SessionSpec = { computerUse: desktopSession.computerUse };
+void [desktopSocket, staleAccess, launchGrant];
 const sqliteSession: SessionSpec = { persistence: { backend: 'sqlite' } };
 const sqliteCreate: PanelMessage = { type: 'create_session', session: 'sqlite', spec: sqliteSession };
 const jsonCreate: PanelMessage = { type: 'create_session', session: 'json', spec: { persistence: { backend: 'json' } } };

@@ -62,6 +62,7 @@ export interface HubConfig {
     /** Optional access to this Hub's interactive desktop. */
     computerUse: {
         enabled: boolean;
+        authorization: 'allowlist' | 'session';
         allowedSessions: string[];
         permissions: { mouse: boolean; keyboard: boolean };
         frameTtlSeconds: number;
@@ -172,7 +173,7 @@ export function defaultConfig(): HubConfig {
         },
         dataDir: resolve(homedir(), '.simplex', 'hub'),
         computerUse: {
-            enabled: false, allowedSessions: [],
+            enabled: false, authorization: 'allowlist', allowedSessions: [],
             permissions: { mouse: false, keyboard: false },
             frameTtlSeconds: 60,
             screenshots: { directory: '', maxFrames: 20, maxBytes: 128 * 1024 * 1024, ttlSeconds: 600 },
@@ -565,11 +566,15 @@ export function validateConfig(config: HubConfig): HubConfig {
         && config.subagents.maxDepth <= 16 && config.subagents.maxReceipts <= 1000,
         'subagent limits exceed supported maxima (128 live, 32 children, depth 16, 1000 receipts)');
     const desktop = config.computerUse;
+    check(desktop?.authorization === 'allowlist' || desktop?.authorization === 'session',
+        'computerUse.authorization must be allowlist or session');
     check(typeof desktop?.enabled === 'boolean' && typeof desktop.permissions?.mouse === 'boolean'
         && typeof desktop.permissions.keyboard === 'boolean', 'computerUse flags must be boolean');
     check(Array.isArray(desktop.allowedSessions) && desktop.allowedSessions.every(
         id => typeof id === 'string' && isValidSessionId(id)),
         'computerUse.allowedSessions must list session IDs');
+    check(desktop.authorization !== 'session' || desktop.allowedSessions.length === 0,
+        'Remove computerUse.allowedSessions before enabling session authorization');
     const shots = desktop.screenshots;
     check(typeof shots?.directory === 'string' && !/[\0\r\n]/.test(shots.directory),
         'computerUse.screenshots.directory must be a single-line path');

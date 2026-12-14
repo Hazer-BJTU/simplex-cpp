@@ -1,4 +1,5 @@
 import type { HubConfig } from '../config.ts';
+import { desktopAccess } from './access.ts';
 import type { Logger } from '../log.ts';
 import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
@@ -66,7 +67,8 @@ export class ComputerService {
         const policy = this.config.computerUse;
         if (!policy.enabled) throw new ToolFailure('computer_disabled', 'desktop access is disabled');
         const { caller, request } = context;
-        if (caller.kind !== 'ordinary' || !policy.allowedSessions.includes(caller.id)) {
+        const access = desktopAccess(policy, caller);
+        if (!access.observe) {
             throw new ToolFailure('permission_denied', 'session has no desktop access');
         }
         if (this.releaseUnknown) {
@@ -98,7 +100,7 @@ export class ComputerService {
             job.layout = current.layout;
             job.expires = current.expires;
             const keyboard = job.input.action === 'key' || job.input.action === 'type';
-            if (!(keyboard ? policy.permissions.keyboard : policy.permissions.mouse)) {
+            if (!(keyboard ? access.keyboard : access.mouse)) {
                 throw new ToolFailure('permission_denied', 'desktop input is disabled for this device');
             }
         } else if (Object.keys(args).length) {

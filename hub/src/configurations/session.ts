@@ -25,13 +25,16 @@ export function selection(raw: unknown): ConfigSelection | null {
 
 /** Validate both files before publication. Directory replacement is synchronous;
  * on a failed rename the old snapshot is restored before the request returns. */
-export function snapshotConfigs(store: ConfigurationStore, sessionId: string, selected: ConfigSelection, replace = false): void {
+export function snapshotConfigs(store: ConfigurationStore, sessionId: string, selected: ConfigSelection, replace = false,
+    check?: (launch: LaunchDocument, snapshot: string) => void): void {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw configError('Invalid session ID');
     const launch = store.read('launch', selected.launchConfig);
     const worker = store.read('worker', selected.workerConfig);
-    const managed = launchDocument(launch.text, store.config).management;
+    const document = launchDocument(launch.text, store.config);
+    const managed = document.management;
     const root = sessionDir(store.config, sessionId);
     const snapshot = workerSnapshot(worker.text, managed ? undefined : root);
+    check?.(document, snapshot);
     const destination = join(root, 'config');
     if (existsSync(managedRecordPath(store.config, sessionId))) {
         throw configError('Managed allocation configuration is immutable; create a new session to change its source or target', 409);

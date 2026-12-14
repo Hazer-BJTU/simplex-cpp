@@ -9,9 +9,8 @@ import { promisify } from 'node:util';
 import { parse, stringify } from 'yaml';
 import { parseConfigText } from '../../src/config.ts';
 import { ConfigurationStore } from '../../src/configurations/store.ts';
-import { snapshotConfigs } from '../../src/configurations/session.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
-import { startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
+import { api, startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { fakeDesktop } from '../helpers/desktop.js';
 
@@ -151,8 +150,13 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         launch.management.root = target;
         store.save('worker', 'observe', stringify(worker), null);
         store.save('launch', 'observe', JSON.stringify(launch), null);
-        const session = ctx.hub.registry.create('desktop', {});
-        snapshotConfigs(store, session.id, { launchConfig: 'observe', workerConfig: 'observe' });
+        const created = await api(ctx.base, '/api/sessions', { method: 'POST', body: {
+            session: 'desktop', spec: { launchConfig: 'observe', workerConfig: 'observe' },
+            computerUse: { observe: true, mouse: false, keyboard: false },
+        } });
+        assert.equal(created.status, 201);
+        assert.deepEqual(created.body.session.computer_use.access, { observe: true, mouse: false, keyboard: false });
+        const session = ctx.hub.registry.require('desktop');
         const snapshot = parse(readFileSync(workerConfigPath(ctx.config, session.id), 'utf8'));
         const desktop = parse(readFileSync(new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
         assert.deepEqual(snapshot.hub_remote_call.tools, [...worker.hub_remote_call.tools.slice(0, 5), ...desktop]);
@@ -206,4 +210,21 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
         assert.ok(!existsSync(events));
         assert.match(driver.at(-1).messages.at(-1).content, /test word/);
+
+        const url = '/api/sessions/desktop/computer-use';
+        const grant = { revision: created.body.session.computer_use.revision,
+            computerUse: { observe: true, mouse: true, keyboard: false } };
+        assert.equal((await api(ctx.base, url, { method: 'PUT', body: grant })).status, 409);
+        const stopped = await ctx.hub.supervisor.stop(session);
+        assert.equal(stopped.ok, true);
+        await until(() => !session.connected);
+        const before = readFileSync(workerConfigPath(ctx.config, session.id), 'utf8');
+        const edited = await api(ctx.base, url, { method: 'PUT', body: grant });
+        assert.equal(edited.status, 200);
+        assert.deepEqual(edited.body.session.computer_use.access, grant.computerUse);
+        assert.equal(readFileSync(workerConfigPath(ctx.config, session.id), 'utf8'), before);
+        const restarted = await ctx.hub.supervisor.start(session);
+        assert.equal(restarted.ok, true, restarted.error);
+        await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+        assert.deepEqual(session.computerUse, grant.computerUse);
     });

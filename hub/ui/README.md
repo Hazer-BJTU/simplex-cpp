@@ -28,7 +28,7 @@ require them. Consumers provide their own transport, validation and state.
   count UTF-8 bytes; preserve source fingerprints and commit sequences unchanged.
 - `configurations.ts`: operator configuration source, revisions, selections,
   template and endpoint-preview contracts. Preview endpoints are URL strings.
-- `rest.ts`: all 26 panel REST method/path pairs, typed path parameters, query,
+- `rest.ts`: all panel REST method/path pairs, typed path parameters, query,
   request body and status-indexed responses; the static route and socket paths.
 - `index.ts`: the deliberate export allow-list. Types use `export type`;
   runtime exports are static constants only.

@@ -207,6 +207,27 @@ export interface PayloadOptions {
     confirmation?: { mode?: 'ask' | 'approve' | 'deny' | string };
 }
 
+/** Ordinary session access to the Hub desktop. Input requires observation. */
+export interface ComputerUseGrant {
+    observe: boolean;
+    mouse: boolean;
+    keyboard: boolean;
+}
+
+/** The host-wide input limits. Only session mode accepts operator grants. */
+export interface ComputerUsePolicy {
+    authorization: 'session' | 'allowlist';
+    mouse: boolean;
+    keyboard: boolean;
+}
+
+/** Effective access. Echo the current revision to edit a stopped session. */
+export interface ComputerUseStatus {
+    policy: ComputerUsePolicy;
+    access: ComputerUseGrant;
+    revision?: string;
+}
+
 /** Initial worker configuration and launch parameters. Once config/config.yaml
  * exists, only threads, env and extraArgs affect subsequent launches. */
 export interface SessionSpec {
@@ -423,6 +444,8 @@ export interface SubagentDescription {
 
 /** One session, as the panel sees it. */
 export interface SessionDescription {
+    /** Absent on headless sessions, disabled hosts and older Hubs. */
+    computer_use?: ComputerUseStatus;
     /** Current supervised launch. Capture this ID when asking for force-kill confirmation. */
     lifecycle_id?: string;
     /** An exited ordinary parent still owns a headless descendant's Windows job. */
@@ -693,7 +716,7 @@ export type PanelMessage =
         request_id?: string;
     }
     | { v?: number; type: 'unsubscribe'; session: SessionId }
-    | { v?: number; type: 'create_session'; session: SessionId; spec?: SessionSpec }
+    | { v?: number; type: 'create_session'; session: SessionId; spec?: SessionSpec; computerUse?: ComputerUseGrant }
     | { v?: number; type: 'delete_session'; session: SessionId }
     | { v?: number; type: 'subagent_policy'; session: SessionId; policy: 'ask' | 'deny' | 'approve' }
     | {

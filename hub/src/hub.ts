@@ -16,6 +16,7 @@ import type { BoundAddress } from './http/server.ts';
 import { createLauncher } from './launch/launcher.ts';
 import { snapshotSelection } from './configurations/session.ts';
 import { ComputerService } from './computer/service.ts';
+import { restoredGrant } from './computer/access.ts';
 import { MockProvider, parseAddress } from './mock/provider.ts';
 import { WorkerSupervisor } from './launch/supervisor.ts';
 import type { ProcessRecord } from './launch/supervisor.ts';
@@ -376,6 +377,7 @@ export function createHub({
                     const entry = raw as Record<string, unknown>;
                     if (!isValidSessionId(entry.id) || isSubagentId(entry.id) || registry.get(entry.id)) continue;
                     const session = registry.create(entry.id, (entry.spec ?? {}) as SessionSpec);
+                    session.computerUse = restoredGrant(entry.computer_use);
                     // Tokens must survive a restart, or a worker that is still
                     // running would be locked out by its own hub.
                     if (typeof entry.token === 'string' && entry.token.length > 0) {
