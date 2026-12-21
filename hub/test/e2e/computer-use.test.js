@@ -65,21 +65,21 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             const last = body.messages.at(-1);
             if (Array.isArray(last.content) && last.content.some(part => part.type === 'image_url')) {
                 vision.push(body);
-                return { text: 'Target at (0,0).' };
+                return { text: 'Target at (500,500).' };
             }
             driver.push(body);
             if (driver.length === 1) return call('computer_observe', {});
             if (driver.length === 2) {
                 frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
                 file = /\[\[path\]\]: ([^\n]+)/.exec(last.content)?.[1];
-                if (file) return call('modality_assist', { path: [file], request: 'Locate the target.' });
+                if (file) return call('modality_assist', { path: [file], request: 'Locate the target on a 0..1000 scale.' });
             }
             if (driver.length === 3 && last.content.includes('Target at')) {
-                return call('computer_act', { action: 'click', x: 0, y: 0, frame_id: frame });
+                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
             }
             if (driver.length === 4) {
                 const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
-                if (next) return call('computer_act', { action: 'click', button: 'right', x: 0, y: 0, frame_id: next });
+                if (next) return call('computer_act', { action: 'click', button: 'right', x: 1000, y: 1000, frame_id: next });
             }
             return { text: 'done' };
         };
@@ -96,11 +96,14 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
                 || (m.type === 'confirmation' && m.open && !approvals.includes(m.confirmation.confirmation_id)),
             { timeout: 15000 });
             if (message.envelope) break;
+            assert.equal(message.confirmation.call.arguments.coordinate_space, 'normalized');
             approvals.push(message.confirmation.confirmation_id);
             panel.send({ type: 'confirmation', session: session.id,
                 confirmation_id: message.confirmation.confirmation_id, decision: 'approved' });
         }
         assert.equal(approvals.length, 3, driver.at(-1)?.messages.at(-1)?.content);
+        assert.match(driver[1].messages.at(-1).content, /\[\[coordinate_space\]\]: normalized/);
+        assert.match(driver[1].messages.at(-1).content, /normalized integers.*\(1000,1000\)/);
         assert.equal(vision.length, 1);
         assert.equal(vision[0].messages.at(-1).role, 'user');
         assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));

@@ -29,7 +29,7 @@ function fixture(t, options = {}, implementation) {
             calls.push(job);
             if (job.input) sent();
             const bounds = job.region ?? desktop;
-            return { width: bounds.width / 2, height: bounds.height / 2, bounds, layout: 'main',
+            return { width: Math.ceil(bounds.width / 2), height: Math.ceil(bounds.height / 2), bounds, layout: 'main',
                 sampledAt: Date.now(), png: Buffer.from('test') };
         }));
     t.after(async () => {
@@ -84,6 +84,9 @@ it('binds immutable captures to one run and maps a crop on a negative-origin des
     const second = client('two');
     assert.equal(readFileSync(first.path, 'utf8'), 'test');
     assert.equal(first.width, 400);
+    assert.equal(first.coordinate_space, 'pixels');
+    await assert.rejects(act(first.frame_id, { action: 'move', coordinate_space: 'normalized', x: 1, y: 2 }),
+        { code: 'invalid_arguments' });
     await assert.rejects(second.observe(), { code: 'desktop_busy' });
     await assert.rejects(client('one').act(first.frame_id, { action: 'move', x: 1, y: 2 }), { code: 'desktop_busy' });
     await assert.rejects(observe({ frame_id: first.frame_id,
@@ -104,6 +107,56 @@ it('binds immutable captures to one run and maps a crop on a negative-origin des
     assert.ok(!existsSync(first.path) && !existsSync(next.path));
     await assert.rejects(observe(), { code: 'aborted' });
     await second.observe();
+});
+
+it('binds normalized coordinates to the frame and maps successive crops to desktop bounds', async t => {
+    const { observe, act, calls } = fixture(t);
+    const coordinate_space = 'normalized';
+    const first = await observe({ coordinate_space });
+    assert.equal(first.coordinate_space, coordinate_space);
+    const crop = await observe({ coordinate_space, frame_id: first.frame_id,
+        region: { left: 250, top: 200, width: 500, height: 600 } });
+    assert.deepEqual(calls[1].region, { x: -600, y: 140, width: 400, height: 360 });
+    const detail = await observe({ coordinate_space, frame_id: crop.frame_id,
+        region: { left: 500, top: 500, width: 500, height: 500 } });
+    assert.deepEqual(calls[2].region, { x: -400, y: 320, width: 200, height: 180 });
+    const full = await act(detail.frame_id, { coordinate_space, action: 'double_click', x: 1000, y: 0 });
+    assert.deepEqual(calls[3].input, { action: 'double_click', button: 'left', x: -201, y: 320 });
+    assert.equal(full.coordinate_space, coordinate_space);
+    await act(full.frame_id, { coordinate_space, action: 'move', x: 500, y: 500 });
+    assert.deepEqual(calls[4].input, { action: 'move', button: 'left', x: -400, y: 320 });
+});
+
+it('maps normalized points and crop edges independently of PNG rounding', () => {
+    const bounds = { x: -3840, y: 11, width: 3840, height: 2160 };
+    for (const [width, height] of [[3840, 2160], [1280, 720], [853, 480], [1, 1]]) {
+        const frame = { bounds, width, height, coordinateSpace: 'normalized' };
+        const point = input({ action: 'move', x: 333, y: 667 }, frame);
+        assert.deepEqual([point.x, point.y], [-2562, 1451]);
+        const { region } = observation({ region: { left: 333, top: 667, width: 1, height: 1 } }, frame);
+        assert.deepEqual(region, { x: -2562, y: 1451, width: 5, height: 3 });
+    }
+});
+
+it('rejects mixed units and invalid normalized points and regions without consuming the frame', async t => {
+    const { observe, act, calls } = fixture(t);
+    await assert.rejects(observe({ coordinate_space: 'screen' }), { code: 'invalid_arguments' });
+    const coordinate_space = 'normalized';
+    const { frame_id } = await observe({ coordinate_space });
+    const region = { left: 999, top: 999, width: 1, height: 1 };
+    await assert.rejects(observe({ frame_id, region }), { code: 'invalid_arguments' });
+    await assert.rejects(act(frame_id, { action: 'click', x: 1, y: 2 }), { code: 'invalid_arguments' });
+    for (const patch of [{ left: 1000 }, { top: -1 }, { width: 2 }, { height: 0 }, { top: 0.5 }]) {
+        await assert.rejects(observe({ coordinate_space, frame_id, region: { ...region, ...patch } }),
+            { code: 'invalid_arguments' });
+    }
+    for (const [x, y] of [[-1, 0], [0, 1001], [1.2, 1], ['1', 0]]) {
+        await assert.rejects(act(frame_id, { coordinate_space, action: 'click', x, y }), { code: 'invalid_arguments' });
+    }
+    const detail = await observe({ coordinate_space, frame_id, region });
+    assert.deepEqual(calls[1].region, { x: -1, y: 619, width: 1, height: 1 });
+    assert.deepEqual([detail.width, detail.height], [1, 1]);
+    assert.equal(calls.length, 2);
 });
 
 it('intersects individual desktop grants with the host limits before accessing the desktop', async t => {
@@ -244,12 +297,16 @@ it('cleans only its own generated files on restart, rejects links and validates 
         Object.assign(invalid.computerUse, patch);
         assert.throws(() => validateConfig(invalid), /computerUse/);
     }
+    for (const maxEdge of [0, -1, 1.5, '1280']) {
+        assert.throws(() => loadConfig({ overrides: { computerUse: { screenshots: { maxEdge } } } }), /maxEdge/);
+    }
 });
 
 it('handles missing optional native modules without loading them into the Hub', async t => {
     const { config } = fixture(t);
     mkdirSync(join(config.dataDir, 'computer-use'));
-    await assert.rejects(robotDesktop(config.dataDir)({}, new AbortController().signal, () => {}, () => {}),
+    const job = { maxEdge: config.computerUse.screenshots.maxEdge };
+    await assert.rejects(robotDesktop(config.dataDir)(job, new AbortController().signal, () => {}, () => {}),
         error => ['backend_unavailable', 'unsupported_environment'].includes(error.code));
 });
 
@@ -372,8 +429,45 @@ function installNativeFixture(t, root, width, height, methods) {
     ].join('\n'));
     // Force a second encoding pass, then return the sampled pixels verbatim.
     install('pngjs', 'exports.PNG = {sync:{write:({width,data})=>width>5?Buffer.alloc(8388609):data}};');
-    return { events, release, layout, captures };
+    return { events, release, layout, captures, install };
 }
+
+it('limits the first encode of 4K frames and recaptures a small region at native detail', async t => {
+    const { observe, act, events, captures, install } = nativeFixture(t, 3840, 2160, 'mouseClick() { log(":click"); }');
+    install('pngjs', 'exports.PNG = {sync:{write:({width,height})=>{'
+        + 'if (Math.max(width,height)>1280) throw Error("encoded oversized frame");'
+        + 'return Buffer.from(width+"x"+height); }}};');
+    const coordinate_space = 'normalized';
+    const first = await observe({ coordinate_space });
+    assert.deepEqual([first.width, first.height], [1280, 720]);
+    assert.equal(readFileSync(first.path, 'utf8'), '1280x720');
+    const crop = await observe({ coordinate_space, frame_id: first.frame_id,
+        region: { left: 750, top: 500, width: 250, height: 500 } });
+    assert.deepEqual([crop.width, crop.height], [960, 1080]);
+    const after = await act(crop.frame_id, { coordinate_space, action: 'click', x: 1000, y: 1000 });
+    assert.equal(readFileSync(events, 'utf8'), '3839,2159:click');
+    assert.equal(readFileSync(captures, 'utf8'), '0,0,3840,2160;2880,1080,960,1080;0,0,3840,2160;');
+    assert.deepEqual([after.width, after.height], [1280, 720]);
+});
+
+it('fits a portrait bitmap to a custom edge and keeps thin lines in the scaled image', async t => {
+    const { observe, act, config, events } = nativeFixture(t, 5, 8, [
+        // HiDPI BGR with two bytes of row padding. One blue column per three source pixels.
+        'screen: { capture() { const image = Buffer.alloc(32*16);',
+        'for (let y=0;y<16;y++) for (let x=0;x<10;x+=3) image[y*32+x*3]=255;',
+        'return {width:10,height:16,byteWidth:32,bytesPerPixel:3,image}; } },',
+    ].join('\n'));
+    config.computerUse.screenshots.maxEdge = 5;
+    const frame = await observe({ coordinate_space: 'normalized' });
+    assert.deepEqual([frame.width, frame.height], [3, 5]);
+    const pixels = readFileSync(frame.path);
+    for (let row = 0; row < frame.height; ++row) {
+        const offset = (row * frame.width + 1) * 4;
+        assert.deepEqual([...pixels.subarray(offset, offset + 4)], [0, 0, 102, 255]);
+    }
+    await act(frame.frame_id, { coordinate_space: 'normalized', action: 'move', x: 500, y: 500 });
+    assert.equal(readFileSync(events, 'utf8'), '2,4');
+});
 
 it('sets DPI awareness only for Windows desktop helpers', async t => {
     const previous = process.env.__COMPAT_LAYER;

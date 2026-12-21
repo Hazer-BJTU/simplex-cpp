@@ -92,6 +92,7 @@ control for individual ordinary sessions. Keyboard input remains unavailable.
     "frameTtlSeconds": 60,
     "screenshots": {
       "directory": "",
+      "maxEdge": 1280,
       "maxFrames": 20,
       "maxBytes": 134217728,
       "ttlSeconds": 600
@@ -122,6 +123,14 @@ from worker storage. [Launch profiles](launch-profiles.md#screenshot-directory-f
 map the same files to a different path on the target. The Hub sends text
 references. When the driver calls `modality_assist`, that tool sends the
 selected PNGs to the configured vision provider in a separate request.
+
+`screenshots.maxEdge` limits the longer side of every PNG in pixels. Use a
+positive integer. The default of 1280 fits a 3840 × 2160 screen into
+1280 × 720. The helper preserves the aspect ratio to the nearest pixel
+and leaves smaller images at their captured size. It can shrink the image
+further to fit the 8 MiB per-file limit. For small text, request a
+[fresh crop](../deployment/computer-use.md#coordinates-and-detail) or
+raise the limit and restart the Hub.
 
 Grant mouse and keyboard access separately. Only the latest unexpired
 frame can authorize one action or a crop. The input deadline starts at

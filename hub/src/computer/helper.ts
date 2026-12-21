@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLayout, type Display, type Layout } from './display.ts';
-import { sourcePixel, type Action, type Capture, type Job, type Rect } from './operations.ts';
+import type { Action, Capture, Job, Rect } from './operations.ts';
 
 interface Bitmap {
     image: Buffer;
@@ -56,31 +56,60 @@ function* steps(robot: Robot, input: Action): Generator<() => void> {
     }
 }
 
-function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string): Capture {
+/** Average the source area covered by each PNG pixel so thin strokes survive downscaling. */
+function rgba(bitmap: Bitmap, width: number, height: number): Buffer {
+    const { image, byteWidth, bytesPerPixel: stride } = bitmap;
+    const data = Buffer.allocUnsafe(width * height * 4);
+    const area = bitmap.width * bitmap.height;
+    let offset = 0;
+    // Multiply each axis by its output size so the overlap weights are integers.
+    // Every output cell then covers exactly bitmap.width * bitmap.height units.
+    for (let y = 0; y < height; ++y) {
+        const top = y * bitmap.height;
+        const bottom = top + bitmap.height;
+        const firstRow = Math.floor(top / height);
+        for (let x = 0; x < width; ++x) {
+            const left = x * bitmap.width;
+            const right = left + bitmap.width;
+            const firstColumn = Math.floor(left / width);
+            let red = 0, green = 0, blue = 0;
+            for (let row = firstRow; row * height < bottom; ++row) {
+                const dy = Math.min(bottom, (row + 1) * height) - Math.max(top, row * height);
+                let pixel = row * byteWidth + firstColumn * stride;
+                for (let col = firstColumn; col * width < right; ++col, pixel += stride) {
+                    const dx = Math.min(right, (col + 1) * width) - Math.max(left, col * width);
+                    const weight = dx * dy;
+                    red += image[pixel + 2]! * weight;
+                    green += image[pixel + 1]! * weight;
+                    blue += image[pixel]! * weight;
+                }
+            }
+            data[offset++] = Math.round(red / area);
+            data[offset++] = Math.round(green / area);
+            data[offset++] = Math.round(blue / area);
+            data[offset++] = 255;
+        }
+    }
+    return data;
+}
+
+function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string, maxEdge: number): Capture {
     if (bounds.width * bounds.height > 34_000_000) throw new Error('display too large');
     const sampledAt = Date.now();
     const bitmap = robot.screen.capture(bounds.x, bounds.y, bounds.width, bounds.height);
     const { image, byteWidth, bytesPerPixel: stride } = bitmap;
-    if (![3, 4].includes(stride) || byteWidth < stride * bitmap.width
+    if (bitmap.width < 1 || bitmap.height < 1 || ![3, 4].includes(stride) || byteWidth < stride * bitmap.width
         || image.length < byteWidth * bitmap.height) throw new Error('unsupported bitmap');
-    // Preserve two frames within modality_assist's 16 MiB combined input budget.
-    for (let step = 1; step <= Math.max(bitmap.width, bitmap.height); step *= 2) {
-        const width = Math.ceil(bitmap.width / step);
-        const height = Math.ceil(bitmap.height / step);
-        const data = Buffer.allocUnsafe(width * height * 4);
-        let offset = 0;
-        for (let y = 0; y < height; ++y) {
-            const row = sourcePixel(y, height, bitmap.height) * byteWidth;
-            for (let x = 0; x < width; ++x) {
-                const pixel = row + sourcePixel(x, width, bitmap.width) * stride;
-                data[offset++] = image[pixel + 2]!;
-                data[offset++] = image[pixel + 1]!;
-                data[offset++] = image[pixel]!;
-                data[offset++] = 255;
-            }
-        }
+    const longest = Math.max(bitmap.width, bitmap.height);
+    // Limit pixels before encoding. Larger operator limits may still require
+    // a smaller PNG to fit two frames in modality_assist's 16 MiB budget.
+    for (let edge = Math.min(maxEdge, longest); edge >= 1; edge = Math.ceil(edge / 2)) {
+        const width = Math.max(1, Math.round(bitmap.width * edge / longest));
+        const height = Math.max(1, Math.round(bitmap.height * edge / longest));
+        const data = rgba(bitmap, width, height);
         const png = encode({ width, height, data }, { colorType: 2, deflateLevel: 3 });
         if (png.length <= 8 * 1024 * 1024) return { png, width, height, bounds, layout, sampledAt };
+        if (edge === 1) break;
     }
     throw new Error('screenshot too large');
 }
@@ -145,7 +174,7 @@ function main(): void {
             } else if (job.expires !== undefined && Date.now() >= job.expires) {
                 return send({ error: 'stale_frame' });
             }
-            const result = capture(robot, encode, job.region ?? bounds, layout);
+            const result = capture(robot, encode, job.region ?? bounds, layout, job.maxEdge);
             // Discard the pixels if RandR changed while sampling or encoding.
             if (desktopLayout(robot.getDisplays()).id !== layout) return send({ error: 'stale_frame' });
             send({ result });
