@@ -450,6 +450,25 @@ it('limits the first encode of 4K frames and recaptures a small region at native
     assert.deepEqual([after.width, after.height], [1280, 720]);
 });
 
+it('keeps thin lines at fractional right and bottom edges of legacy pixel crops', async t => {
+    const { observe, act, config, events } = nativeFixture(t, 10, 10, [
+        'screen: { capture(x,y,w,h) { const image = Buffer.alloc(4*w*h);',
+        'for (let j=0;j<h;j++) for (let i=0;i<w;i++) {',
+        '    if (x+i===2) image[(j*w+i)*4+2]=255;',
+        '    if (y+j===2) image[(j*w+i)*4+1]=255;',
+        '} return {width:w,height:h,byteWidth:4*w,bytesPerPixel:4,image}; } },',
+    ].join('\n'));
+    config.computerUse.screenshots.maxEdge = 4;
+    const preview = await observe();
+    // The first PNG cell covers [0, 2.5) on each axis. Both lines contribute 20%.
+    assert.deepEqual([...readFileSync(preview.path).subarray(0, 4)], [51, 51, 0, 255]);
+    const next = await act(preview.frame_id, { action: 'move', x: 0, y: 0 });
+    assert.equal(readFileSync(events, 'utf8'), '1,1');
+    const crop = await observe({ frame_id: next.frame_id, region: { left: 0, top: 0, width: 1, height: 1 } });
+    assert.deepEqual([crop.width, crop.height], [3, 3]);
+    assert.deepEqual([...readFileSync(crop.path).subarray(-4)], [255, 255, 0, 255]);
+});
+
 it('fits a portrait bitmap to a custom edge and keeps thin lines in the scaled image', async t => {
     const { observe, act, config, events } = nativeFixture(t, 5, 8, [
         // HiDPI BGR with two bytes of row padding. One blue column per three source pixels.

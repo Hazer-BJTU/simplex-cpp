@@ -38,11 +38,9 @@ function span(offset: unknown, size: unknown, pixels: number, source: number, no
     const units = normalized ? NORMALIZED_MAX : pixels;
     const start = integer(offset, 0, units - 1);
     const length = integer(size, 1, units - start);
+    // Include every source pixel that contributed to the selected area during downscaling.
     const first = Math.floor(start * source / units);
-    const edge = (start + length) * source / units;
-    // Round normalized edges outwards. Preserve legacy PNG cell boundaries on high-DPI displays.
-    const end = normalized ? Math.ceil(edge) : Math.max(Math.floor(edge),
-        sourcePixel(start + length - 1, pixels, source) + 1);
+    const end = Math.ceil((start + length) * source / units);
     return [first, end - first];
 }
 
