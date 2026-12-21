@@ -7,10 +7,18 @@ import type { HubConfig } from '../config.ts';
 import { configError, launchDocument, workerSnapshot } from '../configurations/store.ts';
 import type { ConfigurationStore, LaunchDocument } from '../configurations/store.ts';
 import { sessionLaunch } from '../configurations/session.ts';
-import { isToolDeclaration } from '../configurations/tool-schemas.ts';
+import { isToolDeclaration, type ToolDeclaration } from '../configurations/tool-schemas.ts';
 import { workerConfigPath } from '../launch/config-render.ts';
 import { managedStartUnconfirmed, readManagedSession } from '../launch/managed-sessions.ts';
 import { screenshotMapping } from './screenshots.ts';
+
+function acceptsSpace(tool: ToolDeclaration, space: string): boolean {
+    const { properties, required } = tool.argument_schema;
+    const field = properties?.coordinate_space;
+    // The worker fills defaults before dispatch. An omitted field reaches the Hub as pixels.
+    if (space === 'pixels' && field?.default === undefined && !required?.includes('coordinate_space')) return true;
+    return field?.type === 'string' && (!Array.isArray(field.enum) || field.enum.includes(space));
+}
 
 function inspect(yaml: string, mapped: boolean): ComputerUseCheck {
     const doc = parseDocument(yaml);
@@ -19,16 +27,23 @@ function inspect(yaml: string, mapped: boolean): ComputerUseCheck {
     const intrinsics = worker?.tools?.intrinsic;
     const enabled = (name: string) => intrinsics === undefined || (Array.isArray(intrinsics) && intrinsics.includes(name));
     const remote = worker?.hub_remote_call;
-    const declares = (route: string) => Array.isArray(remote?.tools)
-        && remote.tools.some((entry: unknown) => isToolDeclaration(entry) && entry.route === route);
-    if (!enabled('hub_remote_call') || !remote?.endpoint || !declares('computer/observe')) {
+    const tools: unknown[] = Array.isArray(remote?.tools) ? remote.tools : [];
+    const declarations = tools.filter(isToolDeclaration);
+    const observations = declarations.filter(tool => tool.route === 'computer/observe');
+    if (!enabled('hub_remote_call') || !remote?.endpoint || !observations.length) {
         return { observationBlocked: 'Choose a worker profile with hub_remote_call and computer_observe (computer-use.yaml).' };
     }
     if (!mapped) {
         return { observationBlocked: 'Set computerUse.screenshotDirectory in the launch profile and share the screenshot folder.' };
     }
     const check: ComputerUseCheck = {};
-    if (!declares('computer/act')) check.inputBlocked = 'Add computer_act to the worker profile to use input devices.';
+    const actions = declarations.filter(tool => tool.route === 'computer/act');
+    if (!actions.length) {
+        check.inputBlocked = 'Add computer_act to the worker profile to use input devices.';
+    } else if (!['pixels', 'normalized'].some(space => observations.some(tool => acceptsSpace(tool, space))
+        && actions.some(tool => acceptsSpace(tool, space)))) {
+        check.inputBlocked = 'Update computer_observe and computer_act together to use the same coordinate_space.';
+    }
     if (!enabled('modality_assist') || !worker.modality_assist_model) {
         check.warning = 'For image analysis, enable modality_assist and select a vision model with modality_assist_model.';
     }

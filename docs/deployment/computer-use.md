@@ -287,15 +287,21 @@ frame. This example selects the bottom-right quarter of the desktop.
 ```
 
 Both `left + width` and `top + height` must be at most 1000. The helper
-captures that area again from the desktop, so a crop can reveal more detail. Its entire
-image spans 0 to 1000 on each axis. Use its new `frame_id` and local
+captures that area again from the desktop, so a crop can reveal more detail.
+Crop edges round outward to include every contributing source pixel. The
+entire crop spans 0 to 1000 on each axis. Use its new `frame_id` and local
 coordinates for the next action or crop. An action returns a full view.
 
 Older session snapshots and inline tool declarations that omit
 `coordinate_space` use `pixels` measured from the top left of the latest
 PNG. Check the result before asking for target coordinates. The Hub
-rejects a change of units on a referenced frame. To switch, create a new
-session with the updated bundled tool file.
+rejects a change of units on a referenced frame.
+
+To switch to normalized coordinates, create a new session with the updated
+bundled tool file. If you maintain inline declarations, update
+`computer_observe` and `computer_act` together from the same version of
+`computer-use.yaml`. When the tools have no coordinate space in common,
+the panel allows observation and blocks mouse and keyboard grants.
 
 ## Frame lifetime and recovery
 
