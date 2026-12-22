@@ -58,7 +58,7 @@ function screenshotNotice(mode: ComputerUseCheck['deliveryMode']): string {
     }
     // Revocation remains available while the saved configuration is loading or unreadable.
     const recipient = mode === 'direct'
-        ? 'The main model receives desktop screenshots.'
+        ? 'The main model receives screenshots.'
         : 'A model provider may receive desktop screenshots.';
     return recipient + ' Revoking access stops new screenshots and input. Later requests may still include saved images.';
 }
