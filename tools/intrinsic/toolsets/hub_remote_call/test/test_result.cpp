@@ -57,4 +57,22 @@ BOOST_AUTO_TEST_CASE(invalid_remote_results_fail_without_revealing_payloads)
     records[0]["fields"].get_ref<Json::array_t&>().resize(65, records[0]["fields"][0]);
     BOOST_CHECK_THROW((void)decode_result({{"records", records}}), std::invalid_argument);
 }
+
+BOOST_AUTO_TEST_CASE(declared_tool_attachments_are_validated_before_projection)
+{
+    auto result = Json::parse(R"({"content":{"type":"text","modality":"text","raw":"frame","extras":{
+        "other":{"keep":true},"simplex.additional_content":[
+            {"type":"external_ref","modality":"image","raw":"data:image/png;base64,AA==","extras":{"detail":"low"}}
+        ]}}})");
+    BOOST_CHECK(Json(decode_result(result)) == result.at("content"));
+    auto& parts = result["content"]["extras"]["simplex.additional_content"];
+    parts[0]["type"] = "binary";
+    BOOST_CHECK_THROW((void)decode_result(result), std::invalid_argument);
+    parts[0]["raw"] = "AQ==";
+    BOOST_CHECK(Json(decode_result(result)) == result.at("content"));
+    parts[0]["extras"]["simplex.additional_content"] = Json::array();
+    BOOST_CHECK_THROW((void)decode_result(result), std::invalid_argument);
+    parts = Json::object();
+    BOOST_CHECK_THROW((void)decode_result(result), std::invalid_argument);
+}
 } // namespace

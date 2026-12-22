@@ -180,6 +180,17 @@ This removes complete steps, including both tool calls and results. For business
 
 ## Loop status and recoverability
 
+Tools can attach additional parts with `model_io::append_content` from
+`dataclass/tool_content.hpp`. Only a tool's primary `Content.extras` reserves
+the literal key `simplex.additional_content`. Its value is an ordered array of
+Content objects with explicit `type`, `modality`, `raw` and optional object
+`extras`. Nested attachments are invalid.
+
+Projection expands a copy into `MessageItem.content`, primary part first.
+The primary part and `invoke_return.output` retain their other metadata.
+Additional parts keep their own extras and occur once in the message body.
+The full pending record remains recoverable until projection commits.
+
 `status` describes the lifetime and outcome of one invocation; `phase` describes a recovery boundary. They are not interchangeable: `Failed + Ready` permits continuation, while `Failed + Blocked` requires manual investigation. Admission changes status to `Running`. Terminal status is written before `EditOnRunFinished`. Recovery precedes admission; a new invocation starts only after old results have been projected successfully.
 
 | Phase | Meaning and next `run()` behavior |

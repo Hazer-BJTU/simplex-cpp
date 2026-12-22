@@ -1,5 +1,6 @@
 #include "loop/loop.hpp"
 #include "loop/events.hpp"
+#include "dataclass/tool_content.hpp"
 #include "llm/models.hpp"
 #include "tools/registry.hpp"
 #include "eventbus/event_bus.hpp"
@@ -243,8 +244,10 @@ void project(llm::LLMModel& model, State& state) {
         Item item;
         item.type = Kind::InvokeReturn;
         item.role = "tool";
-        item.content.push_back(record.output);
-        item.invoke_return = record;
+        item.content = model_io::expand_content(record.output);
+        // Keep the primary output and all provenance. Attachments now live in
+        // the message body alone, including in persisted conversation history.
+        item.invoke_return = model_io::InvokeReturn{record.query, item.content.front(), record.extras};
         model.integrate(draft, item);
     }
     validate_state_structure(draft);

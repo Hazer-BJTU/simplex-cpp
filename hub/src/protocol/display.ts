@@ -121,6 +121,13 @@ function toolContent(value: unknown, textBudget: number): unknown {
     for (const key of ['type', 'modality']) {
         if (typeof source[key] === 'string') result[key] = source[key];
     }
+    if (source.modality === 'image') {
+        result.raw = '';
+        result.omitted = true;
+        result.bytes = typeof source.bytes === 'number' ? source.bytes
+            : typeof source.raw === 'string' ? Buffer.byteLength(source.raw) : 0;
+        return result;
+    }
     if (typeof source.raw === 'string') {
         result.raw = encodedPrefix(source.raw, textBudget);
         if (result.raw !== source.raw || source.truncated === true) {

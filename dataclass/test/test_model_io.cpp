@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include "dataclass/model_io.hpp"
+#include "dataclass/tool_content.hpp"
 
 using namespace model_io;
 
@@ -29,6 +30,43 @@ BOOST_AUTO_TEST_CASE(content_roundtrips) {
     BOOST_CHECK(c2.type == ContentType::Text);
     BOOST_CHECK(c2.modality == Modality::Text);
     BOOST_CHECK_EQUAL(c2.raw, "hello");
+}
+
+BOOST_AUTO_TEST_CASE(tool_parts_preserve_order_and_independent_metadata) {
+    using Json = nlohmann::json;
+    Content primary{ContentType::Text, "frame", Json{{"detail", "main"}, {"custom", {1, 2}}}};
+    const Json before = primary;
+    Content image{ContentType::ExternalRef, "data:image/png;base64,AA==",
+                  Json{{"detail", "low"}, {"nested", {{"value", true}}}}, Modality::Image};
+    append_content(primary, image);
+    append_content(primary, Content{ContentType::Text, "after"});
+    const Json pending = primary;
+    auto parts = expand_content(primary);
+    BOOST_REQUIRE_EQUAL(parts.size(), 3u);
+    BOOST_TEST(Json(parts[0]) == before);
+    BOOST_TEST(Json(parts[1]) == Json(image));
+    BOOST_TEST(parts[2].raw == "after");
+    (*parts[0].extras)["detail"] = "changed";
+    BOOST_TEST(Json(primary) == pending);
+    BOOST_TEST(Json(expand_content(image).front()) == Json(image));
+}
+
+BOOST_AUTO_TEST_CASE(invalid_additional_tool_content_is_never_guessed_or_flattened) {
+    using Json = nlohmann::json;
+    for (const auto& invalid : Json::parse(R"([
+        null, {}, [0], [{"type":"text","raw":"missing modality"}],
+        [{"modality":"text","raw":"missing type"}], [{"type":"text","modality":"text"}],
+        [{"type":"unknown","modality":"text","raw":"private"}],
+        [{"type":"text","modality":"invalid","raw":"private"}],
+        [{"type":"text","modality":"text","raw":false}],
+        [{"type":"text","modality":"text","raw":"x","extras":[]}],
+        [{"type":"text","modality":"text","raw":"x","extras":{"simplex.additional_content":[]}}]
+    ])")) {
+        Content primary{ContentType::Text, "frame", Json{{additional_content_key, invalid}, {"keep", 1}}};
+        const Json original = primary;
+        BOOST_CHECK_THROW((void)expand_content(primary), std::invalid_argument);
+        BOOST_TEST(Json(primary) == original);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(content_enum_serializes_as_string) {

@@ -6,6 +6,7 @@
 
 #include <boost/test/unit_test.hpp>
 #include "loop/loop.hpp"
+#include "dataclass/tool_content.hpp"
 #include "loop/events.hpp"
 #include "llm/models.hpp"
 #include "tools/registry.hpp"
@@ -111,6 +112,7 @@ struct Tool : tools::ToolInterface {
     int count = 0;
     bool parallel = false;
     std::function<void()> after_effect;
+    std::optional<nlohmann::json> output_extras;
 
     /// Gives the registry a stable tool name for the scripted model calls.
     Tool() {
@@ -140,6 +142,7 @@ struct Tool : tools::ToolInterface {
 
         model_io::Content content;
         content.raw = "effect completed";
+        content.extras = output_extras;
         co_return content;
     }
 };
@@ -290,6 +293,34 @@ BOOST_AUTO_TEST_CASE(projection_failure_roundtrips_and_recovers_without_reexecut
     BOOST_CHECK_EQUAL(f.set->tool->count, 1);
     BOOST_CHECK(f.state.loop->pending_results.empty());
     BOOST_CHECK_EQUAL(f.state.turns.size(), 1u);
+}
+
+BOOST_AUTO_TEST_CASE(attachment_projection_retries_without_losing_extras_or_duplicating_the_image) {
+    Fixture f;
+    f.model.fail_projection = true;
+    BOOST_REQUIRE(f.run().status == loop::RunStatus::Failed);
+    auto& pending = f.state.loop->pending_results.front();
+    using Json = nlohmann::json;
+    pending.query.extras = Json{{"call", 1}};
+    pending.extras = Json{{"status", "ok"}};
+    pending.output.extras = Json{{"preserved", {{"id", 3}}}};
+    const Json original = pending;
+    model_io::append_content(pending.output, {model_io::ContentType::ExternalRef,
+        "data:image/png;base64,AAAA", Json{{"detail", "low"}}, model_io::Modality::Image});
+    const Json saved = f.state;
+    f.state = saved.get<State>();
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Failed);
+    BOOST_CHECK(Json(f.state.loop->pending_results) == saved.at("loop").at("pending_results"));
+    f.model.fail_projection = false;
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
+    BOOST_TEST(f.set->tool->count == 1);
+    const auto& item = f.state.turns.front().agent_loop_step.front().invoke_returns->front();
+    BOOST_REQUIRE_EQUAL(item.content.size(), 2u);
+    BOOST_CHECK(Json(item.content[0]) == original.at("output"));
+    BOOST_CHECK(Json(*item.invoke_return) == original);
+    BOOST_TEST(item.content[1].raw == "data:image/png;base64,AAAA");
+    BOOST_CHECK(item.content[1].extras->at("detail") == "low");
+    BOOST_CHECK(f.state.loop->pending_results.empty());
 }
 
 BOOST_AUTO_TEST_CASE(stop_during_tool_drains_and_commits) {
@@ -1121,6 +1152,12 @@ BOOST_AUTO_TEST_CASE(sqlite_recovery_projects_saved_results_without_reexecuting_
     Fixture first;
     first.state.meta.session_id = "recovery";
     first.model.fail_projection = true;
+    const nlohmann::json metadata = {{"trace", "kept"}, {"nested", {{"simplex.additional_content", 7}}}};
+    model_io::Content output;
+    output.extras = metadata;
+    model_io::append_content(output, {model_io::ContentType::ExternalRef,
+        "data:image/png;base64,AAAA", {}, model_io::Modality::Image});
+    first.set->tool->output_extras = output.extras;
     auto store = persistence::make_sqlite_store("recovery", root);
     auto checkpoint = first.bus.subscribe<loop::ToolResultsCheckpoint>([&](const auto&) {
         store->checkpoint(first.state, persistence::Boundary::ResultsReady);
@@ -1133,8 +1170,15 @@ BOOST_AUTO_TEST_CASE(sqlite_recovery_projects_saved_results_without_reexecuting_
     store = persistence::make_sqlite_store("recovery", root);
     restored.state = std::move(store->load_current()->state);
     BOOST_CHECK(restored.state.loop->phase == model_io::LoopPhase::Projection);
+    BOOST_REQUIRE_EQUAL(restored.state.loop->pending_results.size(), 1u);
+    BOOST_CHECK(restored.state.loop->pending_results.front().output.extras == output.extras);
     BOOST_CHECK(restored.run(false).status == loop::RunStatus::Completed);
     BOOST_TEST(restored.set->tool->count == 0);
+    const auto& item = restored.state.turns.front().agent_loop_step.front().invoke_returns->front();
+    BOOST_REQUIRE_EQUAL(item.content.size(), 2u);
+    BOOST_CHECK(*item.content[0].extras == metadata);
+    BOOST_CHECK(*item.invoke_return->output.extras == metadata);
+    BOOST_TEST(item.content[1].raw == "data:image/png;base64,AAAA");
     for (auto phase : {model_io::LoopPhase::Tools, model_io::LoopPhase::Blocked}) {
         restored.state.loop->phase = phase;
         store->checkpoint(restored.state, persistence::Boundary::BeforeTools);
