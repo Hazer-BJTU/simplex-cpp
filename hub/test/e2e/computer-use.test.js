@@ -157,7 +157,9 @@ it('refuses standalone direct desktop tools before starting a driver without ima
         });
     });
 
-it('returns cached images directly and replays them from SQLite after revocation and restart',
+for (const trim of [false, true]) it(trim
+    ? 'persists image placeholders and only replays the retained tool image after restart'
+    : 'returns cached images directly and replays them from SQLite after revocation and restart',
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const ctx = await startE2eHub({ computerUse: { enabled: true, authorization: 'session',
             permissions: { mouse: true } } });
@@ -178,6 +180,11 @@ it('returns cached images directly and replays them from SQLite after revocation
             .replaceAll('\r\n', '\n');
         const worker = parse(guide.split('## Direct tool return')[1].split('```yaml\n')[1].split('```')[0]);
         assert.equal(worker.modality_assist_model, undefined);
+        const { png, events } = installTestScreen(t, root, true);
+        const image = 'data:image/png;base64,' + png.toString('base64');
+        if (trim) {
+            worker.worker = { ...worker.worker, multimodal_trimming: { max_bytes: 2 * Buffer.byteLength(image) } };
+        }
         Object.assign(worker.providers[worker.driver_model].endpoint,
             { base_url: ctx.hub.mock.baseUrl, auth: { scheme: 'none' } });
         store.save('worker', 'direct', stringify(worker), null);
@@ -187,8 +194,6 @@ it('returns cached images directly and replays them from SQLite after revocation
         } });
         assert.equal(created.status, 201, created.body.message);
         const session = ctx.hub.registry.require('direct');
-        const { png, events } = installTestScreen(t, root, true);
-        const image = 'data:image/png;base64,' + png.toString('base64');
         const requests = [], files = [];
         const call = (name, args) => ({ toolCall: { index: 0, id: 'call-' + requests.length,
             type: 'function', function: { name, arguments: JSON.stringify(args) } } });
@@ -247,16 +252,29 @@ it('returns cached images directly and replays them from SQLite after revocation
             assert.ok(last.content[1].image_url.url === image);
         }
         assert.match(requests[3].messages.at(-1).content[0].text, /\[\[input_dispatched\]\]: true/);
+        const toolMessages = body => body.messages.filter(m => m.role === 'tool');
+        assert.ok(toolMessages(requests[2]).every(m => m.content[1].image_url.url === image));
+        const sent = toolMessages(requests[3]);
+        assert.equal(sent.length, 3);
         const saved = await api(ctx.base, '/api/sessions/direct/snapshot');
         assert.equal(saved.body.backend, 'sqlite');
         const { stdout } = await checkDesktop(ctx, session, 'direct');
         assert.deepEqual(stdout.trim().split(/\r?\n/), ['computer_observe present', 'computer_act present']);
         const records = saved.body.state.turns[0].agent_loop_step.flatMap(step => step.invoke_returns ?? []);
         assert.equal(records.length, 3);
-        for (const record of records) {
-            assert.ok(record.content[1].raw === image);
-            assert.equal(JSON.stringify(record).split('data:image/png;base64,').length, 2);
+        for (const [i, record] of records.entries()) {
             assert.equal(record.invoke_return.output.raw, record.content[0].raw);
+            assert.equal(sent[i].tool_call_id, 'call-' + (i + 1));
+            if (trim && i < 2) {
+                assert.equal(record.content[1].modality, 'text');
+                assert.match(record.content[1].raw, /Image removed from tool history/);
+                assert.doesNotMatch(JSON.stringify(record), /data:image/);
+                assert.equal(sent[i].content, record.content[0].raw + record.content[1].raw);
+            } else {
+                assert.ok(record.content[1].raw === image);
+                assert.equal(JSON.stringify(record).split('data:image/png;base64,').length, 2);
+                assert.ok(sent[i].content[1].image_url.url === image);
+            }
         }
         assert.equal((await ctx.hub.supervisor.stop(session)).ok, true);
         await until(() => !session.connected && !session.process?.describe().process_group_cleanup_pending);
@@ -277,9 +295,8 @@ it('returns cached images directly and replays them from SQLite after revocation
         assert.equal(envelope.data.status, 'completed');
         assert.equal(requests.length, 5);
         assert.doesNotMatch(JSON.stringify(panel.messages), /data:image|iVBORw0KGgo/);
-        const replay = requests.at(-1).messages.filter(m => m.role === 'tool');
-        assert.equal(replay.length, 3);
-        assert.ok(replay.every(m => m.content[1].image_url.url === image));
+        const replay = toolMessages(requests.at(-1));
+        assert.deepEqual(replay, sent);
         assert.equal(readFileSync(events, 'utf8'), '0,0left');
     });
 

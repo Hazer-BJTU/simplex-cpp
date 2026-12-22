@@ -27,6 +27,8 @@ namespace {
 using State = model_io::AgentInputState;
 using Item = model_io::MessageItem;
 using Kind = model_io::MessageItemType;
+constexpr char trimmed_image[] = "\n[Image removed from tool history by multimodal trimming.]\n";
+
 /** Creates the minimal user input shared by the offline loop tests. */
 Item input() {
     Item value;
@@ -176,6 +178,7 @@ struct Fixture {
     State state;
     loop::ExperimentalControl experimental;
     bool empty_advance = true;
+    loop::MultimodalTrimming trimming;
     std::shared_ptr<Set> set = std::make_shared<Set>();
 
     /// Registers the fixture tool before any model exchange is attempted.
@@ -198,7 +201,7 @@ struct Fixture {
             state,
             has_message,
             std::move(message),
-            {budget, threshold, {}, experimental, has_message, false, empty_advance},
+            {budget, threshold, {}, experimental, has_message, false, empty_advance, trimming},
             stop);
         auto future = asio::co_spawn(io, std::move(task), asio::use_future);
         io.restart();
@@ -321,6 +324,115 @@ BOOST_AUTO_TEST_CASE(attachment_projection_retries_without_losing_extras_or_dupl
     BOOST_TEST(item.content[1].raw == "data:image/png;base64,AAAA");
     BOOST_CHECK(item.content[1].extras->at("detail") == "low");
     BOOST_CHECK(f.state.loop->pending_results.empty());
+}
+
+BOOST_AUTO_TEST_CASE(image_trimming_triggers_above_threshold_and_keeps_whole_tool_messages) {
+    using namespace model_io;
+    using Json = nlohmann::json;
+    Fixture f;
+    f.trimming = {8, 1};
+    f.model.call_count = 2;
+    const Content image{ContentType::ExternalRef, "img", Json{{"detail", "low"}}, Modality::Image};
+    const Content second{ContentType::Binary, "x", {}, Modality::Image};
+    const Content audio{ContentType::ExternalRef, "audio-is-not-counted", {}, Modality::Audio};
+    f.set->tool->output_extras = Json{{"keep", 42},
+        {additional_content_key, Json::array({image, audio, second})}};
+    BOOST_REQUIRE(f.run(true, input(), 1).status == loop::RunStatus::ExchangeLimit);
+    const auto& first = *f.state.turns[0].agent_loop_step[0].invoke_returns;
+    BOOST_REQUIRE_EQUAL(first.size(), 2u);
+    BOOST_REQUIRE_EQUAL(first[0].content.size(), 4u);
+    BOOST_TEST(first[0].content[1].raw == "img"); // Equal to the limit across both messages.
+    const Json original = first[0];
+
+    // The last exchange has no following model request. Its checkpoint must already be trimmed.
+    f.model.exchanges = 0;
+    f.model.call_count = 1;
+    auto check = f.bus.subscribe<loop::StepFinished>([&](const auto& event) {
+        const auto& old = *event.state.turns[0].agent_loop_step[0].invoke_returns;
+        BOOST_TEST(old[0].content[1].raw == trimmed_image);
+    });
+    BOOST_REQUIRE(f.run(true, input(), 1).status == loop::RunStatus::ExchangeLimit);
+    for (const auto& item : *f.state.turns[0].agent_loop_step[0].invoke_returns) {
+        BOOST_TEST(Json(item.content[0]) == original["content"][0]);
+        BOOST_TEST(Json(item.content[2]) == Json(audio));
+        BOOST_TEST(Json(item.invoke_return->output) == original["invoke_return"]["output"]);
+        for (auto i : {1, 3}) {
+            BOOST_CHECK(item.content[i].modality == Modality::Text);
+            BOOST_CHECK(item.content[i].type == ContentType::Text);
+            BOOST_TEST(item.content[i].raw == trimmed_image);
+            BOOST_CHECK(!item.content[i].extras);
+        }
+    }
+    const auto& recent = f.state.turns.back().agent_loop_step[0].invoke_returns->front();
+    BOOST_TEST(Json(recent.content) == original["content"]);
+}
+
+BOOST_AUTO_TEST_CASE(image_trimming_restores_history_counts_only_image_messages_and_scrubs_primary_outputs) {
+    using namespace model_io;
+    using Json = nlohmann::json;
+    Fixture f;
+    f.model.call_count = 5;
+    const Content image{ContentType::ExternalRef, "large-image", {}, Modality::Image};
+    auto user = input();
+    user.content = {image};
+    BOOST_REQUIRE(f.run(true, user, 1).status == loop::RunStatus::ExchangeLimit);
+    auto& step = f.state.turns[0].agent_loop_step[0];
+    step.model_response.content = {image};
+    auto& items = *step.invoke_returns;
+    items[0].content.clear(); // Legacy result with only an output record.
+    items[0].invoke_return->output = image;
+    items[1].content = {image};
+    items[1].invoke_return->output = image;
+    items[1].invoke_return->extras = Json{{"keep", true}};
+    items[2].content.push_back(image);
+    items[4].content.push_back(image);
+    const Json before = items;
+    f.state = Json(f.state).get<State>();
+    f.trimming = {1, 2}; // The protected messages alone exceed this threshold.
+    f.model.inspect = [&](const State& snapshot) {
+        const auto& saved = snapshot.turns[0].agent_loop_step[0];
+        const auto& results = *saved.invoke_returns;
+        for (auto i : {0, 1}) {
+            BOOST_TEST(results[i].invoke_return->output.raw == trimmed_image);
+            BOOST_TEST(Json(results[i]).dump().find("large-image") == std::string::npos);
+        }
+        BOOST_TEST(results[1].invoke_return->extras->at("keep") == true);
+        for (auto i : {2, 3, 4}) BOOST_TEST(Json(results[i]) == before[i]);
+        BOOST_TEST(Json(saved.model_response.content.front()) == Json(image));
+        BOOST_TEST(Json(snapshot.turns[0].user_input.content.front()) == Json(image));
+    };
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
+    const Json trimmed = *f.state.turns[0].agent_loop_step[0].invoke_returns;
+    BOOST_TEST(trimmed[1]["content"][0] == trimmed[1]["invoke_return"]["output"]);
+    f.state = Json(f.state).get<State>();
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
+    BOOST_TEST(Json(*f.state.turns[0].agent_loop_step[0].invoke_returns) == trimmed);
+    BOOST_TEST(f.set->tool->count == 5);
+}
+
+BOOST_AUTO_TEST_CASE(image_trimming_waits_for_successful_projection_and_preserves_pinned_history) {
+    Fixture f;
+    f.trimming = {1, 1};
+    model_io::Content output;
+    model_io::append_content(output, {model_io::ContentType::ExternalRef, "large-image", {}, model_io::Modality::Image});
+    f.set->tool->output_extras = output.extras;
+    BOOST_REQUIRE(f.run(true, input(), 1).status == loop::RunStatus::ExchangeLimit);
+    f.state.turns[0].retain_priority = model_io::RetainPriority::Pinned;
+    f.model.exchanges = 0;
+    f.model.call_count = 2;
+    f.model.fail_projection = true;
+    BOOST_REQUIRE(f.run().status == loop::RunStatus::Failed);
+    BOOST_REQUIRE_EQUAL(f.state.loop->pending_results.size(), 2u);
+    for (const auto& pending : f.state.loop->pending_results) {
+        BOOST_CHECK(pending.output.extras == output.extras);
+    }
+    f.model.fail_projection = false;
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
+    BOOST_TEST(f.set->tool->count == 3);
+    BOOST_TEST(f.state.turns[0].agent_loop_step[0].invoke_returns->front().content[1].raw == "large-image");
+    const auto& batch = *f.state.turns[1].agent_loop_step[0].invoke_returns;
+    BOOST_TEST(batch[0].content[1].raw == trimmed_image);
+    BOOST_TEST(batch[1].content[1].raw == "large-image");
 }
 
 BOOST_AUTO_TEST_CASE(stop_during_tool_drains_and_commits) {

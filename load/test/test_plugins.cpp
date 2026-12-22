@@ -320,6 +320,22 @@ BOOST_AUTO_TEST_CASE(shipped_template_loads_plugins_without_credentials_or_netwo
     BOOST_TEST(defaults.event_capacity == config.event_capacity);
     BOOST_TEST(defaults.max_exchanges == config.max_exchanges);
     BOOST_TEST(defaults.empty_advance);
+    BOOST_TEST(defaults.multimodal_trimming.max_bytes == 0u);
+    auto& trimming = document["worker"]["multimodal_trimming"];
+    trimming = {{"max_bytes", 8192}};
+    BOOST_TEST(load::parse_configuration(document, directory).multimodal_trimming.min_keep_messages == 1u);
+    trimming["min_keep_messages"] = 3;
+    const auto limits = load::parse_configuration(document, directory).multimodal_trimming;
+    BOOST_TEST(limits.max_bytes == 8192u);
+    BOOST_TEST(limits.min_keep_messages == 3u);
+    for (const auto& invalid : Json::array({false, Json::object(), Json{{"max_bytes", 0}},
+            Json{{"max_bytes", -1}}, Json{{"max_bytes", 10}, {"min_keep_messages", 0}},
+            Json{{"max_bytes", 10}, {"min_keep_messages", 1.5}},
+            Json{{"max_bytes", 10}, {"min_keep_bytes", 1}}})) {
+        trimming = invalid;
+        BOOST_CHECK_THROW(load::parse_configuration(document, directory), std::invalid_argument);
+    }
+    document["worker"].erase("multimodal_trimming");
     document["worker"]["empty_advance"] = false;
     BOOST_TEST(!load::parse_configuration(document, directory).empty_advance);
     document["worker"]["empty_advance"] = "true";

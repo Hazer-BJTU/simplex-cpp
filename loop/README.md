@@ -29,6 +29,16 @@ All dependencies are injected explicitly. The loop does not load a model, regist
 
 With `has_message = false`, the message argument is ignored (you may pass `{}`). The loop continues the last turn without creating user input or rerunning existing tool calls. It returns `Failed` if there is no turn. `max_exchanges`, when present, must be greater than zero; `std::nullopt` explicitly removes the cap; each model response counts as one exchange. If the final allowed response still requires continuation, the loop reports `ExchangeLimit` (or `AutoCompactRequired` when enabled); any tool batch fully settles first.
 
+## Tool image trimming
+
+`Options::multimodal_trimming` is off by default. A positive `max_bytes`
+enables trimming on the first model input and when tool results are projected.
+The loop counts image `Content::raw` bytes across tool results. Above the
+threshold it keeps the newest `min_keep_messages` tool messages with images
+(default 1) and any pinned history. Older images become text placeholders
+in the committed state. The loop preserves tool identities, other content and
+the pending results needed to recover from a failed projection.
+
 ## State and recovery
 
 `AgentInputState` is the only persistable state. Its optional `loop` field records the current status, phase, exchange count, error, and `pending_results` when result projection fails. This field is host metadata, not a provider request parameter. Commit sequences changed the C++ layout, so affected native plugins must be rebuilt against the current ABI constants in `versioning/CMakeLists.txt`. Older JSON without these fields remains readable. `RunResult` only summarizes the current invocation and does not need separate persistence.

@@ -285,6 +285,21 @@ worker:
 Compaction archives the original state and replaces the turns with a summary.
 Cancellation stops the request at a safe boundary. [Compaction and recovery](../core/worker-protocol.md#automatic-context-compaction)
 
+### Multimodal trimming
+
+Set `worker.multimodal_trimming` to [trim tool images](../deployment/computer-use.md#direct-tool-return).
+Omit the block to keep the full history.
+
+| Field | Meaning |
+| --- | --- |
+| `max_bytes` | Required positive threshold. Counts the bytes of each tool image's stored `raw` string, including any data URL prefix and Base64 encoding. |
+| `min_keep_messages` | Positive number of recent tool results with images to keep. Defaults to 1. All images in one result count as one message. |
+
+When the total exceeds the threshold, older images become text placeholders
+in the conversation and its next saved snapshot. Pinned turns and steps keep
+their images. The retained images can exceed the threshold. Text-only results
+do not use a slot. User uploads and other media stay unchanged.
+
 ## Persistence
 
 ```yaml

@@ -2,7 +2,7 @@
 #include "load/load_export.hpp"
 
 #include <filesystem>
-#include "loop/experimental.hpp"
+#include "loop/contracts.hpp"
 #include <optional>
 #include <memory>
 #include "fileio/session_lock.hpp"
@@ -73,6 +73,7 @@ struct Configuration {
     std::size_t max_exchanges = 512;
     /// Continue ordinary exchanges with neither calls nor nonempty answer content.
     bool empty_advance = true;
+    loop::MultimodalTrimming multimodal_trimming;
     /** Zero disables automatic compaction; otherwise also converts exchange limits. */
     std::uint64_t auto_compact_threshold = 0;
     /** Finite attempt budget per admitted request, independent of archive retention. */
