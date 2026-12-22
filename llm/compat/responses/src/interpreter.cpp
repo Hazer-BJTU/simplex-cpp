@@ -3,6 +3,7 @@
 
 #include "llm/tool_result_notice.hpp"
 #include "llm/compat/responses/interpreter.hpp"
+#include "llm/compat/responses/tool_replay.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -160,12 +161,6 @@ bool reasoning_is_replayed_verbatim(const model_io::Content& reasoning) {
     return captured_item(reasoning.extras, "reasoning") != nullptr;
 }
 
-/** Whether emit_tool_results() re-emits the captured provider item verbatim. */
-bool tool_result_is_replayed_verbatim(const model_io::MessageItem& item) {
-    return item.invoke_return
-        && captured_item(item.invoke_return->extras, "function_call_output");
-}
-
 /**
  * Check every part the dialect has to describe, before building anything.
  * Walking up front keeps the failure at construction time and independent of
@@ -195,7 +190,7 @@ void require_supported_conversation(const model_io::AgentInputState& state) {
             }
             if (!step.invoke_returns) continue;
             for (const auto& item : *step.invoke_returns) {
-                if (tool_result_is_replayed_verbatim(item)) continue;
+                if (item.invoke_return && has_captured_tool_output(*item.invoke_return)) continue;
                 for (const auto& part : item.content) require_input_part(part);
             }
         }
@@ -399,12 +394,9 @@ void emit_tool_results(
         const model_io::InvokeReturn* record =
             item.invoke_return ? &*item.invoke_return : nullptr;
 
-        if (record) {
-            if (const json* captured =
-                    captured_item(record->extras, "function_call_output")) {
-                input.push_back(*captured);
-                continue;
-            }
+        if (record && has_captured_tool_output(*record)) {
+            input.push_back(*record->extras);
+            continue;
         }
 
         json out;

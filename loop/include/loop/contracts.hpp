@@ -94,6 +94,12 @@ struct RunResult {
 /** Awaited durability boundaries; these do not replace synchronous events. */
 enum class Checkpoint { BeforeTools, ResultsReady, StepFinished, RunFinished };
 
+/** A byte threshold for tool images and a retention floor in complete image-bearing messages. */
+struct MultimodalTrimming {
+    std::size_t max_bytes = 0; // Disabled by default.
+    std::size_t min_keep_messages = 1;
+};
+
 /** Limits one invocation; it does not change model generation configuration. */
 struct Options {
     /// A present cap must be positive; nullopt is reserved for uncapped hosts.
@@ -119,7 +125,7 @@ struct Options {
     /// Reasoning is not an answer; each empty response still consumes budgets.
     /// Single-request operations such as compact must explicitly disable this.
     bool empty_advance = true;
-
+    MultimodalTrimming multimodal_trimming{};
 };
 
 } // namespace loop

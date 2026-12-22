@@ -1,6 +1,7 @@
 #include "loop/loop.hpp"
 #include "loop/events.hpp"
 #include "dataclass/tool_content.hpp"
+#include "llm/compat/responses/tool_replay.hpp"
 #include "llm/models.hpp"
 #include "tools/registry.hpp"
 #include "eventbus/event_bus.hpp"
@@ -14,8 +15,9 @@
 #include <boost/asio/this_coro.hpp>
 
 #include <algorithm>
-#include <set>
 #include <limits>
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 
@@ -231,6 +233,56 @@ void edit_state(eventbus::EventBus& events, State& state, const Args&... args) {
     }
 }
 
+/** Edit only a validated candidate that will become the live state. Images in
+ * one tool message share a retention slot, even in a parallel tool batch. */
+void trim_tool_images(State& draft, const MultimodalTrimming& limits) {
+    if (!limits.max_bytes) return;
+    struct Message {
+        Item& item;
+        bool pinned;
+    };
+    std::vector<Message> messages;
+    std::size_t bytes = 0;
+    for (auto& turn : draft.turns) {
+        for (auto& step : turn.agent_loop_step) {
+            if (!step.invoke_returns) continue;
+            const bool pinned = turn.retain_priority == model_io::RetainPriority::Pinned
+                || step.retain_priority == model_io::RetainPriority::Pinned;
+            for (auto& item : *step.invoke_returns) {
+                // Old snapshots can have only the primary output. Otherwise it
+                // mirrors the first part and must not count twice.
+                auto parts = std::span(item.content);
+                if (parts.empty()) parts = {&item.invoke_return->output, 1};
+                bool has_image = false;
+                for (const auto& part : parts) {
+                    if (part.modality != model_io::Modality::Image) continue;
+                    has_image = true;
+                    bytes += part.raw.size();
+                }
+                if (has_image) messages.push_back({item, pinned});
+            }
+        }
+    }
+    if (bytes <= limits.max_bytes || messages.size() <= limits.min_keep_messages) return;
+
+    // Text-only tool results can be concatenated without separators.
+    static constexpr char placeholder[] = "\n[Image removed from tool history by multimodal trimming.]\n";
+    const auto replace_image = [](model_io::Content& part) {
+        if (part.modality == model_io::Modality::Image) {
+            part = {model_io::ContentType::Text, placeholder};
+        }
+    };
+    const auto cutoff = messages.size() - limits.min_keep_messages;
+    for (std::size_t i = 0; i < cutoff; ++i) {
+        auto& [item, pinned] = messages[i];
+        if (pinned) continue;
+        for (auto& part : item.content) replace_image(part);
+        replace_image(item.invoke_return->output);
+        llm::responses::replace_captured_tool_images(*item.invoke_return, placeholder);
+        if (item.content.empty()) item.content.push_back(item.invoke_return->output);
+    }
+}
+
 /**
  * Projects state.loop->pending_results into a candidate conversation as tool
  * messages, validates the resulting history, and commits the whole candidate.
@@ -238,7 +290,7 @@ void edit_state(eventbus::EventBus& events, State& state, const Args&... args) {
  * and sets phase to ready. Failure preserves the original state and its full
  * result buffer so a later invocation can retry projection, not tool execution.
  */
-void project(llm::LLMModel& model, State& state) {
+void project(llm::LLMModel& model, State& state, const MultimodalTrimming& trimming) {
     auto draft = state;
     for (const auto& record : state.loop->pending_results) {
         Item item;
@@ -251,6 +303,7 @@ void project(llm::LLMModel& model, State& state) {
         model.integrate(draft, item);
     }
     validate_state_structure(draft);
+    trim_tool_images(draft, trimming);
     draft.loop->pending_results.clear();
     draft.loop->phase = LoopPhase::Ready;
     state = std::move(draft);
@@ -385,6 +438,9 @@ boost::asio::awaitable<RunResult> run(
         if (options.max_exchanges == 0) {
             throw std::invalid_argument("max_exchanges must be positive");
         }
+        if (options.multimodal_trimming.min_keep_messages == 0) {
+            throw std::invalid_argument("min_keep_messages must be positive");
+        }
 
         if (has_message) {
             if (message.type != Kind::UserInput || message.invokes ||
@@ -421,7 +477,7 @@ boost::asio::awaitable<RunResult> run(
                     throw std::logic_error("projection phase has no results");
                 }
                 validate_state_structure(state);
-                project(model, state);
+                project(model, state, options.multimodal_trimming);
             }
         }
         validate_state_structure(state);
@@ -483,6 +539,8 @@ boost::asio::awaitable<RunResult> run(
             draft.extras = std::move(context.extras);
             // Model context edits do not own cumulative research accounting.
             retain_experimental(draft, state);
+            // Restored history may predate the current worker policy.
+            if (step == 0) trim_tool_images(draft, options.multimodal_trimming);
             state = std::move(draft);
 
             // Commit a complete model response before considering its calls.
@@ -552,7 +610,7 @@ boost::asio::awaitable<RunResult> run(
                 state.loop->phase = LoopPhase::Projection;
                 events.publish(ToolResultsCheckpoint{state});
                 if (options.checkpoint) co_await options.checkpoint(Checkpoint::ResultsReady);
-                project(model, state);
+                project(model, state, options.multimodal_trimming);
                 // A primary hook error survives closure of its unanswered calls.
                 if (!hook_error.empty()) {
                     throw std::runtime_error(hook_error);

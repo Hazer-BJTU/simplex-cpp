@@ -362,6 +362,19 @@ Configuration parse_configuration(
     result.event_capacity = number(worker, "event_capacity", 1024);
     result.max_exchanges = number(worker, "max_exchanges", 512);
     result.empty_advance = flag(worker, "empty_advance", true);
+    if (worker.contains("multimodal_trimming")) {
+        const auto& trimming = object(worker, "multimodal_trimming");
+        for (const auto& [key, value] : trimming.items()) {
+            if (key != "max_bytes" && key != "min_keep_messages") {
+                throw std::invalid_argument("unknown worker.multimodal_trimming setting: " + key);
+            }
+        }
+        if (!trimming.contains("max_bytes")) {
+            throw std::invalid_argument("worker.multimodal_trimming requires max_bytes");
+        }
+        result.multimodal_trimming.max_bytes = number(trimming, "max_bytes", 0);
+        result.multimodal_trimming.min_keep_messages = number(trimming, "min_keep_messages", 1);
+    }
     result.auto_compact_threshold = number(worker, "auto_compact_threshold", 0, true);
     result.max_auto_compactions = number(worker, "max_auto_compactions", 5);
     if (worker.contains("system_prompt")) {

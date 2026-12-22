@@ -1376,6 +1376,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                 .experimental = config.experimental,
                 .defer_experimental_boundary = true,
                 .empty_advance = false,
+                .multimodal_trimming = config.multimodal_trimming,
             }, stop);
         loop::retain_experimental(state, draft);
         if (config.experimental.enabled()) run_saved = false;
@@ -1643,7 +1644,8 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                                 }
                                 break;
                         }
-                    }, config.experimental, reset_budget, false, config.empty_advance}, run_stop.get_token());
+                    }, config.experimental, reset_budget, false, config.empty_advance,
+                    config.multimodal_trimming}, run_stop.get_token());
             reset_budget = false;
             add_exchanges(task_exchanges, result.completed_exchanges);
             if (result.status != loop::RunStatus::AutoCompactRequired) co_return result;

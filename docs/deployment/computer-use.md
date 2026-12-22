@@ -219,8 +219,25 @@ hub_remote_call:
 </details>
 
 **What gets saved?** Both modes cache a temporary PNG. In direct mode the
-image also stays in saved conversation history and may be sent again on
-later turns. Deleting the cached file leaves that history intact.
+worker also saves screenshots in conversation history and may send them
+again on later turns. Deleting the cached file leaves that history intact.
+
+To trim older screenshots, add this optional setting to the worker profile.
+
+```yaml
+worker:
+  multimodal_trimming:
+    max_bytes: 16777216
+    min_keep_messages: 1
+```
+
+Once tool images exceed 16 MiB in this example, the worker keeps all images
+from the latest tool result that contains images. It replaces older images
+with text in the saved conversation. [How image trimming works](../reference/worker-settings.md#multimodal-trimming)
+
+Enable trimming before the first launch of a [managed session](../hub/configurations.md#session-lifecycle).
+Once the session is bound, restarting it reuses its original configuration.
+Create a new session to use the updated profile.
 
 ## Grant observation in the panel
 
@@ -304,8 +321,8 @@ change permissions, choose **Save changes** and restart the worker.
   test word. Check the target and text before approving. Never enter credentials.
 - **Revoke access** — Cancel any active run, then clear **Allow desktop
   observation**. This stops new screenshots and desktop input. In direct
-  mode, saved screenshots stay in the conversation and may still be sent
-  to the main model in later requests.
+  mode, any screenshots still in the conversation may be sent to the main
+  model in later requests.
 
 Grants survive Hub restarts. Deleting a session removes its grants.
 Headless subagents never inherit them. A disabled device is unavailable
