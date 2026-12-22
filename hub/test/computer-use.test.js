@@ -65,7 +65,7 @@ it('denies disabled desktop RPCs through the live authenticated transport', asyn
         rmSync(config.dataDir, { recursive: true, force: true });
     });
     events.send(workerEvent({ session: session.id, runId: 'r1', event: 'input_admitted' }));
-    for (const op of ['observe', 'act']) {
+    for (const op of ['observe', 'act', 'observe-direct', 'act-direct']) {
         const url = new URL(endpoints.tools);
         url.pathname += '/declared/computer/' + op;
         const peer = await connectWorker(url.href);
@@ -76,6 +76,66 @@ it('denies disabled desktop RPCs through the live authenticated transport', asyn
         await peer.waitForClose();
     }
     assert.equal(existsSync(screenshotRoot(config)), false);
+});
+
+it('only direct desktop replies can exceed 256 KiB and the assembled reply stays bounded', async t => {
+    const { hub, config } = await startTestHub({ computerUse: policy });
+    const session = hub.registry.create('one', {});
+    const endpoints = hub.supervisor.endpointsFor(session.id, session.token);
+    const events = await connectWorker(endpoints.events);
+    t.after(async () => {
+        await events.close();
+        await hub.stop();
+        rmSync(config.dataDir, { recursive: true, force: true });
+    });
+    events.send(workerEvent({ session: session.id, runId: 'r1', event: 'input_admitted' }));
+    const size = 256 * 1024;
+    t.mock.method(ComputerService.prototype, 'execute', async ({ request }) => ({
+        content: { type: 'text', modality: 'text', raw: 'x'.repeat(request.arguments.bytes) },
+    }));
+    for (const [op, bytes, allowed] of [['observe', size, false], ['act', size, false],
+        ['observe-direct', size, true], ['act-direct', size, true], ['observe-direct', 12 * 1024 * 1024, false]]) {
+        const url = new URL(endpoints.tools);
+        url.pathname += '/declared/computer/' + op;
+        const peer = await connectWorker(url.href);
+        peer.send({ type: 'tool_request', data: { worker_id: 'worker-1', run_id: 'r1', session_id: 'one',
+            request_id: op + bytes, arguments: { bytes } } });
+        const { data } = await peer.waitFor(m => m.type === 'tool_response');
+        if (allowed) assert.equal(data.result.content.raw.length, size);
+        else assert.equal(data.error.code, 'result_too_large');
+        await peer.waitForClose();
+    }
+});
+
+it('direct frames keep their cache and delivery mode, including after a failed follow-up capture', async t => {
+    const { service } = fixture(t, {}, async (job, signal, validate, sent) => {
+        validate();
+        if (job.input) { sent(); throw Error('failed to capture'); }
+        return { bounds: desktop, width: 400, height: 300, sampledAt: Date.now(), layout: 'test', png: Buffer.from('png') };
+    });
+    const run = new AbortController();
+    const caller = { id: 'one', kind: 'ordinary', runSignal: () => run.signal };
+    const call = (route, args) => service.execute({
+        caller, route: 'declared/computer/' + route, signal: run.signal, validate() {},
+        request: { arguments: { coordinate_space: 'normalized', ...args } },
+    }, route.startsWith('act'));
+    const { content } = await call('observe-direct', {});
+    const file = /\[\[path\]\]: (.+)/.exec(content.raw)[1];
+    const frame_id = /\[\[frame_id\]\]: (.+)/.exec(content.raw)[1];
+    assert.deepEqual(content.extras['simplex.additional_content'], [{ type: 'external_ref', modality: 'image',
+        raw: 'data:image/png;base64,' + readFileSync(file).toString('base64') }]);
+    assert.doesNotMatch(content.raw, /modality_assist/);
+    const args = { frame_id, action: 'move', x: 500, y: 500 };
+    await assert.rejects(call('act', args), { code: 'invalid_arguments' });
+    await assert.rejects(call('observe', { frame_id, region: { left: 0, top: 0, width: 2, height: 2 } }),
+        { code: 'invalid_arguments' });
+    const outcome = await call('act-direct', args);
+    assert.equal(outcome.content, undefined);
+    const fields = Object.fromEntries(outcome.records[0].fields.map(f => [f.name, f.value]));
+    assert.equal(fields.input_dispatched, true);
+    assert.equal(fields.screenshot_available, false);
+    await assert.rejects(call('act-direct', args), { code: 'stale_frame' });
+    assert.ok(!existsSync(file));
 });
 
 it('binds immutable captures to one run and maps a crop on a negative-origin desktop', async t => {

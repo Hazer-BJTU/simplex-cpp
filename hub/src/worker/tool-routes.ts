@@ -2,6 +2,7 @@
  * model, but can never create a Hub handler or select code by name. */
 import type { PlanStore } from '../state/plan.ts';
 import type { ComputerService } from '../computer/service.ts';
+import { directAct, directObserve } from '../computer/operations.ts';
 import type { SubagentService } from '../subagents/service.ts';
 import { declaredPlan, executePlan } from './plan.ts';
 import { RemoteResultBuilder, type RemoteResult } from './remote-result.ts';
@@ -67,6 +68,8 @@ export function toolRoutes(plans: PlanStore, changed: (session: string) => void,
     declare('session/info', sessionInfo);
     declare('computer/observe', context => computer.execute(context, false));
     declare('computer/act', context => computer.execute(context, true));
+    declare(directObserve, context => computer.execute(context, false));
+    declare(directAct, context => computer.execute(context, true));
     declare('plan', context => declaredPlan(context, plans, changed), 'plan');
     for (const route of ['subagent/clean-fork', 'subagent/receive', 'subagent/send']) {
         routes.set(route, { execute: context => family.dispatch(context) });

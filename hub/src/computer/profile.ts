@@ -11,6 +11,7 @@ import { isToolDeclaration, type ToolDeclaration } from '../configurations/tool-
 import { workerConfigPath } from '../launch/config-render.ts';
 import { managedStartUnconfirmed, readManagedSession } from '../launch/managed-sessions.ts';
 import { screenshotMapping } from './screenshots.ts';
+import { directAct, directObserve } from './operations.ts';
 
 function acceptsSpace(tool: ToolDeclaration, space: string): boolean {
     const { properties, required } = tool.argument_schema;
@@ -29,22 +30,30 @@ function inspect(yaml: string, mapped: boolean): ComputerUseCheck {
     const remote = worker?.hub_remote_call;
     const tools: unknown[] = Array.isArray(remote?.tools) ? remote.tools : [];
     const declarations = tools.filter(isToolDeclaration);
-    const observations = declarations.filter(tool => tool.route === 'computer/observe');
+    const observations = declarations.filter(tool => tool.route === 'computer/observe' || tool.route === directObserve);
     if (!enabled('hub_remote_call') || !remote?.endpoint || !observations.length) {
         return { observationBlocked: 'Choose a worker profile with hub_remote_call and computer_observe (computer-use.yaml).' };
     }
     if (!mapped) {
         return { observationBlocked: 'Set computerUse.screenshotDirectory in the launch profile and share the screenshot folder.' };
     }
+    const actions = declarations.filter(tool => tool.route === 'computer/act' || tool.route === directAct);
+    const direct = observations.some(tool => tool.route === directObserve);
+    if ((direct || actions.some(tool => tool.route === directAct))
+        && worker.providers?.[worker.driver_model]?.endpoint?.extras?.multimodal_tool_results !== true) {
+        return { observationBlocked: 'Direct screenshots require endpoint.extras.multimodal_tool_results: true on the driver model.' };
+    }
     const check: ComputerUseCheck = {};
-    const actions = declarations.filter(tool => tool.route === 'computer/act');
     if (!actions.length) {
         check.inputBlocked = 'Add computer_act to the worker profile to use input devices.';
+    } else if (observations.some(tool => (tool.route === directObserve) !== direct)
+        || actions.some(tool => (tool.route === directAct) !== direct)) {
+        check.inputBlocked = 'Use the same screenshot delivery mode for computer_observe and computer_act.';
     } else if (!['pixels', 'normalized'].some(space => observations.some(tool => acceptsSpace(tool, space))
         && actions.some(tool => acceptsSpace(tool, space)))) {
         check.inputBlocked = 'Update computer_observe and computer_act together to use the same coordinate_space.';
     }
-    if (!enabled('modality_assist') || !worker.modality_assist_model) {
+    if (!direct && (!enabled('modality_assist') || !worker.modality_assist_model)) {
         check.warning = 'For image analysis, enable modality_assist and select a vision model with modality_assist_model.';
     }
     return check;

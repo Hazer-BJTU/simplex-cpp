@@ -149,6 +149,38 @@ test('only declared routes can be granted and revocation works with an unreadabl
     assert.deepEqual(revoked.session.computer_use.access, off);
 });
 
+test('direct desktop tools require driver opt-in, work without an assistant and reject mixed delivery', async t => {
+    const { store, api } = await fixture(t);
+    const worker = parse(store.read('worker', 'desktop').text);
+    worker.tools.intrinsic = ['hub_remote_call'];
+    worker.hub_remote_call.tools = [{ schema_file: 'computer-use-direct.yaml' }];
+    const endpoint = worker.providers[worker.driver_model].endpoint;
+    const save = () => store.save('worker', 'desktop', stringify(worker), store.read('worker', 'desktop').revision);
+    for (const flag of [undefined, false, 'true']) {
+        endpoint.extras = { multimodal_tool_results: flag };
+        save();
+        assert.match((await api(check, 'POST', spec)).observationBlocked, /multimodal_tool_results/);
+        await api(sessions, 'POST', { session: 'desk', spec, computerUse: observe }, 400);
+    }
+    endpoint.extras.multimodal_tool_results = true;
+    save();
+    assert.deepEqual(await api(check, 'POST', spec), {});
+    const { session } = await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 201);
+    assert.deepEqual(session.computer_use.access, mouse);
+    assert.deepEqual(await api(check, 'POST', { session: 'desk' }), {});
+
+    const bundled = name => parse(readFileSync(new URL('../schemas/' + name + '.yaml', import.meta.url), 'utf8'));
+    const reference = bundled('computer-use'), direct = bundled('computer-use-direct');
+    assert.deepEqual(direct.map(d => d.argument_schema), reference.map(d => d.argument_schema));
+    assert.doesNotMatch(JSON.stringify(direct), /modality_assist/);
+    for (const pair of [[reference[0], direct[1]], [direct[0], reference[1]]]) {
+        worker.hub_remote_call.tools = pair;
+        save();
+        assert.match((await api(check, 'POST', spec)).inputBlocked, /delivery mode/);
+        await api(sessions, 'POST', { session: 'mixed', spec, computerUse: mouse }, 400);
+    }
+});
+
 for (const legacy of ['computer/observe', 'computer/act']) {
     test(`blocks input but allows viewing when only ${legacy} uses legacy coordinates`, async t => {
         const { store, api } = await fixture(t, { ...computerUse, permissions: { mouse: true, keyboard: true } });

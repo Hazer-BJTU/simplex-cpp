@@ -84,7 +84,11 @@ echoes the IDs and route, with either `status: succeeded` and `result`, or
 authorization and results. [Startup declarations](../reference/worker-settings.md#declare-a-hub-tool-at-startup)
 use the `declared/<route>` path and the existing opaque `result` object.
 The bundled Hub returns either ordered `records` or one `content` part with
-explicit encoding and modality. An unregistered route returns `rejected`
+explicit encoding and modality. Its optional `extras["simplex.additional_content"]`
+contains ordered, explicitly typed parts after the primary output. Replies
+are limited to 256 KiB including the envelope. The two direct desktop routes
+(`declared/computer/observe-direct` and `declared/computer/act-direct`) allow
+12 MiB per reply for the Base64-encoded PNG. An unregistered route returns `rejected`
 with code `not_implemented` and the same identifiers and route.
 There is no startup handshake or runtime discovery.
 [Bundled remote tools](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/hub_remote_call)

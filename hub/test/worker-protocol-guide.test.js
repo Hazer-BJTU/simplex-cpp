@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { contractValidator, manifest, validateWorkerEvent } from './helpers/worker-contract.js';
 
-const guide = readFileSync(new URL('../../docs/core/worker-protocol.md', import.meta.url), 'utf8');
+const guide = readFileSync(new URL('../../docs/core/worker-protocol.md', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
 
 test('worker guide identifies the manifest and lists every operation and event', () => {
     for (const value of [manifest.protocol, manifest.manifest_format, manifest.fingerprint.slice(0, 12)]) {
