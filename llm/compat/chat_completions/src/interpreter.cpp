@@ -1,6 +1,8 @@
 #include "llm/tool_result_notice.hpp"
 #include "llm/compat/chat_completions/interpreter.hpp"
 
+#include <algorithm>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -16,14 +18,16 @@ std::string wire_arguments(const json& arguments) {
                                  : arguments.dump();
 }
 
-std::string text_content(const std::vector<model_io::Content>& content) {
+using Parts = std::span<const model_io::Content>;
+
+std::string text_content(Parts content) {
     std::string result;
     for (const auto& part : content) result += part.raw;
     return result;
 }
 
 /**
- * Check one part against the USER-MESSAGE support matrix and explain the refusal.
+ * Check a user part or an explicitly enabled multimodal tool part.
  *
  * The matrix is (modality, encoding), not modality alone: a part only reaches
  * the wire when the field it maps to can actually carry `raw`. A base64 image
@@ -67,9 +71,7 @@ void require_input_part(const model_io::Content& part) {
 }
 
 /**
- * Check one part against a TEXT POSITION: assistant replay, replayed reasoning,
- * and tool output are each one string on this wire (assistant_message() and
- * emit_tool_results() concatenate `raw`).
+ * Assistant replay, replayed reasoning and default tool output are text positions.
  *
  * Only a text part survives that: anything else — a URL reference to a picture,
  * a document, audio — would be replayed as the characters of its `raw`, which is
@@ -95,6 +97,20 @@ void require_input_content(const model_io::MessageItem& item) {
     for (const auto& part : item.content) require_input_part(part);
 }
 
+// A restored result can have only provenance. Validate and emit the same
+// parts in both cases, so a fallback image can never leak into a text field.
+Parts tool_parts(const model_io::MessageItem& item) {
+    if (item.content.empty() && item.invoke_return) return {&item.invoke_return->output, 1};
+    return item.content;
+}
+
+void require_tool_content(const model_io::MessageItem& item, bool multimodal) {
+    for (const auto& part : tool_parts(item)) {
+        if (multimodal) require_input_part(part);
+        else require_text_position(part, "a tool result");
+    }
+}
+
 /**
  * Check every part the dialect has to describe, before building anything.
  * Walking up front keeps the failure at construction time and independent of
@@ -105,14 +121,10 @@ void require_input_content(const model_io::MessageItem& item) {
  * is not mapped by this dialect at all and is left alone for the same reason.
  */
 void require_supported_conversation(const model_io::AgentInputState& state,
-                                    bool replay_reasoning) {
+                                    bool replay_reasoning, bool multimodal_tools) {
     for (const auto& turn : state.turns) {
-        // emit_message() routes an InvokeReturn in a user position through the
-        // tool-result path, which is a string; anything else is user content.
-        if (turn.user_input.type == model_io::MessageItemType::InvokeReturn) {
-            for (const auto& part : turn.user_input.content) {
-                require_text_position(part, "a tool result");
-            }
+        if (turn.user_input.type == model_io::MessageItemType::InvokeReturn || turn.user_input.role == "tool") {
+            require_tool_content(turn.user_input, multimodal_tools);
         } else {
             require_input_content(turn.user_input);
         }
@@ -126,9 +138,7 @@ void require_supported_conversation(const model_io::AgentInputState& state,
             }
             if (!step.invoke_returns) continue;
             for (const auto& item : *step.invoke_returns) {
-                for (const auto& part : item.content) {
-                    require_text_position(part, "a tool result");
-                }
+                require_tool_content(item, multimodal_tools);
             }
         }
     }
@@ -160,7 +170,7 @@ json user_content_part(const model_io::Content& content) {
     return json{{"type", "text"}, {"text", content.raw}};
 }
 
-json user_content(const std::vector<model_io::Content>& content) {
+json user_content(Parts content) {
     // The string form is accepted by the broadest set of compatible servers.
     if (content.empty()) return "";
     if (content.size() == 1 &&
@@ -242,13 +252,15 @@ void emit_tool_results(
     const std::optional<std::vector<model_io::InvokeQuery>>& invokes) {
     for (std::size_t index = 0; index < results.size(); ++index) {
         const auto& item = results[index];
-        json message{{"role", "tool"}, {"content", text_content(item.content)}};
+        const auto parts = tool_parts(item);
+        const bool text_only = std::all_of(parts.begin(), parts.end(), [](const auto& part) {
+            return part.modality == model_io::Modality::Text;
+        });
+        json message{{"role", "tool"}};
+        message["content"] = text_only ? json(text_content(parts)) : user_content(parts);
         std::string call_id;
         if (item.invoke_return && !item.invoke_return->query.id.empty()) {
             call_id = item.invoke_return->query.id;
-            if (item.content.empty()) {
-                message["content"] = item.invoke_return->output.raw;
-            }
         } else if (invokes && results.size() == invokes->size() &&
                    index < invokes->size()) {
             call_id = (*invokes)[index].id;
@@ -260,7 +272,7 @@ void emit_tool_results(
 
 void emit_message(json::array_t& messages,
                   const model_io::MessageItem& item) {
-    if (item.type == model_io::MessageItemType::InvokeReturn) {
+    if (item.type == model_io::MessageItemType::InvokeReturn || item.role == "tool") {
         emit_tool_results(messages, {item}, std::nullopt);
         return;
     }
@@ -305,8 +317,9 @@ ChatCompletionsInterpreter::build_request(
     // Hard error #3: a part this dialect cannot carry AT THE POSITION it would
     // be emitted at is a construction failure, checked before anything is
     // mapped (see the header contract and the per-position rules above).
-    require_supported_conversation(conversation,
-                                   _dialect->replay_assistant_reasoning());
+    const bool multimodal_tools = endpoint.extras && endpoint.extras->contains("multimodal_tool_results")
+        && endpoint.extras->at("multimodal_tool_results") == true;
+    require_supported_conversation(conversation, _dialect->replay_assistant_reasoning(), multimodal_tools);
     const endpoint::ResolvedEndpoint where = endpoint::resolve_endpoint(endpoint);
 
     json body = generation;
