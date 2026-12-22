@@ -1,67 +1,58 @@
-# Computer use with screenshot references
+# Computer use
 
-Start with an isolated desktop and an empty test window. This guide lets one
-session inspect the Hub's primary display, then enables one input device at a
-time. The worker receives a temporary PNG path. When the driver calls
-`modality_assist`, the worker sends the image to the selected vision provider
-in a separate conversation. The driver sees the analysis in text. Screenshot
-paths, tool arguments and analysis can remain in session history.
+Give a session a view of the Hub computer's primary screen. Start with
+**View only**. You can enable the mouse and keyboard separately later.
 
-**Hub version.** Use a Hub build with session permissions in **Create a
-session** and support for [bundled tool files](../reference/worker-settings.md#declare-a-hub-tool-at-startup).
-For proportional scaling and normalized coordinates, use a Hub build with
-`coordinate_space` in `dist/schemas/computer-use.yaml`. On older Hubs,
-omit `maxEdge` from the example below and use PNG pixels.
-You can keep the v1.5.0 worker. The v1.5.0 Hub requires the
-[session ID allowlist](../reference/hub-settings.md#computer-use) and the
-two entries from `dist/schemas/computer-use.yaml` inline under `tools`.
+Choose how the agent reads screenshots. If you're unsure what your model
+supports, start with reference mode.
+
+| Mode | How the agent reads the screen |
+| --- | --- |
+| [Reference](#reference-mode) (default) | The agent passes the PNG path to `modality_assist`. A vision model describes the screen in text. |
+| [Direct tool return](#direct-tool-return) | The main model gets the screenshot and its path together. Choose this if it accepts images in tool results. |
+
+Already have desktop access working? [Switch to direct tool return](#direct-tool-return)
+by changing two settings in the worker YAML. Keep the same Hub settings
+and screenshot folder.
 
 ## Check both installations
 
-Use the [package installers](../getting-started/installation.md#install-the-hub-and-worker)
-for Hub and worker v1.5.0 or later, or follow the [local build guide](../building/local.md).
-The v1.4.2 worker can start while ignoring `hub_remote_call.tools` and loading
-only the five original tools. Verify the tool catalogue below.
+[Install the Hub and worker](../getting-started/installation.md#install-the-hub-and-worker)
+or [build them together](../building/local.md). For direct return, use
+builds that include `computer-use-direct.yaml` and a worker with direct
+image support. The v1.5.1 worker supports reference mode only.
 
-**Scaled Windows displays.** Use a Hub build containing the Windows DPI fix.
-The v1.5.0 Hub can capture only the upper-left part of the desktop and click
-past the target. The fix applies to the Hub's desktop helper only. You can
-keep the v1.5.0 worker.
+<details>
+<summary>Using an older release?</summary>
 
-Install the complete tree, including the router, worker, manager, plugins,
-schemas and prompts. In the launch profile use the absolute path to this
-installation's `bin/simplex` or `bin/simplex.exe` for `management.executable`.
+- Workers before v1.5.0 can start without registering desktop tools.
+- Hub v1.5.0 needs a [session ID allowlist](../reference/hub-settings.md#computer-use)
+  and both tool declarations copied inline. Upgrade the Hub before using
+  a scaled Windows display to avoid partial screenshots and misplaced clicks.
+- If the Hub's `computer-use.yaml` lacks `coordinate_space`, omit `maxEdge`
+  and use the returned image's pixel coordinates.
+
+</details>
 
 ## Prepare the desktop host
 
-Use a dedicated interactive account and a trusted panel. Remove sensitive
-content from view. Screen text may contain misleading instructions. A session
-with keyboard access can operate applications with your desktop privileges.
+Run the Hub on an isolated desktop. Close sensitive windows and use a
+trusted panel. Screenshots can go to your model provider, and the agent
+can interact with whatever window has focus.
 
-- **Windows** — Run the Hub in the signed-in user's desktop session. Provision
-  private inheritable ACLs on the Hub data directory and any separate cache.
-  In folder security settings verify that the Hub account can create and
-  delete files, the intended reader can traverse and read them, and unrelated
-  accounts have no inherited access. Test in an ordinary window. Elevated
-  windows and the secure desktop can reject input. The Hub requests DPI
-  awareness for each desktop helper at launch. Keep Windows display scaling
-  as configured. The Hub handles the conversion to desktop coordinates.
-- **macOS** — Grant the app launching the Hub screen recording permission
-  under Privacy & Security. Grant Accessibility when enabling input. Restart
-  the app if prompted. The worker can run on a separate supported target.
-- **Linux X11** — Use the intended session's `DISPLAY` and X authorization.
-  Install X11, XTest and `xrandr` on the host (on Ubuntu, `libx11-6`,
-  `libxtst6` and `x11-xserver-utils`). Check `xrandr --current --verbose`.
-  With several active outputs choose a primary in display settings, or run
-  `xrandr --output DP-1 --primary` with the correct connector name. A sole
-  active output is unambiguous. Unverified layouts, panning, non-identity
-  transforms and Wayland are unsupported.
+- **Windows** — Run the Hub while signed in. Keep your usual display scaling.
+  Use private, inheritable permissions for the Hub data and screenshot folders.
+  Test in a regular window. Elevated or secure windows may block input.
+- **macOS** — Give the app running the Hub Screen Recording permission.
+  Grant Accessibility for mouse or keyboard control. Restart the app if prompted.
+- **Linux** — Use X11 with `DISPLAY`, XTest and `xrandr`. On Ubuntu install
+  `libx11-6`, `libxtst6` and `x11-xserver-utils`. If several monitors are
+  active, select a primary one. Wayland, panning and transformed outputs
+  are unsupported.
 
-For the default Hub data directory, install the optional desktop modules
-with the same Node.js installation that starts the Hub. For a custom
-`dataDir`, change the prefix to its `computer-use` subdirectory. The
-installation needs a RobotJS prebuild for the host. On Windows PowerShell
-use `npm.cmd` if required by your script policy.
+Install the desktop modules with the same Node.js installation as the Hub.
+For a custom data directory, replace the prefix with `<dataDir>/computer-use`.
+Use `npm.cmd` in PowerShell if needed.
 
 ```sh
 npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
@@ -69,39 +60,50 @@ npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-sav
 
 ## Prepare storage and profiles before creating a session
 
-1. Configure the host once. Merge the following into `hub.config.jsonc`,
-   remove any old `allowedSessions` list and restart the Hub. Keep existing
-   listener and authentication settings. Use `session` only with trusted
-   panel operators. Anyone with panel access can grant desktop access up
-   to these device limits. Set either device to `false` to prohibit it
-   across all sessions. New sessions start with no grant.
+Merge this block into `hub.config.jsonc` and remove any old `allowedSessions`
+list. Restart the Hub. Anyone with panel access can grant the devices you
+allow here. Set either device to `false` to disable it for all sessions.
+New sessions start with no desktop access.
 
 ```json
 {
   "computerUse": {
     "enabled": true,
     "authorization": "session",
-    "permissions": { "mouse": true, "keyboard": true },
-    "screenshots": { "directory": "", "maxEdge": 1280 }
+    "permissions": { "mouse": true, "keyboard": true }
   }
 }
 ```
 
-2. The empty directory selects `<dataDir>/cache/screenshots`. Local workers
-   normally read the same absolute path. For Docker or SSH, configure a
-   dedicated shared folder first. For example, set the Hub directory to
-   `/srv/simplex/screenshots` and mount it read-only at `/mnt/screens`
-   when creating the retained container. For SSH, provision the share on
-   the worker host. The Hub does not mount or transfer files. Only expose
-   the cache. Separate trust domains need separate mounts and Hub instances.
-3. Verify access using the actual worker account. On POSIX the Hub creates
-   private directories and files with modes `0700` and `0600`. Match the
-   reader's effective identity, including container UID mapping. Check
-   access to a nested private test file before continuing. A read-only
-   mount still exposes other readable frames on the share.
-4. Provide `MODEL_API_KEY` in the worker's environment. Local workers
-   inherit the Hub environment. From the repository root on the desktop
-   host, start the matching Hub with Node.js 22.18 or later.
+In **Configurations**, save a [launch profile](../reference/launch-profiles.md).
+Set `management.executable` to the installed `bin/simplex` or `bin/simplex.exe`.
+Make `MODEL_API_KEY` available to the worker. Local workers inherit the
+Hub's environment.
+
+**Local worker.** Both modes use `<dataDir>/cache/screenshots` by default.
+The worker needs read access to this private folder.
+
+<details>
+<summary>Docker, SSH or a custom launcher</summary>
+
+Share only the dedicated screenshot folder. For example, mount it read-only
+at `/mnt/screens` on the worker, then add this to the launch profile.
+
+```json
+{ "computerUse": { "screenshotDirectory": "/mnt/screens" } }
+```
+
+Check that the worker account can read files in nested folders. On POSIX
+the Hub uses `0700` for directories and `0600` for files. Match the worker's
+user ID, including container mappings. Keep separate caches for workers
+that cannot share private data. See [screenshot directory setup](../reference/launch-profiles.md#screenshot-directory-for-computer-use).
+
+</details>
+
+<details>
+<summary>Starting the Hub from source</summary>
+
+Run these commands from the repository root with Node.js 22.18 or later.
 
 ```sh
 npm ci --prefix hub --ignore-scripts
@@ -109,28 +111,22 @@ npm run build:release --prefix hub
 node hub/dist/bin/simplex-hub.js
 ```
 
-5. In **Configurations**, save a [launch profile](../reference/launch-profiles.md)
-   with the executable selected above. Docker, SSH and custom launchers
-   need this additional top-level mapping. Set it to the worker's view
-   of the shared directory. Local Windows paths need a drive or UNC share.
-
-```json
-{ "computerUse": { "screenshotDirectory": "/mnt/screens" } }
-```
+</details>
 
 ## Save the worker YAML
 
-In the Hub's **Configurations** editor, add `- schema_file: computer-use.yaml`
-to `hub_remote_call.tools` after the builtins you want to keep. The Hub
-inserts `computer_observe` and `computer_act` when it creates the session
-snapshot. The declaration file ships with the Hub. The worker needs access
-to the PNGs only. The Hub still checks the session and device permissions.
+In **Configurations**, choose one of the worker profiles below. Both add
+`computer_observe` and `computer_act`. Use your own [provider settings](../providers/index.md)
+and keep any other tools you need.
 
-The seeded YAML already lists both toolsets. Its auxiliary selector and
-remote-call block are commented out. The following **complete Hub worker
-profile** keeps all five builtins. Replace the example
-[provider profiles](../providers/index.md) as needed. The driver must
-support tools and the auxiliary model must accept image inputs.
+### Reference mode
+
+Add `- schema_file: computer-use.yaml` under `hub_remote_call.tools`.
+Enable `hub_remote_call` and `modality_assist` under `tools.intrinsic`.
+Set `modality_assist_model` to the name of a provider that can read images.
+
+<details>
+<summary>Copy a complete reference mode profile</summary>
 
 ```yaml
 providers:
@@ -172,37 +168,94 @@ hub_remote_call:
     - schema_file: computer-use.yaml
 ```
 
+</details>
+
+## Direct tool return
+
+The main model sees the screenshot immediately. It needs an endpoint
+that accepts images in **tool results** (`role: tool`). Some endpoints
+accept images only in user messages.
+
+To switch from reference mode, edit the worker YAML in **Configurations**.
+
+1. Find the provider named by `driver_model`. Under its `endpoint.extras`,
+   set `multimodal_tool_results: true`.
+2. In `hub_remote_call.tools`, change the desktop entry to
+   `- schema_file: computer-use-direct.yaml`.
+
+Save the profile and **create a new session**. Existing sessions keep
+their original settings. You can omit `modality_assist` and
+`modality_assist_model` if no other task needs them.
+
+<details>
+<summary>Copy a complete direct return profile</summary>
+
+```yaml
+providers:
+  primary:
+    plugin: deepseek
+    model: deepseek-flash
+    endpoint:
+      auth: {scheme: bearer, api_key: "${MODEL_API_KEY}"}
+      extras: {multimodal_tool_results: true}
+driver_model: primary
+tools:
+  intrinsic: [hub_remote_call]
+client:
+  endpoint: "{{hub.events_endpoint}}"
+security:
+  confirmation:
+    endpoint: "{{hub.confirm_endpoint}}"
+persistence:
+  enabled: true
+  backend: sqlite
+  directory: "{{session.directory}}"
+hub_remote_call:
+  endpoint: "{{hub.tools_endpoint}}"
+  tools:
+    - schema_file: computer-use-direct.yaml
+```
+
+</details>
+
+**What gets saved?** Both modes cache a temporary PNG. In direct mode the
+image also stays in saved conversation history and may be sent again on
+later turns. Deleting the cached file leaves that history intact.
+
 ## Grant observation in the panel
 
-1. Choose **Validate** on both saved files. Open **Create a session**,
-   enter an ID such as `desktop` and select the launch and worker profiles.
-2. Under **Computer Use**, select **Allow desktop observation**. Leave
-   **Mouse control** and **Keyboard input** unchecked. Changing profiles
-   resets these choices. The panel checks declarations and path settings.
-   Verify actual file access and vision support separately.
-3. Choose **Create session**. Check for **View only** in the session header,
-   then select **Start**. A tool declaration alone grants no desktop access.
+1. In **Configurations**, validate the launch and worker profiles.
+2. Open **Create a session**, enter a name such as `desktop` and select both
+   profiles. Changing a profile resets your permission choices.
+3. Under **Computer Use**, select only **Allow desktop observation**.
+   Choose **Create session**, check for **View only**, then select **Start**.
 
 ![Create a session with desktop observation enabled and both input devices off](./assets/desktop-session.png)
 
-For an existing session, stop the worker and wait for it to disconnect.
-Wait for process cleanup or launch recovery to finish as well.
-Open **More actions → Computer Use**, make the same selections and choose
-**Save changes**. Start the worker again. Permission changes take effect
-without a Hub restart and leave the worker configuration intact.
-
-A managed allocation keeps its startup snapshot. If it lacks tools or a
-path mapping, create a new session with the corrected profiles. See
-[session lifecycle](../hub/configurations.md#session-lifecycle).
-
 ## Verify the first run
 
-Keep the panel's confirmation mode on **Ask**. Send a short text-only
-request such as “Reply ready without calling any tools.” Wait for the run
-to finish. Save this check as `check-desktop.mjs` on a trusted machine and
-run `node check-desktop.mjs desktop`. Set `HUB_URL` if the Hub uses another
-origin and `HUB_PANEL_TOKEN` if authentication is enabled. The snapshot
-contains private history. This check prints only tool availability.
+Keep confirmation on **Ask**. Type a random word in an empty text editor
+on the Hub computer. Leave it visible and send the agent this request.
+
+> Look at my screen and tell me the word in the editor. Do not click or type.
+
+Approve the screenshot only if the screen is safe to share. The model
+provider can receive it without another prompt. Check the answer before
+enabling any input. If the word is wrong, keep the session in view-only
+mode and [check the setup](#frame-lifetime-and-recovery).
+
+<details>
+<summary>Optional check for missing tools</summary>
+
+After one completed turn, save the script below as `check-desktop.mjs`.
+Run it on a trusted machine because it reads a private session snapshot.
+Replace `desktop` with your session ID. Set `HUB_URL` and `HUB_PANEL_TOKEN`
+if your Hub uses a different address or requires authentication.
+
+- Reference mode — `node check-desktop.mjs desktop`
+- Direct return — `node check-desktop.mjs desktop direct`
+
+Every listed tool should report `present`, even in view-only mode.
 
 ```js
 const base = process.env.HUB_URL || 'http://127.0.0.1:8800';
@@ -216,7 +269,8 @@ const response = await fetch(url, {
 if (!response.ok) throw new Error('Snapshot HTTP ' + response.status);
 const { state } = await response.json();
 if (!Array.isArray(state?.tools)) throw new Error('Complete a turn and check persistence');
-const required = ['computer_observe', 'computer_act', 'modality_assist'];
+const required = ['computer_observe', 'computer_act'];
+if (process.argv[3] !== 'direct') required.push('modality_assist');
 for (const name of required) {
   const present = state.tools.some(tool => tool.name === name);
   console.log(name, present ? 'present' : 'missing');
@@ -224,60 +278,45 @@ for (const name of required) {
 }
 ```
 
-All three lines should report `present`, even while both input devices are
-disabled. The snapshot reflects the worker's registered tools. If inspecting
-a Chat Completions test endpoint, verify the same names under
-`tools[].function.name` in the **driver** request. An auxiliary request has
-no tools. A running process or a model's claim that it can see the screen
-does not verify the catalogue.
+</details>
 
-1. **Observe.** Put a random test word in the window without typing it into
-   the chat. Ask the driver to call `computer_observe({})`, then in the
-   same run use `modality_assist` to read the word. Approve the observation.
-   Expect a path, frame ID, dimensions and coordinate space, then a separate
-   vision request and a text answer. File transmission to the auxiliary
-   provider has no additional approval. Stop if the returned word is incorrect.
-2. **Mouse.** Stop the worker and wait for disconnection. In **More actions
-   → Computer Use**, enable **Mouse control**, save and start the worker.
-   Ask the model to observe
-   again and check that the image includes the bottom-right corner of the
-   primary display. Locate a harmless target away from the top-left corner
-   and move the pointer there using the [frame's coordinate space](#coordinates-and-detail).
-   Check the proposed coordinates before approving. Stop if the pointer misses
-   the target. Only then try one click in the test window and inspect the new frame.
-3. **Keyboard.** Repeat the stop, edit and start steps with **Keyboard
-   input**. Focus an empty test editor. Ask for a fresh
-   observation and a short printable test string. Review the target and
-   text before approving. Never type credentials. Focus can change between
-   observation and dispatch.
+## Enable or revoke input
 
-To revoke access, cancel any active run, stop the worker and wait for it
-to disconnect. In **More actions → Computer Use**, clear **Allow desktop
-observation** and choose **Save changes**. This clears both devices too.
-Already dispatched input cannot be undone. Grants survive a Hub restart
-and end when the session is deleted. Headless subagents never inherit them.
+Stop the worker and wait for it to disconnect. Open **More actions → Computer Use**,
+change permissions, choose **Save changes** and restart the worker.
 
-The panel disables devices that the host prohibits. For example, this
-Hub allows mouse control and prohibits keyboard input.
+- **Mouse control** — Ask the agent to move the pointer to a harmless target
+  near the bottom right of a test window. Check where it lands before allowing a click.
+- **Keyboard input** — Focus an empty editor and ask the agent to type a short
+  test word. Check the target and text before approving. Never enter credentials.
+- **Revoke access** — Cancel any active run, then clear **Allow desktop
+  observation** to remove access to the screen, mouse and keyboard.
+
+Grants survive Hub restarts. Deleting a session removes its grants.
+Headless subagents never inherit them. A disabled device is unavailable
+under the Hub's [device settings](../reference/hub-settings.md#computer-use).
 
 ![Computer Use on a narrow screen with keyboard input disabled by the Hub](./assets/desktop-permissions.png)
 
 ## Coordinates and detail
 
-The Hub scales each full view and crop proportionally before PNG encoding.
-With the default `computerUse.screenshots.maxEdge` of 1280, a 3840 × 2160
-display produces a 1280 × 720 image. Smaller captures retain their size.
-The returned `width` and `height` are the actual PNG dimensions in pixels.
+If text is too small, ask the agent to take a closer look at that part of
+the screen. The Hub takes a fresh screenshot of the area. By default, it
+keeps the original proportions and limits the longer side to 1280 pixels.
+For example, a 3840 × 2160 screen produces a 1280 × 720 PNG.
 
-The current `computer-use.yaml` sets `coordinate_space` to `normalized`
-for both tools. The worker fills this in before confirmation. Ask
-`modality_assist` for integer coordinates from 0 to 1000 on **each** axis.
-The top left is (0, 0), the center is (500, 500) and the bottom right is
-(1000, 1000). Pass those values directly to `computer_act`. Scroll deltas
-remain wheel steps.
+When reviewing a move or click, read the coordinates relative to the
+latest screenshot, including a crop. Each axis runs from 0 to 1000.
 
-For small targets, ask `computer_observe` to capture a region of the latest
-frame. This example selects the bottom-right quarter of the desktop.
+| Top left | Center | Bottom right |
+| --- | --- | --- |
+| `(0, 0)` | `(500, 500)` | `(1000, 1000)` |
+
+<details>
+<summary>How to request a crop</summary>
+
+This `computer_observe` call selects the bottom-right quarter of the
+latest screenshot.
 
 ```json
 {
@@ -286,40 +325,56 @@ frame. This example selects the bottom-right quarter of the desktop.
 }
 ```
 
-Both `left + width` and `top + height` must be at most 1000. The helper
-captures that area again from the desktop, so a crop can reveal more detail.
-Crop edges round outward to include every contributing source pixel. The
-entire crop spans 0 to 1000 on each axis. Use its new `frame_id` and local
-coordinates for the next action or crop. An action returns a full view.
+Keep `left + width` and `top + height` within 1000. Use the new
+`frame_id` for the next crop or action. A successful action returns
+a full view. Scroll values are wheel steps.
 
-Older session snapshots and inline tool declarations that omit
-`coordinate_space` use `pixels` measured from the top left of the latest
-PNG. Check the result before asking for target coordinates. The Hub
-rejects a change of units on a referenced frame.
+Older sessions with `coordinate_space` set to `pixels` use the PNG's own
+pixels. If you maintain inline declarations, update both desktop tools
+together from the same schema file. Create a new session to use the change.
 
-To switch to normalized coordinates, create a new session with the updated
-bundled tool file. If you maintain inline declarations, update
-`computer_observe` and `computer_act` together from the same version of
-`computer-use.yaml`. When the tools have no coordinate space in common,
-the panel allows observation and blocks mouse and keyboard grants.
+</details>
 
 ## Frame lifetime and recovery
 
-Only the latest frame can authorize one action or a new crop. Its 60-second
-default input window starts at capture. Files remain available for
-comparison within the run for up to 600 seconds, subject to the defaults
-of 20 PNGs and 128 MiB total. Each PNG is at most 8 MiB. Run completion,
-cancellation, disconnection and shutdown trigger cleanup. See
-[Hub settings](../reference/hub-settings.md#computer-use) for overrides.
+Only the latest screenshot can authorize one action or crop. By default,
+it expires after 60 seconds. Temporary PNGs last up to 10 minutes during
+the run. The Hub clears them when the run ends or the worker disconnects.
+See [Hub settings](../reference/hub-settings.md#computer-use) for cache limits.
 
-| Symptom | Recovery |
-| --- | --- |
-| Missing tools or `not_implemented` | Check the two builds, worker YAML and the launch executable. Verify the catalogue in a fresh managed session. |
-| `backend_unavailable`, `unsupported_environment` or `desktop_unavailable` | Check the optional modules under the effective Hub data directory, the interactive login, OS permissions and primary display. On X11 verify that the Hub can run `xrandr`. |
-| `computer_disabled` or `permission_denied` | Check **More actions → Computer Use** and the host device limits. If the controls are missing, check the Hub version and `computerUse.enabled`. Restart the Hub only after editing its startup file. |
-| `desktop_busy` | Wait for the other operation or run to finish, or have its operator cancel it. |
-| Missing path or `screenshot_directory_unavailable` | Check the launch snapshot, worker-side mount and file permissions. Inspect the PNG during the same run. |
-| `stale_frame`, `frame_expired` or `click_dispatched: false` | Request a fresh observation. A layout change can stop a click after the pointer moved. Verify the new primary and target first. |
-| `screenshot_cache_full` or `capture_too_large` | Close file readers and check available space and cache limits. The Hub charges busy files until a cleanup retry succeeds. |
-| `delivery_unknown`, lost reply or missing follow-up image | Input may already have happened. Never automatically repeat it. Verify the application state with a fresh observation if access remains available. |
-| `input_release_unknown` | Input release could not be confirmed. The Hub suspends desktop access across runs. An operator must check for held keys and buttons, restore a safe desktop and restart the Hub before using it again. |
+**If a click or keystroke may have gone through, check the screen before
+trying again.** For `input_release_unknown`, check for held keys or buttons
+and restore a safe desktop before restarting the Hub.
+
+<details>
+<summary>The agent cannot see the screen</summary>
+
+- **Missing tools** — [Check both installations](#check-both-installations)
+  and create a new session with the updated profiles.
+- **Permission denied** — Check `computerUse.enabled` and
+  **More actions → Computer Use**.
+- **Desktop unavailable** — Check the [desktop modules and OS permissions](#prepare-the-desktop-host).
+  If the desktop is busy, wait for the other run to finish.
+- **Missing PNG** — Check the shared folder and the worker's read access
+  while the run is active. If the cache is full, close programs holding
+  screenshots open.
+
+</details>
+
+<details>
+<summary>Direct return fails or the provider rejects the screenshot</summary>
+
+Check that `multimodal_tool_results: true` is set on the provider named by
+`driver_model`. If the endpoint accepts images only in user messages,
+create a new session with the [reference profile](#reference-mode).
+
+</details>
+
+<details>
+<summary>The agent can see the screen but cannot click or type</summary>
+
+Check [device permissions](#enable-or-revoke-input) and use the same
+desktop schema file for both tools. If the screenshot expired or the
+display changed, ask the agent to look again and confirm the target.
+
+</details>

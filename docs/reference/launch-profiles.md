@@ -81,8 +81,8 @@ requires a working network route.
 
 Before creating a session, follow the
 [computer use tutorial](../deployment/computer-use.md#prepare-storage-and-profiles-before-creating-a-session).
-For [desktop access](hub-settings.md#computer-use) the Hub writes PNGs to
-its dedicated cache. A local worker reads them at the same path. Docker,
+Both screenshot modes use the Hub's [PNG cache](hub-settings.md#screenshots).
+A local worker reads the files at the same path. Docker,
 SSH and custom command launchers require a shared directory. Add this
 fragment to the launch profile after making that directory available on
 the worker target.

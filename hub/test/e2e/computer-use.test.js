@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { it } from 'node:test';
 import { promisify } from 'node:util';
+import { crc32 } from 'node:zlib';
 import { parse, stringify } from 'yaml';
 import { parseConfigText } from '../../src/config.ts';
 import { ConfigurationStore } from '../../src/configurations/store.ts';
@@ -16,8 +17,16 @@ import { api, startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
 import { fakeDesktop } from '../helpers/desktop.js';
 
-function installTestScreen(t, root) {
-    const png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
+function installTestScreen(t, root, large = false) {
+    let png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
+    if (large) {
+        // A valid tEXt chunk puts this reply over the normal 256 KiB RPC limit.
+        const chunk = Buffer.alloc(256 * 1024, 65);
+        chunk.writeUInt32BE(chunk.length - 12);
+        chunk.write('tEXtComment\0', 4);
+        chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+        png = Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
+    }
     const { install } = fakeDesktop(t, root, 1, 1);
     const events = join(root, 'desktop-events');
     install('robotjs', [
@@ -124,6 +133,141 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         assert.doesNotMatch(uncertain, /child|private native detail/i);
         assert.equal(readFileSync(events, 'utf8'), '0,0left0,0right');
         assert.equal(existsSync(file), false);
+    });
+
+it('refuses standalone direct desktop tools before starting a driver without image tool support',
+    { skip: e2eSkip, timeout: 20000 }, async t => {
+        const root = mkdtempSync(join(tmpdir(), 'simplex-direct-disabled-'));
+        t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+        const path = join(root, 'worker.yaml');
+        const desktop = parse(readFileSync(new URL('../../schemas/computer-use-direct.yaml', import.meta.url), 'utf8'));
+        writeFileSync(path, stringify({
+            providers: { driver: { plugin: 'deepseek', model: 'mock-auto', endpoint: {
+                base_url: 'http://127.0.0.1:1', auth: { scheme: 'none' },
+            } } },
+            driver_model: 'driver',
+            tools: { intrinsic: ['hub_remote_call'] },
+            client: { endpoint: 'ws://127.0.0.1:1/events' },
+            hub_remote_call: { endpoint: 'ws://127.0.0.1:1/tools', tools: desktop },
+        }));
+        await assert.rejects(promisify(execFile)(WORKER_BIN, ['--config', path, '--session', 'direct'],
+            { cwd: root, timeout: 10000, windowsHide: true }), error => {
+            assert.match(error.stderr, /multimodal_tool_results/);
+            return true;
+        });
+    });
+
+it('returns cached images on the driver tool messages and replays them from SQLite without a vision exchange',
+    { skip: e2eSkip, timeout: 60000 }, async t => {
+        const ctx = await startE2eHub({ computerUse: { enabled: true, authorization: 'session',
+            permissions: { mouse: true } } });
+        const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+        const target = mkdtempSync(join(tmpdir(), 'simplex-direct-worker-'));
+        const root = ctx.config.dataDir;
+        t.after(async () => {
+            await panel.close();
+            await ctx.hub.stop();
+            for (const dir of [target, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+        });
+        const store = new ConfigurationStore(ctx.config);
+        const launch = parseConfigText(store.read('launch', 'local').text, 'local.jsonc');
+        launch.management.executable = join(dirname(WORKER_BIN), process.platform === 'win32' ? 'simplex.exe' : 'simplex');
+        launch.management.root = target;
+        store.save('launch', 'direct', JSON.stringify(launch), null);
+        const guide = readFileSync(new URL('../../../docs/deployment/computer-use.md', import.meta.url), 'utf8')
+            .replaceAll('\r\n', '\n');
+        const worker = parse(guide.split('## Direct tool return')[1].split('```yaml\n')[1].split('```')[0]);
+        assert.equal(worker.modality_assist_model, undefined);
+        Object.assign(worker.providers[worker.driver_model].endpoint,
+            { base_url: ctx.hub.mock.baseUrl, auth: { scheme: 'none' } });
+        store.save('worker', 'direct', stringify(worker), null);
+        const spec = { launchConfig: 'direct', workerConfig: 'direct' };
+        const created = await api(ctx.base, '/api/sessions', { method: 'POST', body: {
+            session: 'direct', spec, computerUse: { observe: true, mouse: true, keyboard: false },
+        } });
+        assert.equal(created.status, 201, created.body.message);
+        const session = ctx.hub.registry.require('direct');
+        const { png, events } = installTestScreen(t, root, true);
+        const image = 'data:image/png;base64,' + png.toString('base64');
+        const requests = [], files = [];
+        const call = (name, args) => ({ toolCall: { index: 0, id: 'call-' + requests.length,
+            type: 'function', function: { name, arguments: JSON.stringify(args) } } });
+        ctx.hub.mock.scenarioDelta = (_, body) => {
+            requests.push(body);
+            if (requests.length === 1) return call('computer_observe', {});
+            const last = body.messages.at(-1);
+            if (last.role !== 'tool') return { text: 'restored' };
+            const text = last.content[0]?.text ?? '';
+            const frame_id = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+            const path = /\[\[path\]\]: ([^\n]+)/.exec(text)?.[1];
+            if (path && existsSync(path) && readFileSync(path).equals(png)) files.push(path);
+            if (frame_id && requests.length === 2) return call('computer_observe', {
+                frame_id, region: { left: 250, top: 250, width: 500, height: 500 },
+            });
+            if (frame_id && requests.length === 3) return call('computer_act', { frame_id, action: 'click', x: 500, y: 500 });
+            return { text: 'done' };
+        };
+        const start = async () => {
+            const started = await ctx.hub.supervisor.start(session);
+            assert.equal(started.ok, true, started.error);
+            await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+        };
+        await start();
+        panel.send({ type: 'subscribe', session: session.id });
+        await panel.waitFor(m => m.type === 'subscribed');
+        const run = request_id => panel.send({ type: 'input', session: session.id, request_id,
+            content: [{ type: 'text', modality: 'text', raw: request_id }] });
+        run('look');
+        const approved = new Set();
+        for (;;) {
+            const msg = await panel.waitFor(m => m.envelope?.event === 'run_finished'
+                || (m.type === 'confirmation' && m.open && !approved.has(m.confirmation.confirmation_id)),
+            { timeout: 15000 });
+            if (msg.envelope) break;
+            approved.add(msg.confirmation.confirmation_id);
+            panel.send({ type: 'confirmation', session: session.id,
+                confirmation_id: msg.confirmation.confirmation_id, decision: 'approved' });
+        }
+        assert.equal(approved.size, 3);
+        assert.equal(requests.length, 4);
+        assert.equal(new Set(files).size, 3);
+        await until(() => files.every(path => !existsSync(path)));
+        assert.equal(readFileSync(events, 'utf8'), '0,0left');
+        assert.doesNotMatch(JSON.stringify(requests[0].tools), /modality_assist/);
+        assert.doesNotMatch(JSON.stringify(panel.messages), /data:image|iVBORw0KGgo/);
+        for (const [i, body] of requests.slice(1).entries()) {
+            const last = body.messages.at(-1);
+            assert.equal(body.multimodal_tool_results, undefined);
+            assert.equal(last.role, 'tool');
+            assert.equal(last.tool_call_id, 'call-' + (i + 1));
+            assert.deepEqual(last.content.map(part => part.type), ['text', 'image_url']);
+            assert.match(last.content[0].text, /cached PNG/);
+            assert.doesNotMatch(last.content[0].text, /modality_assist|base64/);
+            assert.ok(last.content[1].image_url.url === image);
+        }
+        assert.match(requests[3].messages.at(-1).content[0].text, /\[\[input_dispatched\]\]: true/);
+        const saved = await api(ctx.base, '/api/sessions/direct/snapshot');
+        assert.equal(saved.body.backend, 'sqlite');
+        const records = saved.body.state.turns[0].agent_loop_step.flatMap(step => step.invoke_returns ?? []);
+        assert.equal(records.length, 3);
+        for (const record of records) {
+            assert.ok(record.content[1].raw === image);
+            assert.equal(JSON.stringify(record).split('data:image/png;base64,').length, 2);
+            assert.equal(record.invoke_return.output.raw, record.content[0].raw);
+        }
+        assert.equal((await ctx.hub.supervisor.stop(session)).ok, true);
+        await until(() => !session.connected && !session.process?.describe().process_group_cleanup_pending);
+        await start();
+        run('again');
+        const { envelope } = await panel.waitFor(m => m.envelope?.event === 'run_finished' && m.envelope.request_id === 'again',
+            { timeout: 15000 });
+        assert.equal(envelope.data.status, 'completed');
+        assert.equal(requests.length, 5);
+        assert.doesNotMatch(JSON.stringify(panel.messages), /data:image|iVBORw0KGgo/);
+        const replay = requests.at(-1).messages.filter(m => m.role === 'tool');
+        assert.equal(replay.length, 3);
+        assert.ok(replay.every(m => m.content[1].image_url.url === image));
+        assert.equal(readFileSync(events, 'utf8'), '0,0left');
     });
 
 it('launches the normal worker when a failed desktop creation is retried without profile selectors',
