@@ -66,7 +66,7 @@ export interface HubConfig {
         allowedSessions: string[];
         permissions: { mouse: boolean; keyboard: boolean };
         frameTtlSeconds: number;
-        screenshots: { directory: string; maxFrames: number; maxBytes: number; ttlSeconds: number };
+        screenshots: { directory: string; maxEdge: number; maxFrames: number; maxBytes: number; ttlSeconds: number };
     };
     /** Resource bounds for Hub-managed headless worker families. */
     subagents: {
@@ -176,7 +176,7 @@ export function defaultConfig(): HubConfig {
             enabled: false, authorization: 'allowlist', allowedSessions: [],
             permissions: { mouse: false, keyboard: false },
             frameTtlSeconds: 60,
-            screenshots: { directory: '', maxFrames: 20, maxBytes: 128 * 1024 * 1024, ttlSeconds: 600 },
+            screenshots: { directory: '', maxEdge: 1280, maxFrames: 20, maxBytes: 128 * 1024 * 1024, ttlSeconds: 600 },
         },
         subagents: {
             maxLive: 16, maxChildren: 4, maxDepth: 3,
@@ -580,7 +580,7 @@ export function validateConfig(config: HubConfig): HubConfig {
         'computerUse.screenshots.directory must be a single-line path');
     checkScreenshotRoot(shots.directory || (desktop.enabled ? config.dataDir : ''));
     for (const [field, value] of Object.entries({ frameTtlSeconds: desktop.frameTtlSeconds,
-        ttlSeconds: shots.ttlSeconds, maxFrames: shots.maxFrames, maxBytes: shots.maxBytes })) {
+        ttlSeconds: shots.ttlSeconds, maxEdge: shots.maxEdge, maxFrames: shots.maxFrames, maxBytes: shots.maxBytes })) {
         check(Number.isSafeInteger(value) && value > 0 && value <= 2147483647,
             `computerUse ${field} must be a positive integer up to 2147483647`);
     }

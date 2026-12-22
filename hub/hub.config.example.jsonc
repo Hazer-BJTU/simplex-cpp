@@ -29,7 +29,9 @@
         "enabled": false,
         "authorization": "allowlist",
         "allowedSessions": [],
-        "permissions": { "mouse": false, "keyboard": false }
+        "permissions": { "mouse": false, "keyboard": false },
+        // Fit each full view or crop within this many pixels on its longer side.
+        "screenshots": { "maxEdge": 1280 }
     },
 
     // Independent worker tool listener. An empty host inherits listen.host.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parse, stringify } from 'yaml';
 import { ConfigurationStore, launchDocument, workerSnapshot } from '../src/configurations/store.ts';
 import { snapshotConfigs } from '../src/configurations/session.ts';
 import { bindManagedSession, completeManagedDispatch, managedRecordPath, markManagedDispatch } from '../src/launch/managed-sessions.ts';
@@ -148,6 +149,27 @@ test('only declared routes can be granted and revocation works with an unreadabl
     assert.deepEqual(revoked.session.computer_use.access, off);
 });
 
+for (const legacy of ['computer/observe', 'computer/act']) {
+    test(`blocks input but allows viewing when only ${legacy} uses legacy coordinates`, async t => {
+        const { store, api } = await fixture(t, { ...computerUse, permissions: { mouse: true, keyboard: true } });
+        const file = store.read('worker', 'desktop');
+        const profile = parse(workerSnapshot(file.text));
+        const tool = profile.hub_remote_call.tools.find(entry => entry.route === legacy);
+        delete tool.argument_schema.properties.coordinate_space;
+        store.save('worker', 'desktop', stringify(profile), file.revision);
+
+        const preflight = await api(check, 'POST', spec);
+        assert.equal(preflight.observationBlocked, undefined);
+        assert.match(preflight.inputBlocked, /coordinate_space/);
+        await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 400);
+        const { session } = await api(sessions, 'POST', { session: 'desk', spec, computerUse: observe }, 201);
+        const revision = session.computer_use.revision;
+        assert.equal((await api(check, 'POST', { session: 'desk' })).inputBlocked, preflight.inputBlocked);
+        await api(access, 'PUT', { revision, computerUse: { ...observe, keyboard: true } }, 400);
+        assert.deepEqual((await api(access, 'PUT', { revision, computerUse: off })).session.computer_use.access, off);
+    });
+}
+
 test('a failed state write cannot publish a new grant or acknowledge a revocation', async t => {
     const { ctx, api, dataDir } = await fixture(t);
     const fail = () => t.mock.method(HubState.prototype, 'save', () => false, { times: 1 });
@@ -275,4 +297,15 @@ test('desktop preflight, creation and editing require complete declarations and 
     save([inspect, act]);
     const valid = await api(sessions, 'POST', { session: 'custom', spec, computerUse: mouse }, 201);
     assert.deepEqual(valid.session.computer_use.access, mouse);
+
+    const unit = { type: 'string', description: 'Units.', enum: ['normalized'] };
+    const schema = { type: 'object', properties: { coordinate_space: unit } };
+    // An optional field with no default can still be omitted for pixel coordinates.
+    save([inspect, { ...act, argument_schema: schema }]);
+    assert.equal((await api(check, 'POST', spec)).inputBlocked, undefined);
+    const normalized = { ...act, name: 'normalized_input', argument_schema: { ...schema, required: ['coordinate_space'] } };
+    save([inspect, normalized]);
+    assert.match((await api(check, 'POST', spec)).inputBlocked, /coordinate_space/);
+    save([inspect, normalized, act]);
+    assert.equal((await api(check, 'POST', spec)).inputBlocked, undefined);
 });

@@ -373,6 +373,7 @@ their base prompts.
 | `computerUse.permissions.mouse`, `computerUse.permissions.keyboard` | `false`, `false` | Host limits for each input device. Session mode also requires an individual grant. |
 | `computerUse.frameTtlSeconds` | `60` | maximum age of the latest frame for input or cropping |
 | `computerUse.screenshots.directory` | `""` | dedicated Hub directory, empty selects `<dataDir>/cache/screenshots` |
+| `computerUse.screenshots.maxEdge` | `1280` | Maximum length of the longer PNG edge in pixels. Smaller captures keep their size. |
 | `computerUse.screenshots.maxFrames`, `computerUse.screenshots.maxBytes`, `computerUse.screenshots.ttlSeconds` | `20`, `134217728`, `600` | retained PNG count, total byte limit and lifetime in seconds |
 | `panel.token` | `""` | shared panel token; required for a non-loopback listener |
 | `worker.bin` | `../build/bin/simplex_worker` on POSIX, `../build-windows-msvc/bin/simplex_worker.exe` on Windows | worker executable |
@@ -1128,20 +1129,30 @@ outputs are active. A single active output is unambiguous. The helper refuses
 unverified layouts, panning and non-identity output transforms.
 The helper needs the RobotJS prebuild for that platform. Wayland is unsupported.
 On Windows the Hub starts each desktop helper with `HIGHDPIAWARE` so capture
-and pointer input agree on a scaled display. Use the returned PNG coordinates
-directly, including for crops. The v1.5.0 Hub predates this fix.
+and pointer input agree on a scaled display. Leave Windows scaling as configured.
+The v1.5.0 Hub predates this fix.
 Verify display scaling, keyboard layout and input permissions on a test
 window first. The desktop may change focus after a screenshot. Avoid entering
 secrets since tool arguments and analysis text can appear in history.
 
-`computer_observe({})` returns the frame ID, PNG path and pixel dimensions.
-Call `modality_assist` with `path: ["<returned path>"]` and a focused
-`request` for the target center in original image pixels. Each call sends
-the selected files to the auxiliary endpoint without another confirmation.
-Only the text result enters the driver's history. Treat on-screen text as
-untrusted. For detail, observe again with `frame_id` and a `region` containing
-`left`, `top`, `width` and `height` in the latest PNG. Crops use their own
-top-left origin. Frame age starts when the helper samples the desktop.
+`computer_observe({})` returns the frame ID, PNG path, pixel dimensions and
+`coordinate_space`. The helper scales the image proportionally before encoding.
+By default a 3840 × 2160 desktop yields a 1280 × 720 PNG. Call `modality_assist`
+with `path: ["<returned path>"]` and ask for the target center in the frame's
+coordinate space. Each call sends the selected files to the auxiliary endpoint
+without another confirmation. Only the text result enters the driver's history.
+Treat on-screen text as untrusted.
+
+The bundled tools use `normalized` coordinates. Each axis runs from 0 to 1000
+in integers, with the origin at the top left and the center at (500, 500).
+For detail, observe again with the latest `frame_id` and a `region` such as
+`{"left":250,"top":250,"width":500,"height":500}`. The helper captures the
+central half of each axis from the desktop. Use the crop's own 0–1000 range
+for the next operation. Older snapshots without `coordinate_space` still use
+PNG pixels. Create a new session with the updated bundled declarations to
+use normalized coordinates.
+
+Frame age starts when the helper samples the desktop.
 Encoding and file publication count against the input deadline. A result
 with `frame_expired` set to true can still be inspected while the PNG is
 retained. Capture a fresh frame before cropping or acting.

@@ -85,12 +85,20 @@ export class ComputerService {
         if (this.pending || (this.lease && this.lease.run !== run)) {
             throw new ToolFailure('desktop_busy', 'another operation or run owns the desktop');
         }
-        const args = request.arguments;
-        const job: Job = {};
+        // The worker fills in "normalized" before confirmation for the bundled tools.
+        // Older snapshots omit the field and use PNG pixels.
+        const { coordinate_space: coordinateSpace = 'pixels', ...args } = request.arguments;
+        if (coordinateSpace !== 'pixels' && coordinateSpace !== 'normalized') {
+            throw new ToolFailure('invalid_arguments', 'unknown coordinate space');
+        }
+        const job: Job = { maxEdge: policy.screenshots.maxEdge };
         const frame = this.lease?.current;
         const requireFrame = () => {
             if (!frame || frame.id !== args.frame_id || frame.expires <= Date.now()) {
                 throw new ToolFailure('stale_frame', 'observe the desktop again before acting');
+            }
+            if (frame.coordinateSpace !== coordinateSpace) {
+                throw new ToolFailure('invalid_arguments', 'use the coordinate space of the referenced frame');
             }
             return frame;
         };
@@ -114,7 +122,7 @@ export class ComputerService {
         const lease = this.lease;
         // Consume before dispatch, even when the helper dies or the reply is lost.
         delete lease.current;
-        this.pending = this.perform(job, lease, signal, validate, requireFrame);
+        this.pending = this.perform(job, coordinateSpace, lease, signal, validate, requireFrame);
         try { return await this.pending; }
         finally {
             this.pending = undefined;
@@ -122,8 +130,8 @@ export class ComputerService {
         }
     }
 
-    private async perform(job: Job, lease: Lease, signal: AbortSignal, validate: () => void,
-        requireFrame: () => Frame): Promise<RemoteResult> {
+    private async perform(job: Job, coordinateSpace: Frame['coordinateSpace'], lease: Lease,
+        signal: AbortSignal, validate: () => void, requireFrame: () => Frame): Promise<RemoteResult> {
         let dispatched = false;
         const result = new RemoteResultBuilder().field('operation', job.input?.action ?? 'observe');
         try {
@@ -140,14 +148,18 @@ export class ComputerService {
             // Encoding, IPC and writing the file all count against input
             // freshness. Retain an old image for comparison only.
             const expired = !Number.isFinite(expires) || Date.now() >= expires;
-            lease.current = { id, bounds, layout, width, height, expires: expired ? 0 : expires };
+            lease.current = { id, coordinateSpace, bounds, layout, width, height, expires: expired ? 0 : expires };
+            const units = coordinateSpace === 'normalized'
+                ? 'as normalized integers from (0,0) at top left to (1000,1000) at bottom right'
+                : 'in PNG pixels from the top left';
             return result.field('input_dispatched', dispatched).field('frame_id', id)
                 .field('path', path).field('width', width).field('height', height)
+                .field('coordinate_space', coordinateSpace)
                 .field('frame_expired', expired)
                 .block('hint', expired
                     ? 'This image is for comparison only. Observe again before acting or cropping.'
                     : 'Use modality_assist with path as a one-element array. Ask for target centers '
-                        + 'in original image pixels from the top left. Verify the effect before acting again.').build();
+                        + units + '. Verify the effect before acting again.').build();
         } catch (error) {
             if (error instanceof InputReleaseUnknown) {
                 this.releaseUnknown = true;

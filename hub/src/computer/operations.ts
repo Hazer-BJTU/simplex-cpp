@@ -1,9 +1,12 @@
-/** Image coordinates are always relative to the exact PNG the worker reads. */
+/** Each frame maps the whole returned image to one desktop rectangle. */
 import { ToolFailure } from '../worker/tool-context.ts';
+
+const NORMALIZED_MAX = 1000;
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Frame {
     id: string;
+    coordinateSpace: 'pixels' | 'normalized';
     width: number;
     height: number;
     bounds: Rect;
@@ -16,19 +19,28 @@ export type Action =
     | { action: 'key'; key: string; modifiers: string[] }
     | { action: 'type'; text: string };
 
-export interface Job { input?: Action; region?: Rect; layout?: string; expires?: number }
+export interface Job { maxEdge: number; input?: Action; region?: Rect; layout?: string; expires?: number }
 export type Capture = Pick<Frame, 'width' | 'height' | 'bounds' | 'layout'> & { png: Buffer; sampledAt: number };
 
-/** Each PNG pixel represents one cell of the source. Sample and click its center. */
-export function sourcePixel(index: number, pixels: number, source: number): number {
+/** Legacy pixel coordinates refer to the center of the corresponding PNG cell. */
+function sourcePixel(index: number, pixels: number, source: number): number {
     return Math.floor((index + 0.5) * source / pixels);
 }
 
-/** Crop on cell boundaries, including every sample even on high-DPI displays. */
-function span(start: number, length: number, pixels: number, source: number): [number, number] {
-    const first = Math.floor(start * source / pixels);
-    const end = Math.max(Math.floor((start + length) * source / pixels),
-        sourcePixel(start + length - 1, pixels, source) + 1);
+/** Map fractions directly to the desktop so PNG rounding cannot shift the target. */
+function point(value: unknown, pixels: number, source: number, normalized: boolean): number {
+    if (!normalized) return sourcePixel(integer(value, 0, pixels - 1), pixels, source);
+    const position = integer(value, 0, NORMALIZED_MAX);
+    return Math.min(source - 1, Math.floor(position * source / NORMALIZED_MAX));
+}
+
+function span(offset: unknown, size: unknown, pixels: number, source: number, normalized: boolean): [number, number] {
+    const units = normalized ? NORMALIZED_MAX : pixels;
+    const start = integer(offset, 0, units - 1);
+    const length = integer(size, 1, units - start);
+    // Include every source pixel that contributed to the selected area during downscaling.
+    const first = Math.floor(start * source / units);
+    const end = Math.ceil((start + length) * source / units);
     return [first, end - first];
 }
 
@@ -45,19 +57,16 @@ function integer(value: unknown, min: number, max: number): number {
     return value;
 }
 
-export function observation(args: Record<string, unknown>, frame: Frame): Job {
+export function observation(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> {
     fields(args, 'frame_id', 'region');
     const area = args.region;
     check(area && typeof area === 'object' && !Array.isArray(area));
     const rect = area as Record<string, unknown>;
     fields(rect, 'left', 'top', 'width', 'height');
-    const x = integer(rect.left, 0, frame.width - 1);
-    const y = integer(rect.top, 0, frame.height - 1);
-    const width = integer(rect.width, 1, frame.width - x);
-    const height = integer(rect.height, 1, frame.height - y);
+    const normalized = frame.coordinateSpace === 'normalized';
     const b = frame.bounds;
-    const [left, w] = span(x, width, frame.width, b.width);
-    const [top, h] = span(y, height, frame.height, b.height);
+    const [left, w] = span(rect.left, rect.width, frame.width, b.width, normalized);
+    const [top, h] = span(rect.top, rect.height, frame.height, b.height, normalized);
     return { layout: frame.layout, expires: frame.expires,
         region: { x: b.x + left, y: b.y + top, width: w, height: h } };
 }
@@ -71,12 +80,11 @@ export function input(args: Record<string, unknown>, frame: Frame): Action {
             fields(args, 'frame_id', 'action', 'x', 'y', ...(action === 'move' ? [] : ['button']));
             const button = args.button === undefined ? 'left' : args.button;
             check(button === 'left' || button === 'right' || button === 'middle');
-            const x = integer(args.x, 0, frame.width - 1);
-            const y = integer(args.y, 0, frame.height - 1);
+            const normalized = frame.coordinateSpace === 'normalized';
             const b = frame.bounds;
             return { action, button,
-                x: b.x + sourcePixel(x, frame.width, b.width),
-                y: b.y + sourcePixel(y, frame.height, b.height) };
+                x: b.x + point(args.x, frame.width, b.width, normalized),
+                y: b.y + point(args.y, frame.height, b.height, normalized) };
         }
         case 'scroll': {
             fields(args, 'frame_id', 'action', 'dx', 'dy');

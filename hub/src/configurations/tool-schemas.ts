@@ -10,9 +10,15 @@ function mapping(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+export interface ToolDeclaration {
+    name: string;
+    route: string;
+    argument_schema: { properties?: Record<string, Record<string, unknown>>; required?: string[] };
+}
+
 /** Check the same declaration envelope for bundled and inline tools.
  * The worker still compiles the nested schema and validates arguments. */
-export function isToolDeclaration(value: unknown): value is { name: string; route: string } {
+export function isToolDeclaration(value: unknown): value is ToolDeclaration {
     if (!mapping(value) || Object.keys(value).length !== 4) return false;
     const { name, description, route, argument_schema: schema } = value;
     if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(name)

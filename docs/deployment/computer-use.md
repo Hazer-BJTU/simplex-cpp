@@ -9,6 +9,9 @@ paths, tool arguments and analysis can remain in session history.
 
 **Hub version.** Use a Hub build with session permissions in **Create a
 session** and support for [bundled tool files](../reference/worker-settings.md#declare-a-hub-tool-at-startup).
+For proportional scaling and normalized coordinates, use a Hub build with
+`coordinate_space` in `dist/schemas/computer-use.yaml`. On older Hubs,
+omit `maxEdge` from the example below and use PNG pixels.
 You can keep the v1.5.0 worker. The v1.5.0 Hub requires the
 [session ID allowlist](../reference/hub-settings.md#computer-use) and the
 two entries from `dist/schemas/computer-use.yaml` inline under `tools`.
@@ -42,7 +45,7 @@ with keyboard access can operate applications with your desktop privileges.
   accounts have no inherited access. Test in an ordinary window. Elevated
   windows and the secure desktop can reject input. The Hub requests DPI
   awareness for each desktop helper at launch. Keep Windows display scaling
-  as configured and use coordinates from the returned PNG directly.
+  as configured. The Hub handles the conversion to desktop coordinates.
 - **macOS** — Grant the app launching the Hub screen recording permission
   under Privacy & Security. Grant Accessibility when enabling input. Restart
   the app if prompted. The worker can run on a separate supported target.
@@ -79,7 +82,7 @@ npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-sav
     "enabled": true,
     "authorization": "session",
     "permissions": { "mouse": true, "keyboard": true },
-    "screenshots": { "directory": "" }
+    "screenshots": { "directory": "", "maxEdge": 1280 }
   }
 }
 ```
@@ -231,17 +234,17 @@ does not verify the catalogue.
 1. **Observe.** Put a random test word in the window without typing it into
    the chat. Ask the driver to call `computer_observe({})`, then in the
    same run use `modality_assist` to read the word. Approve the observation.
-   Expect a path, frame ID and dimensions, then a separate vision request
-   and a text answer. File transmission to the auxiliary provider has no
-   additional approval. Stop if the returned word is incorrect.
+   Expect a path, frame ID, dimensions and coordinate space, then a separate
+   vision request and a text answer. File transmission to the auxiliary
+   provider has no additional approval. Stop if the returned word is incorrect.
 2. **Mouse.** Stop the worker and wait for disconnection. In **More actions
    → Computer Use**, enable **Mouse control**, save and start the worker.
    Ask the model to observe
    again and check that the image includes the bottom-right corner of the
    primary display. Locate a harmless target away from the top-left corner
-   and move the pointer there using the PNG's own pixels. Check the proposed
-   coordinates before approving. Stop if the pointer misses the target.
-   Only then try one click in the test window and inspect the new frame.
+   and move the pointer there using the [frame's coordinate space](#coordinates-and-detail).
+   Check the proposed coordinates before approving. Stop if the pointer misses
+   the target. Only then try one click in the test window and inspect the new frame.
 3. **Keyboard.** Repeat the stop, edit and start steps with **Keyboard
    input**. Focus an empty test editor. Ask for a fresh
    observation and a short printable test string. Review the target and
@@ -259,9 +262,49 @@ Hub allows mouse control and prohibits keyboard input.
 
 ![Computer Use on a narrow screen with keyboard input disabled by the Hub](./assets/desktop-permissions.png)
 
+## Coordinates and detail
+
+The Hub scales each full view and crop proportionally before PNG encoding.
+With the default `computerUse.screenshots.maxEdge` of 1280, a 3840 × 2160
+display produces a 1280 × 720 image. Smaller captures retain their size.
+The returned `width` and `height` are the actual PNG dimensions in pixels.
+
+The current `computer-use.yaml` sets `coordinate_space` to `normalized`
+for both tools. The worker fills this in before confirmation. Ask
+`modality_assist` for integer coordinates from 0 to 1000 on **each** axis.
+The top left is (0, 0), the center is (500, 500) and the bottom right is
+(1000, 1000). Pass those values directly to `computer_act`. Scroll deltas
+remain wheel steps.
+
+For small targets, ask `computer_observe` to capture a region of the latest
+frame. This example selects the bottom-right quarter of the desktop.
+
+```json
+{
+  "frame_id": "<latest frame_id>",
+  "region": { "left": 500, "top": 500, "width": 500, "height": 500 }
+}
+```
+
+Both `left + width` and `top + height` must be at most 1000. The helper
+captures that area again from the desktop, so a crop can reveal more detail.
+Crop edges round outward to include every contributing source pixel. The
+entire crop spans 0 to 1000 on each axis. Use its new `frame_id` and local
+coordinates for the next action or crop. An action returns a full view.
+
+Older session snapshots and inline tool declarations that omit
+`coordinate_space` use `pixels` measured from the top left of the latest
+PNG. Check the result before asking for target coordinates. The Hub
+rejects a change of units on a referenced frame.
+
+To switch to normalized coordinates, create a new session with the updated
+bundled tool file. If you maintain inline declarations, update
+`computer_observe` and `computer_act` together from the same version of
+`computer-use.yaml`. When the tools have no coordinate space in common,
+the panel allows observation and blocks mouse and keyboard grants.
+
 ## Frame lifetime and recovery
 
-Coordinates start at the top left of the returned PNG, including crops.
 Only the latest frame can authorize one action or a new crop. Its 60-second
 default input window starts at capture. Files remain available for
 comparison within the run for up to 600 seconds, subject to the defaults
