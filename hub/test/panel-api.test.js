@@ -10,6 +10,7 @@ import { persistenceRoot } from '../src/launch/config-render.ts';
 import { IDENTITY } from '../src/state/registry.ts';
 import { connectWorker, upgradeStatus, until, workerEvent } from './helpers/worker.js';
 import { startTestHub } from './helpers/hub.js';
+import { checkDesktop } from './helpers/desktop.js';
 import { boundedHistoryPages, HISTORY_EVENT_MAX_BYTES,
     HISTORY_PANEL_MAX_BYTES } from './helpers/history.ts';
 
@@ -574,6 +575,31 @@ describe('panel API', () => {
         const empty = await api('/api/sessions/welcome-session/snapshot');
         assert.equal(empty.status, 200);
         assert.equal(empty.body.state, null);
+    });
+
+    it('reports oversized local JSON snapshots and checks worker support separately from tool names', async () => {
+        const session = ctx.hub.registry.create('large-snapshot');
+        const directory = join(persistenceRoot(ctx.config), session.id, 'state');
+        mkdirSync(directory, { recursive: true });
+        const file = join(directory, 'state.json');
+        const state = { tools: [{ name: 'computer_observe' }, { name: 'computer_act' }] };
+        const atLimit = JSON.stringify(state).padEnd(8 * 1024 * 1024);
+        writeFileSync(file, atLimit);
+        const url = '/api/sessions/large-snapshot/snapshot';
+        assert.deepEqual((await api(url)).body.state, state);
+        const worker = await identify(session, 'legacy', ['session-history', 'answer-pages']);
+        await assert.rejects(checkDesktop(ctx, session, 'direct'), { stderr: /Upgrade the worker/ });
+        worker.send(workerEvent({ session: session.id, worker: 'legacy', sequence: 2,
+            data: { active: false, capabilities: ['direct-tool-images'] } }));
+        await until(() => session.workerCapabilities?.names.includes('direct-tool-images'));
+        writeFileSync(file, atLimit + '\n');
+        writeFileSync(join(directory, 'readable.md'), '# transcript\n');
+        const { status, body } = await api(url);
+        assert.equal(status, 200);
+        assert.equal(body.state, null);
+        assert.match(body.state_error, /state\.json exceeds the 8 MiB local snapshot limit/);
+        assert.equal(body.readable, '# transcript\n');
+        await assert.rejects(checkDesktop(ctx, session, 'direct'), { stderr: /state\.json exceeds the 8 MiB local snapshot limit/ });
     });
 
     it('reads custom state paths from YAML and rejects traversal', async () => {

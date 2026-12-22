@@ -87,7 +87,7 @@ enum class FailureStage { model_request, other };
 enum class ToolStatus { succeeded, rejected };
 
 /** Known capability names for producers; status accepts additional names as strings. */
-enum class Capability { session_history, context_compact, auto_compact, answer_pages };
+enum class Capability { session_history, context_compact, auto_compact, answer_pages, direct_tool_images };
 
 template <>
 struct EnumTraits<EnvelopeType> {
@@ -310,6 +310,7 @@ struct EnumTraits<Capability> {
         EnumValue{Capability::context_compact, "context-compact"},
         EnumValue{Capability::auto_compact, "auto-compact"},
         EnumValue{Capability::answer_pages, "answer-pages"},
+        EnumValue{Capability::direct_tool_images, "direct-tool-images"},
     };
 };
 

@@ -74,15 +74,17 @@ against the current worker and run and independently validates its arguments.
 | `session/info` | `{}` returns session ID, kind and connected state. |
 | `computer/observe` | `{}` captures the desktop. Supply a current `frame_id` with `region` for a crop. Returns a temporary worker-readable PNG path and dimensions. |
 | `computer/act` | One permitted input using the latest `frame_id`. Returns dispatch status and a fresh reference if capture succeeds. |
+| `computer/observe-direct`, `computer/act-direct` | Same operations and cache paths. Successful captures also include a PNG data URL as an image part. |
 | `plan` | Same arguments as the native plan tool. Both share the plan queue and store. |
 | `subagent/clean-fork` | `{}` starts a direct child and returns its ID and lifecycle. |
 | `subagent/send` | Same text request and lifecycle operations as native send. The Hub builds the child content part. |
 | `subagent/receive` | `{}` lists children. A `subagent_id` selects the bounded preview. Use the native builtin for local file export. |
 
 The [desktop setup](../../../../hub/README.md#desktop-access) requires explicit
-Hub authorization. Use [modality_assist](../modality_assist/README.md) to
-inspect the paths in a separate vision request. The desktop routes return
-text records only. A stale frame or uncertain action needs a new observation.
+Hub authorization. Reference mode uses [modality_assist](../modality_assist/README.md)
+to inspect the paths in a separate vision request. For [direct tool return](../../../../docs/deployment/computer-use.md#direct-tool-return),
+select the direct pair and enable `endpoint.extras.multimodal_tool_results`
+on the driver. A stale frame or uncertain action needs a new observation.
 
 Unknown routes return a correlated `rejected` reply with code
 `not_implemented`. The worker reports the rejection to the model without
@@ -90,7 +92,7 @@ retrying or falling back to a native route. After a lost reply, inspect the
 remote state before repeating any write.
 In particular, `delivery_unknown` from `subagent/send` means the child may
 already have received the request. Inspect child status before sending again.
-For `computer/act`, input may already have occurred. Observe the desktop
+For `computer/act` or `computer/act-direct`, input may already have occurred. Observe the desktop
 again before any further action. The worker chooses this guidance from the
 declared route and never copies the remote error message into the prompt.
 A repeated invocation uses a new RPC ID and can duplicate work.
@@ -130,9 +132,15 @@ Supply explicit `type` (`text`, `binary`, `external_ref`), `modality`
 (`text`, `image`, `audio`, `video`, `document`), string `raw` and optionally
 an `extras` object. Binary data must be standard padded Base64. The worker
 preserves these labels without fetching references or performing local IO.
-Provider support for displaying or forwarding media is separate. Current
-Chat Completions and Responses tool outputs forward the raw string.
-Both forms share the 256 KiB assembled reply limit, including the envelope.
+To include more parts, set `content.extras["simplex.additional_content"]`
+to an ordered array of explicitly labeled Content objects. The loop expands
+these after the primary part and retains its unrelated extras. Additional
+parts cannot carry the same reserved key. A PNG image for Chat Completions
+uses `type: external_ref`, `modality: image` and a `data:image/png;base64,...`
+URL in `raw`. The driver must support the selected media.
+
+The assembled reply limit is 256 KiB including the envelope, with a 12 MiB
+limit for each of the two direct desktop routes.
 Mixed representations, local action instructions and malformed results fail
 the invocation. No new protocol record or discovery exchange is required.
 
@@ -186,7 +194,7 @@ A run stop interrupts this operator wait directly.
 Both native adapters and `GenericRemoteTool` use `HubRemoteCallClient`.
 The client copies the call and trusted identifiers, appends the
 route before the endpoint query, generates a request ID, sends one WebSocket
-exchange with a 256 KiB assembled reply limit and validates all echoed identifiers. It accepts succeeded/object-result
+exchange with the route's assembled reply limit and validates all echoed identifiers. It accepts succeeded/object-result
 or rejected/code-message envelopes. Each adapter validates its result shape.
 
 The client owns immutable transport settings. Every request owns a separate socket.

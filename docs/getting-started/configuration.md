@@ -2,9 +2,8 @@
 
 ## Hub-managed sessions
 
-For desktop observation and input, follow the
-[computer use tutorial](../deployment/computer-use.md) before creating your
-session. It includes a complete worker file and the shared directory setup.
+To let the agent see your screen, [choose a screenshot mode](../deployment/computer-use.md)
+before creating the session. The guide includes a complete worker profile for each mode.
 
 Install the Hub and a worker, set `MODEL_API_KEY` in the worker's environment,
 and start the Hub. Local workers inherit the Hub's environment at launch.

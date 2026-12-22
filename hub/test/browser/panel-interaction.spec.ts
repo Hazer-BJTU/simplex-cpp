@@ -632,6 +632,22 @@ test('session plan shares the conversation area, restores on reload and hides wh
     await expect(conversationTab).toHaveAttribute('aria-selected', 'true');
 });
 
+test('Inspector distinguishes an oversized JSON snapshot from missing state', async ({ page }) => {
+    await open(page);
+    await page.getByTestId('session-row').click();
+    await page.getByRole('button', { name: 'Show inspector' }).click();
+    await page.getByRole('tab', { name: 'Snapshot' }).click();
+    const reason = 'state.json exceeds the 8 MiB local snapshot limit.';
+    await page.route('**/api/sessions/*/snapshot', route => route.fulfill({ json: {
+        session_id: 'demo', backend: 'json', state: null, state_error: reason, readable: null, files: {},
+    } }));
+    await page.getByRole('button', { name: 'Load snapshot' }).click();
+    const pane = page.getByRole('tabpanel');
+    await expect(pane).toContainText(reason);
+    await expect(pane).not.toContainText('no persisted current state');
+    await expect(pane).not.toContainText('returned by the worker manager');
+});
+
 test('SQLite Inspector bounds its preview and clears legacy readable presentation', async ({ page }) => {
     await open(page);
     await page.getByTestId('session-row').click();

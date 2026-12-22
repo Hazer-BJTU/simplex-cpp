@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "fileio/base64.hpp"
+#include "dataclass/tool_content.hpp"
 #include "protocol/wire.hpp"
 #include "tools/intrinsic/tool_result.hpp"
 
@@ -80,7 +81,20 @@ model_io::Content decode_result(const Json& result)
         // explicit wire vocabulary first, including the encoding and extras.
         const auto wire = protocol::from_json<protocol::RequestContent>(part);
         if (wire.type == protocol::ContentType::binary) (void)fileio::base64_decode(wire.raw);
-        return part.get<model_io::Content>();
+        auto content = part.get<model_io::Content>();
+        // Reject malformed RPCs as tool errors before they enter the loop's
+        // durable projection buffer. Keep unrelated metadata unchanged.
+        if (model_io::has_additional_content(content)) {
+            const auto& parts = content.extras->at(model_io::additional_content_key);
+            require(parts.is_array());
+            for (const auto& extra : parts) {
+                model_io::validate_additional_part(extra);
+                if (extra.at("type") == "binary") {
+                    (void)fileio::base64_decode(extra.at("raw").get_ref<const std::string&>());
+                }
+            }
+        }
+        return content;
     } catch (const std::exception&) {
         // JSON diagnostics can contain arbitrary bytes from the peer.
         throw std::invalid_argument("invalid remote tool result");

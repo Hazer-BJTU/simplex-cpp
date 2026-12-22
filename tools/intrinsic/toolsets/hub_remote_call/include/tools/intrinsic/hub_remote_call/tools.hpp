@@ -46,8 +46,8 @@ protected:
      * Transport, malformed replies and correlation errors raise InvokeException
      * at Stage::Invoke, correlated to query. Diagnostics never include the
      * endpoint query (which can contain a session token) or raw response bytes.
-     * Incoming assembled messages are bounded to the Hub's 256 KiB reply budget
-     * before JSON parsing, including fragmented messages.
+     * Assembled replies are bounded before JSON parsing, including fragmented
+     * messages. Only the two direct screenshot routes allow 12 MiB instead of 256 KiB.
      * Only the operator wait passes a run stop token. There are no retries. The bounded exchange joins
      * its transport cleanup before returning; system DNS can delay that cleanup
      * beyond the reply-validity deadline, as documented by cancellable_exchange.

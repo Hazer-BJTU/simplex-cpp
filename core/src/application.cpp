@@ -1,4 +1,5 @@
 #include "textformat/path.hpp"
+#include "dataclass/tool_content.hpp"
 #include "llm/tool_result_notice.hpp"
 #include "core/application.hpp"
 #include "persistence/selection.hpp"
@@ -398,7 +399,7 @@ std::vector<protocol::OptionChoice> choices(const Json& available) {
     return result;
 }
 
-/** Recovery state as the wire reports it; pending results stay open JSON. */
+/** Keep attachments in the recovery checkpoint, outside the panel status event. */
 protocol::LoopProgress loop_progress(const model_io::LoopProgress& loop) {
     protocol::LoopProgress value;
     value.status = wire_loop_status(loop.status);
@@ -407,7 +408,29 @@ protocol::LoopProgress loop_progress(const model_io::LoopProgress& loop) {
     value.committed_response_sequence = loop.committed_response_sequence;
     value.error = loop.error;
     value.pending_results = Json(loop.pending_results);
+    for (auto& pending : value.pending_results) {
+        auto& output = pending.at("output");
+        if (auto extras = output.find("extras"); extras != output.end() && extras->is_object()) {
+            extras->erase(model_io::additional_content_key);
+        }
+    }
     return value;
+}
+
+// Standalone workers and allowlisted sessions can bypass the panel preflight.
+// Refuse a mismatched endpoint before any desktop input can be dispatched.
+void check_desktop_delivery(const load::Configuration& config) {
+    if (!config.hub_remote_call_tools) return;
+    const Json::json_pointer flag("/endpoint/extras/multimodal_tool_results");
+    if (config.model.contains(flag) && config.model.at(flag) == true) return;
+    for (const auto& tool : *config.hub_remote_call_tools) {
+        const auto route = tool.find("route");
+        if (route != tool.end() && route->is_string()
+            && tools::intrinsic::hub_remote_call::direct_desktop("declared/" + route->get<std::string>())) {
+            throw std::invalid_argument(
+                "Direct desktop tools require driver endpoint.extras.multimodal_tool_results: true");
+        }
+    }
 }
 }
 
@@ -632,7 +655,8 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         value.capabilities = {"session-history",
                              "context-compact",
                              "auto-compact",
-                             "answer-pages"};
+                             "answer-pages",
+                             "direct-tool-images"};
         if (state.loop) value.loop = loop_progress(*state.loop);
         return value;
     }
@@ -771,6 +795,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
             }
             if (name == "hub_remote_call"
                 && available(config.hub_remote_call.has_value(), "hub_remote_call configuration")) {
+                check_desktop_delivery(config);
                 registry.add(std::make_shared<tools::intrinsic::HubRemoteCallToolSet>(
                     *config.hub_remote_call, config.hub_remote_call_timeout,
                     [weak = weak_from_this()] {

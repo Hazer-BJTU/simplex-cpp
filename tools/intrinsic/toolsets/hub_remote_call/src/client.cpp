@@ -105,12 +105,14 @@ boost::asio::awaitable<Json> HubRemoteCallClient::request(
         throw InvokeException(InvokeException::Stage::Invoke,
             "remote request exceeds the 1 MiB transport budget", query);
     }
+    // One 8 MiB PNG grows to just under 11 MiB in a Base64 data URL.
+    const auto max_reply = hub_remote_call::direct_desktop(route) ? 12 * 1024 * 1024 : 256 * 1024;
     std::string wire;
     try {
         wire = co_await intercom::cancellable_exchange(
             co_await boost::asio::this_coro::executor,
             std::move(target), encoded_request, budget, stop,
-            {}, 256 * 1024);
+            {}, max_reply);
     } catch (const boost::system::system_error& error) {
         throw InvokeException(InvokeException::Stage::Invoke,
             "hub remote call transport failed", query, error.code());

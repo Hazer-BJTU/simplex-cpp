@@ -371,7 +371,7 @@ BOOST_AUTO_TEST_CASE(assistant_content_is_validated_as_a_text_position) {
                                   model_io::Modality::Text}));
 }
 
-// Tool output is a string on this wire as well, so the same rule applies there.
+// Tool output defaults to a string unless this endpoint explicitly accepts images.
 BOOST_AUTO_TEST_CASE(tool_result_content_is_validated_as_a_text_position) {
     Fixture fixture;
     auto state = react_state();
@@ -380,6 +380,46 @@ BOOST_AUTO_TEST_CASE(tool_result_content_is_validated_as_a_text_position) {
           {}, model_io::Modality::Image}};
     BOOST_CHECK_THROW(ChatCompletionsInterpreter{}.build_request(
         state, fixture.endpoint, fixture.generation), HttpRequestException);
+}
+
+BOOST_AUTO_TEST_CASE(multimodal_tools_require_endpoint_opt_in_and_preserve_parts_and_call_id) {
+    Fixture fixture;
+    auto state = react_state();
+    state.turns.front().agent_loop_step.pop_back();
+    auto& result = state.turns[0].agent_loop_step[0].invoke_returns->front();
+    const model_io::Content image{model_io::ContentType::ExternalRef, "data:image/png;base64,AAAA",
+        nlohmann::json{{"detail", "low"}, {"private", "ignored"}}, model_io::Modality::Image};
+    result.content.push_back(image);
+    result.content.push_back({model_io::ContentType::Text, "after"});
+    auto render = [&] { return body_of(ChatCompletionsInterpreter{}.build_request(
+        state, fixture.endpoint, fixture.generation)); };
+    for (const auto& disabled : nlohmann::json::parse(R"([false,"true",1])")) {
+        fixture.endpoint.extras = nlohmann::json{{"multimodal_tool_results", disabled}};
+        BOOST_CHECK_THROW(render(), HttpRequestException);
+    }
+    fixture.endpoint.extras = nlohmann::json{{"multimodal_tool_results", true}};
+    state.extras = nlohmann::json{{"simplex.tool_result_notice", {{"call_id", "call_1"}, {"text", "budget"}}}};
+    const auto body = render();
+    BOOST_CHECK(!body.contains("multimodal_tool_results"));
+    const auto& message = body.at("messages").back();
+    BOOST_TEST(message.at("role") == "tool");
+    BOOST_TEST(message.at("tool_call_id") == "call_1");
+    BOOST_CHECK(message.at("content") == nlohmann::json::parse(R"([
+        {"type":"text","text":"sunny"},
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"low"}},
+        {"type":"text","text":"after"},{"type":"text","text":"budget"}
+    ])"));
+    state.extras.reset();
+    result.content.erase(result.content.begin() + 1);
+    BOOST_CHECK(render().at("messages").back().at("content") == "sunnyafter");
+    result.content.clear();
+    result.invoke_return->output = image;
+    BOOST_CHECK(render().at("messages").back().at("content").at(0).at("type") == "image_url");
+    result.invoke_return->output.modality = model_io::Modality::Video;
+    BOOST_CHECK_THROW(render(), HttpRequestException);
+    result.invoke_return->output = image;
+    fixture.endpoint.extras.reset();
+    BOOST_CHECK_THROW(render(), HttpRequestException);
 }
 
 // A field this dialect never emits is not subject to the provider's

@@ -256,9 +256,6 @@ function SnapshotPane({ sessionId }: { sessionId: string }) {
                 >
                     {mine?.loading ? 'loading…' : 'Load snapshot'}
                 </Button>
-                {view?.state_error && (
-                    <span className="text-danger">Persisted state could not be read: {view.state_error}</span>
-                )}
                 <span className="flex-1" />
                 {view?.readable && (
                     <Button onClick={() => setShowReadable((value) => !value)}>
@@ -269,6 +266,7 @@ function SnapshotPane({ sessionId }: { sessionId: string }) {
 
             <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
                 {mine?.error && <p className="text-xs text-danger">{mine.error}</p>}
+                {view?.state_error && <p className="break-words text-xs text-danger">{view.state_error}</p>}
                 {!mine && (
                     <p className="text-xs text-ink-muted">
                         The worker's own persisted state, decoded by its target-side manager and
@@ -284,7 +282,7 @@ function SnapshotPane({ sessionId }: { sessionId: string }) {
                         {view.readable ?? '(no readable.md was written)'}
                     </pre>
                 )}
-                {view && !readableVisible && (
+                {view && !readableVisible && (view.state !== null || !view.state_error) && (
                     <>
                         <p className="mb-1 text-xs text-ink-muted">
                             {view.backend === 'sqlite'

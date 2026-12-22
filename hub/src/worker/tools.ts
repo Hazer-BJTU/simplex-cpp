@@ -8,6 +8,7 @@ import type { ToolRoute } from './tool-routes.ts';
 import { dispatchQuestion } from './questions.ts';
 import type { QuestionStore } from '../state/questions.ts';
 import { WebSocketServer } from 'ws';
+import { isDirectDesktopRpc } from '../computer/operations.ts';
 import type { RawData, WebSocket } from 'ws';
 import type { HubConfig } from '../config.ts';
 import type { Logger } from '../log.ts';
@@ -138,7 +139,10 @@ export function createWorkerToolRoute({ registry, config, log, questions,
                 }
                 if (abort.signal.aborted || ws.readyState !== ws.OPEN) return;
                 const encoded = JSON.stringify(response);
-                if (Buffer.byteLength(encoded) > 256 * 1024) {
+                // Match the worker's assembled WebSocket reply budget. Only direct
+                // desktop replies need room for an 8 MiB PNG encoded as Base64.
+                const replyLimit = isDirectDesktopRpc(route) ? 12 * 1024 * 1024 : 256 * 1024;
+                if (Buffer.byteLength(encoded) > replyLimit) {
                     ws.send(JSON.stringify(rejectedTool(route, request,
                         new ToolFailure('result_too_large', 'remote result exceeds response budget'))));
                     ws.close(1000, 'tool result bounded');

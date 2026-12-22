@@ -1,6 +1,18 @@
 /** Private substitutes for the optional modules in the real helper child. */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
+
+/** Run the exact catalogue check that operators copy from the guide. */
+export function checkDesktop(ctx, session, ...args) {
+    const guide = readFileSync(new URL('../../../docs/deployment/computer-use.md', import.meta.url), 'utf8')
+        .replaceAll('\r\n', '\n');
+    const script = join(ctx.config.dataDir, 'check-desktop.mjs');
+    writeFileSync(script, guide.split('```js\n')[1].split('```')[0]);
+    return promisify(execFile)(process.execPath, [script, session.id, ...args],
+        { env: { ...process.env, HUB_URL: ctx.base }, timeout: 10000 });
+}
 
 export function output(name, geometry, primary = false) {
     return [

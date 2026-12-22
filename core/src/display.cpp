@@ -145,6 +145,12 @@ protocol::Content tool_content(const model_io::Content& content, std::size_t tex
     protocol::Content result;
     result.type = wire_type(content.type);
     result.modality = wire_modality(content.modality);
+    // Never send a screenshot (even a prefix) or its provider metadata to the panel.
+    if (content.modality == model_io::Modality::Image) {
+        result.omitted = true;
+        result.bytes = content.raw.size();
+        return result;
+    }
     result.raw = encoded_prefix(content.raw, text_budget);
     if (result.raw != content.raw) {
         result.truncated = true;

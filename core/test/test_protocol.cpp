@@ -160,6 +160,20 @@ BOOST_AUTO_TEST_CASE(tool_display_preserves_batch_identity_and_outcomes_outside_
     BOOST_TEST(Json(messages) == original_messages);
 }
 
+BOOST_AUTO_TEST_CASE(tool_preview_omits_image_urls_and_keeps_the_text) {
+    model_io::MessageItem message;
+    message.type = model_io::MessageItemType::InvokeReturn;
+    message.content = {display_text("cached path"), {model_io::ContentType::ExternalRef,
+        "data:image/png;base64,AAAA", Json{{"image_url", "private"}}, model_io::Modality::Image}};
+    const auto preview = core::display_results({message});
+    const auto& parts = preview.at(0).at("content");
+    BOOST_CHECK(parts.at(0).at("raw") == "cached path");
+    BOOST_CHECK(parts.at(1).at("omitted") == true);
+    BOOST_CHECK(parts.at(1).at("bytes") == message.content.back().raw.size());
+    BOOST_CHECK(preview.dump().find("base64") == std::string::npos);
+    BOOST_CHECK(preview.dump().find("private") == std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(tool_display_batches_bound_escaped_bodies_and_mark_omitted_entries) {
     std::vector<model_io::InvokeQuery> calls(100);
     std::vector<model_io::MessageItem> messages(100);

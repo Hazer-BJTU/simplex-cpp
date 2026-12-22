@@ -3,6 +3,14 @@ import { ToolFailure } from '../worker/tool-context.ts';
 
 const NORMALIZED_MAX = 1000;
 
+// Fixed declarations select delivery. Tool arguments cannot opt a session into image replies.
+export const directObserve = 'computer/observe-direct';
+export const directAct = 'computer/act-direct';
+
+export function isDirectDesktopRpc(route: string): boolean {
+    return route === 'declared/' + directObserve || route === 'declared/' + directAct;
+}
+
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Frame {
     id: string;

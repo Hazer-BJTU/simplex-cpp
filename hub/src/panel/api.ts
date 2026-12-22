@@ -79,7 +79,8 @@ import type { Logger } from '../log.ts';
 export { PANEL_VERSION };
 
 /** Largest on-disk artifact the snapshot viewer will read. */
-const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
+const SNAPSHOT_MAX_MIB = 8;
+const SNAPSHOT_MAX_BYTES = SNAPSHOT_MAX_MIB * 1024 * 1024;
 
 /** Maximum pending outbound frame bytes for one panel connection. */
 export const PANEL_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
@@ -637,10 +638,14 @@ export function createPanelApi({
         const statePath = join(directory, 'state.json');
         const readablePath = join(directory, 'readable.md');
         const result: SnapshotView = { session_id: session.id, backend: 'json', state: null, readable: null, files: {} };
-        if (existsSync(statePath) && statSync(statePath).size <= SNAPSHOT_MAX_BYTES) {
-            result.files.state = statePath;
+        if (existsSync(statePath)) {
             try {
-                result.state = JSON.parse(readFileSync(statePath, 'utf8'));
+                if (statSync(statePath).size > SNAPSHOT_MAX_BYTES) {
+                    result.state_error = `state.json exceeds the ${SNAPSHOT_MAX_MIB} MiB local snapshot limit. The file is still saved.`;
+                } else {
+                    result.files.state = statePath;
+                    result.state = JSON.parse(readFileSync(statePath, 'utf8'));
+                }
             } catch (error) {
                 result.state_error = error instanceof Error ? error.message : String(error);
             }

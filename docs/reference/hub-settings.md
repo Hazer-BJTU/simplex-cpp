@@ -114,31 +114,30 @@ to revoke access. The Hub persists grants across restarts in `hub.json`.
 Deleting a session also deletes its grant. Headless workers cannot use the
 desktop. Only host settings require a Hub restart.
 
-An empty directory selects `<dataDir>/cache/screenshots`. Relative paths
-resolve against the Hub startup file. On Windows use a relative directory
-or a fully qualified drive or UNC path. A current-drive path such as
-`/screens` or a drive-relative path such as `D:screens` is ambiguous.
-Use a dedicated directory, separate
-from worker storage. [Launch profiles](launch-profiles.md#screenshot-directory-for-computer-use)
-map the same files to a different path on the target. The Hub sends text
-references. When the driver calls `modality_assist`, that tool sends the
-selected PNGs to the configured vision provider in a separate request.
+### Screenshots
 
-`screenshots.maxEdge` limits the longer side of every PNG in pixels. Use a
-positive integer. The default of 1280 fits a 3840 × 2160 screen into
-1280 × 720. The helper preserves the aspect ratio to the nearest pixel
-and leaves smaller images at their captured size. It can shrink the image
-further to fit the 8 MiB per-file limit. For small text, request a
-[fresh crop](../deployment/computer-use.md#coordinates-and-detail) or
-raise the limit and restart the Hub.
+Both modes save a temporary PNG and return its path. Choose
+[how the model receives the screenshot](../deployment/computer-use.md)
+in the worker YAML. In direct mode, a copy also stays in conversation
+history after the cached PNG expires.
 
-Grant mouse and keyboard access separately. Only the latest unexpired
-frame can authorize one action or a crop. The input deadline starts at
-capture. File retention starts at publication and can outlast that window
-for before-and-after comparisons. Busy files count against capacity until
-the Hub can delete them. Cancel the run to release the
-desktop and clear its temporary images. Review sensitive actions and avoid
-typing credentials. Tool arguments and text results can remain in history.
+| Setting under `computerUse` | Default | What it controls |
+| --- | --- | --- |
+| `screenshots.directory` | `""` | An empty value uses `<dataDir>/cache/screenshots`. Relative paths start at the folder containing the Hub config file. |
+| `screenshots.maxEdge` | `1280` | Maximum length of the longer side in pixels. A 3840 × 2160 screen becomes 1280 × 720. Smaller images keep their size. |
+| `frameTtlSeconds` | `60` | Time from capture to use the latest screenshot for one action or crop. |
+| `screenshots.ttlSeconds` | `600` | How long a PNG can stay in the cache during a run. |
+| `screenshots.maxFrames` | `20` | Maximum number of cached screenshots. |
+| `screenshots.maxBytes` | `134217728` | Total cache size in bytes (128 MiB). Each PNG is limited to 8 MiB. |
+
+Use a private folder for each Hub, separate from worker storage. On Windows,
+use a relative path, a full drive path or a UNC path. For a remote worker,
+[map the shared folder](launch-profiles.md#screenshot-directory-for-computer-use)
+in the launch profile.
+
+The Hub removes the oldest images at capacity and clears the cache at
+the end of a run. Files in use still count toward the limits until cleanup
+succeeds. If small text is hard to read, ask for a [closer view](../deployment/computer-use.md#coordinates-and-detail).
 
 ## Resource limits
 

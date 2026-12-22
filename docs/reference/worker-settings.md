@@ -34,6 +34,7 @@ panel apply at the next run boundary.
 | `endpoint.auth` | Use `bearer` (default), `custom_header` or `none`. Supply `api_key` for authenticated requests. For a custom header, `header_name` defaults to `x-api-key`. |
 | `endpoint.user_agent`, `extra_headers` | Override the plugin's User-Agent or add string-valued HTTP headers. Extra headers are applied last and can replace authentication headers. |
 | `endpoint.extras`, `endpoint.auth.extras` | Optional endpoint metadata, separate from the request body. |
+| `endpoint.extras.multimodal_tool_results` | Defaults to `false`. Set to `true` only for endpoints that accept images on Chat Completions tool messages. Required on the driver for [direct desktop screenshots](../deployment/computer-use.md#direct-tool-return). |
 | `config` | Model generation fields. The worker supplies the conversation and tool declarations. Each provider guide describes its transformations and supported controls. |
 | `retry` | `max_attempts` defaults to 3 retries after the first request. Use 0 for a single attempt. Backoff starts at `initial_backoff_ms` (500) and is capped by `max_backoff_ms` (120000). |
 
@@ -179,12 +180,17 @@ Windows scripts still require confirmation. PowerShell 7 supports `&&` and
 
 ### Declare a Hub tool at startup
 
-In the Hub's **Configurations** editor, add `- schema_file: computer-use.yaml`
-under `hub_remote_call.tools` to insert `computer_observe` and `computer_act`
-at that position. Keep any builtins or inline declarations you need. Desktop
-permissions and the vision model are configured separately. See the
-[complete computer use profile](../deployment/computer-use.md#save-the-worker-yaml)
-and [first-run catalogue check](../deployment/computer-use.md#verify-the-first-run).
+In **Configurations**, add one of these entries under `hub_remote_call.tools`
+in the worker YAML. Both provide `computer_observe` and `computer_act`.
+
+- [Reference mode](../deployment/computer-use.md#reference-mode) uses
+  `- schema_file: computer-use.yaml` with `modality_assist`.
+- [Direct tool return](../deployment/computer-use.md#direct-tool-return) uses
+  `- schema_file: computer-use-direct.yaml`. Set
+  `endpoint.extras.multimodal_tool_results: true` on the main model's provider.
+
+Keep any other tools you need. [Grant desktop access](../deployment/computer-use.md#grant-observation-in-the-panel)
+when you create the session.
 
 The Hub checks references when saving a profile and expands them when
 creating the session snapshot. Changes to the profile or installed files

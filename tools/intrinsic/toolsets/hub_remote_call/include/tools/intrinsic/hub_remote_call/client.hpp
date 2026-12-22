@@ -11,6 +11,15 @@
 
 namespace tools::intrinsic {
 
+namespace hub_remote_call {
+inline constexpr std::string_view direct_observe = "declared/computer/observe-direct";
+inline constexpr std::string_view direct_act = "declared/computer/act-direct";
+
+inline constexpr bool direct_desktop(std::string_view route) noexcept {
+    return route == direct_observe || route == direct_act;
+}
+} // namespace hub_remote_call
+
 /** Trusted identity snapshot, copied at invocation time by the application. */
 struct HubRemoteCallRunContext {
     std::string worker_id;

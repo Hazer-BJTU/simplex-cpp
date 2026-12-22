@@ -27,9 +27,7 @@ ConPTY functions. [Microsoft runtime download](https://learn.microsoft.com/en-us
 ## Install the Hub and worker
 
 For [computer use](../deployment/computer-use.md#check-both-installations),
-check both builds before installing. The published v1.4.2 worker can start
-without registering the desktop declarations. The guide includes source
-build instructions and a first-run catalogue check.
+check that both the Hub and worker support your chosen screenshot mode.
 
 ### Linux
 

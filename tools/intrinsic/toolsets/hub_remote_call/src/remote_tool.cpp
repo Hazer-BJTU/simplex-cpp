@@ -64,7 +64,7 @@ std::string rejection(const Json& error, std::string_view route)
     const auto& code = error.at("code").get_ref<const std::string&>();
     if (code == "not_implemented") return "Hub does not support this capability (not_implemented)";
     if (code == "delivery_unknown") {
-        if (route == "declared/computer/act") {
+        if (route == "declared/computer/act" || route == direct_act) {
             return "Desktop input may already have occurred (delivery_unknown). "
                 "Observe the desktop again before any further action. Do not retry automatically.";
         }

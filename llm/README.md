@@ -462,6 +462,13 @@ The adapter intentionally covers the ReAct core:
   `finish_reason`, usage accounting, API error chunks, and the `[DONE]`
   sentinel.
 
+Tool results default to strings. Set `endpoint.extras.multimodal_tool_results`
+to the boolean `true` on an endpoint that accepts image parts in tool messages.
+The adapter keeps text-only results as strings and maps mixed results to an
+ordered array of `text` and `image_url` parts under the original `tool_call_id`.
+The same encoding and modality checks apply as for user input. The flag stays
+in endpoint metadata. Assistant content and reasoning remain text-only.
+
 One model exchange produces one `MessageItem`, so the interpreter owns
 `stream: true`, `n: 1`, and `stream_options.include_usage: true` (the
 empty-choices usage trailer is what the reader's cost accounting consumes;
