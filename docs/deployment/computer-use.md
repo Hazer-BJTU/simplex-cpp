@@ -235,6 +235,10 @@ Once tool images exceed 16 MiB in this example, the worker keeps all images
 from the latest tool result that contains images. It replaces older images
 with text in the saved conversation. [How image trimming works](../reference/worker-settings.md#multimodal-trimming)
 
+Enable trimming before the first launch of a [managed session](../hub/configurations.md#session-lifecycle).
+Once the session is bound, restarting it reuses its original configuration.
+Create a new session to use the updated profile.
+
 ## Grant observation in the panel
 
 1. In **Configurations**, validate the launch and worker profiles.

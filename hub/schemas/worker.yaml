@@ -182,6 +182,11 @@ worker:
   # not replay reasoning may receive an empty assistant message; disable if
   # incompatible. Compact always disables this and rejects empty summaries.
   empty_advance: true
+  # Optional. Above 16 MiB of tool images, keep the latest image-bearing
+  # tool message and replace older images with text in saved history.
+  # multimodal_trimming:
+  #   max_bytes: 16777216
+  #   min_keep_messages: 1
   # Opt-in: latest prompt + generated tokens strictly above this value triggers
   # compaction after tool settlement; exchange exhaustion also triggers it.
   # Final tool-free answers always complete normally. Zero disables automation.
