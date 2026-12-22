@@ -48,7 +48,9 @@ test('desktop grants follow the session across restart, edits and deletion witho
     const { api, dataDir, store, restart } = await fixture(t);
     const list = await api('/api/configurations');
     assert.deepEqual(list.computerUse, { authorization: 'session', mouse: true, keyboard: false });
-    assert.match((await api(check, 'POST', spec)).warning, /modality_assist_model/);
+    const profile = await api(check, 'POST', spec);
+    assert.equal(profile.deliveryMode, 'reference');
+    assert.match(profile.warning, /modality_assist_model/);
     assert.match((await api(check, 'POST', { ...spec, workerConfig: 'default' })).observationBlocked, /computer_observe/);
     assert.match((await api(check, 'POST', { ...spec, launchConfig: 'docker' })).observationBlocked, /screenshotDirectory/);
     const created = await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 201);
@@ -164,10 +166,10 @@ test('direct desktop tools require driver opt-in, work without an assistant and 
     }
     endpoint.extras.multimodal_tool_results = true;
     save();
-    assert.deepEqual(await api(check, 'POST', spec), {});
+    assert.deepEqual(await api(check, 'POST', spec), { deliveryMode: 'direct' });
     const { session } = await api(sessions, 'POST', { session: 'desk', spec, computerUse: mouse }, 201);
     assert.deepEqual(session.computer_use.access, mouse);
-    assert.deepEqual(await api(check, 'POST', { session: 'desk' }), {});
+    assert.deepEqual(await api(check, 'POST', { session: 'desk' }), { deliveryMode: 'direct' });
 
     const bundled = name => parse(readFileSync(new URL('../schemas/' + name + '.yaml', import.meta.url), 'utf8'));
     const reference = bundled('computer-use'), direct = bundled('computer-use-direct');

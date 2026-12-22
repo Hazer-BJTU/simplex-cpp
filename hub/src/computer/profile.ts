@@ -34,16 +34,18 @@ function inspect(yaml: string, mapped: boolean): ComputerUseCheck {
     if (!enabled('hub_remote_call') || !remote?.endpoint || !observations.length) {
         return { observationBlocked: 'Choose a worker profile with hub_remote_call and computer_observe (computer-use.yaml).' };
     }
+    const direct = observations.some(tool => tool.route === directObserve);
+    const check: ComputerUseCheck = { deliveryMode: direct ? 'direct' : 'reference' };
     if (!mapped) {
-        return { observationBlocked: 'Set computerUse.screenshotDirectory in the launch profile and share the screenshot folder.' };
+        check.observationBlocked = 'Set computerUse.screenshotDirectory in the launch profile and share the screenshot folder.';
+        return check;
     }
     const actions = declarations.filter(tool => tool.route === 'computer/act' || tool.route === directAct);
-    const direct = observations.some(tool => tool.route === directObserve);
     if ((direct || actions.some(tool => tool.route === directAct))
         && worker.providers?.[worker.driver_model]?.endpoint?.extras?.multimodal_tool_results !== true) {
-        return { observationBlocked: 'Direct screenshots require endpoint.extras.multimodal_tool_results: true on the driver model.' };
+        check.observationBlocked = 'Direct screenshots require endpoint.extras.multimodal_tool_results: true on the driver model.';
+        return check;
     }
-    const check: ComputerUseCheck = {};
     if (!actions.length) {
         check.inputBlocked = 'Add computer_act to the worker profile to use input devices.';
     } else if (observations.some(tool => (tool.route === directObserve) !== direct)

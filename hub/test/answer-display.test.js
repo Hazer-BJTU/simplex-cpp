@@ -14,6 +14,19 @@ function structuredArguments() {
     return { nodes: Array.from({ length: 64 }, (_, index) => ({ first: index, second: index })) };
 }
 
+it('removes older worker attachments from tool and pending result previews without mutating metadata', () => {
+    const attachments = [{ type: 'external_ref', modality: 'image', raw: 'data:image/png;base64,YWJj' }];
+    const output = { type: 'text', modality: 'text', raw: 'frame',
+        extras: { 'simplex.additional_content': attachments, label: 'keep' } };
+    const [result] = normalizeDisplay('tool_results', [{ output, invoke_return: { output }, content: [output] }]);
+    const status = normalizeDisplay('status', { loop: { pending_results: [{ output }] } });
+    for (const part of [result.output, result.invoke_return.output, result.content[0], status.loop.pending_results[0].output]) {
+        assert.deepEqual(part.extras, { label: 'keep' });
+        assert.equal(part.raw, 'frame');
+    }
+    assert.equal(output.extras['simplex.additional_content'], attachments);
+});
+
 it('preserves tool identity, independent batch entries and protected result annotations', () => {
     const calls = Array.from({ length: 3 }, (_, index) => ({
         arguments: structuredArguments(), extras: { metadata: structuredArguments() },

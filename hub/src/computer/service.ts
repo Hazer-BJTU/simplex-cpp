@@ -77,9 +77,15 @@ export class ComputerService {
         // A replacement connection, run completion and operator cancellation all revoke this signal.
         const run = caller.runSignal();
         const signal = AbortSignal.any([run, context.signal, this.lifetime.signal]);
+        const direct = isDirectDesktopRpc(context.route);
         const validate = () => {
             context.validate();
             if (signal.aborted) throw new ToolFailure('aborted', 'desktop access revoked');
+            const caps = caller.workerCapabilities;
+            if (direct && (caps?.workerId !== request.worker_id || !caps.names.includes('direct-tool-images'))) {
+                throw new ToolFailure('upgrade_worker_for_direct_screenshots',
+                    'Upgrade the worker for direct screenshots or use computer-use.yaml for reference mode.');
+            }
         };
         validate();
         if (this.pending || (this.lease && this.lease.run !== run)) {
@@ -88,7 +94,6 @@ export class ComputerService {
         // The worker fills in "normalized" before confirmation for the bundled tools.
         // Older snapshots omit the field and use PNG pixels.
         const { coordinate_space: coordinateSpace = 'pixels', ...args } = request.arguments;
-        const direct = isDirectDesktopRpc(context.route);
         if (coordinateSpace !== 'pixels' && coordinateSpace !== 'normalized') {
             throw new ToolFailure('invalid_arguments', 'unknown coordinate space');
         }

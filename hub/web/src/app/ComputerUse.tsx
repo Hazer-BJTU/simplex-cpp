@@ -52,15 +52,27 @@ function Option({ label, checked, disabled, change }: {
     );
 }
 
-export function ComputerUseOptions({ value, onChange, policy, check, disabled, readOnly = false, editing = false }: {
+function screenshotNotice(mode: ComputerUseCheck['deliveryMode']): string {
+    if (mode === 'reference') {
+        return 'A vision provider may receive desktop screenshots and send a description to the main model.';
+    }
+    // Revocation remains available while the saved configuration is loading or unreadable.
+    const recipient = mode === 'direct'
+        ? 'The main model receives desktop screenshots.'
+        : 'A model provider may receive desktop screenshots.';
+    return recipient + ' Revoking access stops new screenshots and input. Later requests may still include saved images.';
+}
+
+export function ComputerUseOptions({ value, onChange, policy, check, disabled, readOnly = false, initialAccess }: {
     value: ComputerUseGrant; onChange: (value: ComputerUseGrant) => void;
-    policy: ComputerUsePolicy; check: ComputerUseCheck | undefined; disabled: boolean; readOnly?: boolean; editing?: boolean;
+    policy: ComputerUsePolicy; check: ComputerUseCheck | undefined; disabled: boolean; readOnly?: boolean;
+    initialAccess?: ComputerUseGrant;
 }) {
     const devices = (['mouse', 'keyboard'] as const).filter(name => !policy[name]);
     const blocked = !check || !!check.observationBlocked;
     return (
         <fieldset className="min-w-0">
-            <legend className={editing ? 'sr-only' : 'flex items-center gap-2 text-sm font-medium text-ink'}>
+            <legend className={initialAccess ? 'sr-only' : 'flex items-center gap-2 text-sm font-medium text-ink'}>
                 <Glyph name="desktop" size="sm" /> Computer Use
             </legend>
             <Option label="Allow desktop observation" checked={value.observe}
@@ -84,7 +96,9 @@ export function ComputerUseOptions({ value, onChange, policy, check, disabled, r
                         {value.observe && check.inputBlocked && <p>{check.inputBlocked}</p>}
                         {value.observe && devices.length > 0 && <p>The Hub disables {devices.join(' and ')} input.</p>}
                     </>)}
-                {value.observe && <p className="text-warn">Screenshots of the Hub desktop may be sent to the vision provider.</p>}
+                {(value.observe || initialAccess?.observe) && (
+                    <p className="text-warn">{screenshotNotice(check?.deliveryMode)}</p>
+                )}
             </div>
         </fieldset>
     );
@@ -101,7 +115,7 @@ export function ComputerUseDialog({ session, status, busy, onClose }: {
     const managed = status.policy.authorization === 'allowlist';
     const stale = revision !== status.revision;
     const readOnly = managed || busy || stale;
-    const check = useComputerCheck(readOnly ? null : session);
+    const check = useComputerCheck(session);
     const unchanged = value.observe === status.access.observe && value.mouse === status.access.mouse
         && value.keyboard === status.access.keyboard;
     const blocked = value.observe && (!check || check.observationBlocked || (check.inputBlocked && (value.mouse || value.keyboard)));
@@ -126,7 +140,7 @@ export function ComputerUseDialog({ session, status, busy, onClose }: {
                     {!readOnly && <Button size="md" variant="primary" disabled={saving || unchanged || !!blocked}
                         onClick={() => void save()}>{saving ? 'Saving…' : 'Save changes'}</Button>}
                 </>}>
-                <ComputerUseOptions editing value={readOnly ? status.access : value} onChange={setValue}
+                <ComputerUseOptions initialAccess={status.access} value={readOnly ? status.access : value} onChange={setValue}
                     policy={status.policy} check={check} disabled={readOnly || saving} readOnly={readOnly} />
                 {readOnly && <p className="mt-3 border-t border-line pt-3 text-xs text-ink-muted">
                     {managed ? 'The Hub administrator manages access through the session allowlist.'

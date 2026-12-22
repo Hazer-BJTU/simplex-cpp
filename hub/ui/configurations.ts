@@ -37,6 +37,7 @@ export interface ConfigSelection {
 
 /** Static profile checks only. The Hub does not capture a frame or contact providers. */
 export interface ComputerUseCheck {
+    deliveryMode?: 'reference' | 'direct';
     observationBlocked?: string;
     inputBlocked?: string;
     warning?: string;

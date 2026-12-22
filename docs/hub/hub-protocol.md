@@ -24,6 +24,10 @@ Session descriptions expose the effective `spec.autoCompactThreshold` and
 method/path pairs and status-specific request and reply types are available in
 [the REST contract](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/hub/ui/rest.ts).
 
+For legacy local storage, `GET /api/sessions/:id/snapshot` skips a `state.json`
+larger than 8 MiB. The response has `state: null` and a `state_error` explaining
+the limit. The Hub can still return a smaller `readable.md` in `readable`.
+
 Capture `session.lifecycle_id` from the displayed session when opening a
 force-kill confirmation. Send `{"lifecycle_id":"<captured ID>"}` to
 `POST /api/sessions/:id/force-kill`. A missing or malformed ID returns 400.
@@ -50,7 +54,9 @@ Disabled Hubs, older versions and headless sessions omit this status.
 - Send a launch and worker selection or `{"session":"desk"}` to
   `POST /api/configurations/computer-use` to check the library pair or
   saved session snapshot. Once bound, the allocation record supplies
-  the worker configuration and target. Optional `observationBlocked`, `inputBlocked`
+  the worker configuration and target. When the observation tool is available,
+  `deliveryMode` is `reference` for a PNG path or `direct` for a screenshot
+  sent to the main model with the path. Optional `observationBlocked`, `inputBlocked`
   and `warning` strings describe missing requirements. Checks inspect
   configuration only. The Hub repeats them when granting access.
 - `POST /api/sessions` and WebSocket `create_session` accept a top-level

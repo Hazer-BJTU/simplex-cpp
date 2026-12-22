@@ -8,7 +8,7 @@ one run at a time.
 | --- | --- |
 | Worker protocol identifier | `simplex-worker` |
 | Manifest format | `simplex.worker-protocol/1` |
-| Structural SHA-256, first 12 digits | `3e4ab854c6fa` |
+| Structural SHA-256, first 12 digits | `1365bda7c4f9` |
 
 Run `simplex protocol` for the installed worker's complete manifest and
 `simplex protocol --hash` for its full fingerprint. The format version describes
@@ -88,7 +88,10 @@ explicit encoding and modality. Its optional `extras["simplex.additional_content
 contains ordered, explicitly typed parts after the primary output. Replies
 are limited to 256 KiB including the envelope. The two direct desktop routes
 (`declared/computer/observe-direct` and `declared/computer/act-direct`) allow
-12 MiB per reply for the Base64-encoded PNG. An unregistered route returns `rejected`
+12 MiB per reply for the Base64-encoded PNG. Before capture or input, the Hub
+checks that the current worker connection advertised `direct-tool-images` in
+`ready` or `status`. Older workers can still use the reference routes.
+An unregistered route returns `rejected`
 with code `not_implemented` and the same identifiers and route.
 There is no startup handshake or runtime discovery.
 [Bundled remote tools](https://github.com/Hazer-BJTU/simplex-cpp/tree/main/tools/intrinsic/toolsets/hub_remote_call)

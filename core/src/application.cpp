@@ -655,7 +655,8 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         value.capabilities = {"session-history",
                              "context-compact",
                              "auto-compact",
-                             "answer-pages"};
+                             "answer-pages",
+                             "direct-tool-images"};
         if (state.loop) value.loop = loop_progress(*state.loop);
         return value;
     }

@@ -78,6 +78,52 @@ it('denies disabled desktop RPCs through the live authenticated transport', asyn
     assert.equal(existsSync(screenshotRoot(config)), false);
 });
 
+it('requires direct image support on the current connection and keeps reference tools usable', async t => {
+    const { hub, config } = await startTestHub({ computerUse: policy });
+    const { captures, events } = installNativeFixture(t, config.dataDir, 4, 4, '');
+    const session = hub.registry.create('one', {});
+    const endpoints = hub.supervisor.endpointsFor(session.id, session.token);
+    let worker = await connectWorker(endpoints.events);
+    t.after(async () => {
+        await worker.close();
+        await hub.stop();
+        rmSync(config.dataDir, { recursive: true, force: true });
+    });
+    worker.send(workerEvent({ session: session.id, event: 'ready', data: { capabilities: ['direct-tool-images'] } }));
+    await until(() => session.workerCapabilities?.names.includes('direct-tool-images'));
+    await worker.close();
+    await until(() => !session.connected);
+    worker = await connectWorker(endpoints.events);
+    worker.send(workerEvent({ session: session.id, sequence: 2, runId: 'r1', event: 'input_admitted' }));
+    await until(() => session.activeRunId === 'r1');
+    const call = async (op, args = {}) => {
+        const url = new URL(endpoints.tools);
+        url.pathname += '/declared/computer/' + op;
+        const peer = await connectWorker(url.href);
+        peer.send({ type: 'tool_request', data: { worker_id: 'worker-1', run_id: 'r1', session_id: session.id,
+            request_id: op, arguments: args } });
+        const { data } = await peer.waitFor(m => m.type === 'tool_response', { timeout: 5000 });
+        await peer.waitForClose();
+        return data;
+    };
+    const unsupported = 'upgrade_worker_for_direct_screenshots';
+    assert.equal((await call('observe-direct')).error?.code, unsupported);
+    const capabilities = ['session-history', 'context-compact', 'auto-compact', 'answer-pages'];
+    worker.send(workerEvent({ session: session.id, sequence: 3, runId: 'r1', data: { active: true, capabilities } }));
+    await until(() => session.workerCapabilities?.names.includes('answer-pages'));
+    for (const op of ['observe-direct', 'act-direct']) {
+        const reply = await call(op);
+        assert.equal(reply.error?.code, unsupported);
+        assert.match(reply.error.message, /upgrade.*computer-use\.yaml/i);
+    }
+    assert.equal(existsSync(captures), false);
+    assert.equal(existsSync(events), false);
+    const observed = await call('observe');
+    const frame_id = observed.result.records[0].fields.find(f => f.name === 'frame_id').value;
+    assert.equal((await call('act', { frame_id, action: 'move', x: 1, y: 2 })).status, 'succeeded');
+    assert.equal(readFileSync(events, 'utf8'), '1,2');
+});
+
 it('only direct desktop replies can exceed 256 KiB and the assembled reply stays bounded', async t => {
     const { hub, config } = await startTestHub({ computerUse: policy });
     const session = hub.registry.create('one', {});
@@ -114,10 +160,11 @@ it('direct frames keep their cache and delivery mode, including after a failed f
         return { bounds: desktop, width: 400, height: 300, sampledAt: Date.now(), layout: 'test', png: Buffer.from('png') };
     });
     const run = new AbortController();
-    const caller = { id: 'one', kind: 'ordinary', runSignal: () => run.signal };
+    const caller = { id: 'one', kind: 'ordinary', runSignal: () => run.signal,
+        workerCapabilities: { workerId: 'worker-1', names: ['direct-tool-images'] } };
     const call = (route, args) => service.execute({
         caller, route: 'declared/computer/' + route, signal: run.signal, validate() {},
-        request: { arguments: { coordinate_space: 'normalized', ...args } },
+        request: { worker_id: 'worker-1', arguments: { coordinate_space: 'normalized', ...args } },
     }, route.startsWith('act'));
     const { content } = await call('observe-direct', {});
     const file = /\[\[path\]\]: (.+)/.exec(content.raw)[1];
@@ -126,6 +173,9 @@ it('direct frames keep their cache and delivery mode, including after a failed f
         raw: 'data:image/png;base64,' + readFileSync(file).toString('base64') }]);
     assert.doesNotMatch(content.raw, /modality_assist/);
     const args = { frame_id, action: 'move', x: 500, y: 500 };
+    caller.workerCapabilities.workerId = 'another-worker';
+    await assert.rejects(call('act-direct', args), { code: 'upgrade_worker_for_direct_screenshots' });
+    caller.workerCapabilities.workerId = 'worker-1';
     await assert.rejects(call('act', args), { code: 'invalid_arguments' });
     await assert.rejects(call('observe', { frame_id, region: { left: 0, top: 0, width: 2, height: 2 } }),
         { code: 'invalid_arguments' });

@@ -255,22 +255,35 @@ if your Hub uses a different address or requires authentication.
 - Reference mode — `node check-desktop.mjs desktop`
 - Direct return — `node check-desktop.mjs desktop direct`
 
-Every listed tool should report `present`, even in view-only mode.
+Every listed tool should report `present`, even in view-only mode. For direct
+return, keep the worker connected so the script can check image support.
+If a local `state.json` exceeds 8 MiB, the Hub skips the preview. The file
+is still saved, but this check cannot list its tools.
 
 ```js
 const base = process.env.HUB_URL || 'http://127.0.0.1:8800';
 const session = process.argv[2] || 'desktop';
 const token = process.env.HUB_PANEL_TOKEN;
-const url = new URL('/api/sessions/' + encodeURIComponent(session) + '/snapshot', base);
-const response = await fetch(url, {
-  headers: token ? { Authorization: 'Bearer ' + token } : {},
-  redirect: 'error'
-});
-if (!response.ok) throw new Error('Snapshot HTTP ' + response.status);
-const { state } = await response.json();
+async function get(suffix) {
+  const url = new URL('/api/sessions/' + encodeURIComponent(session) + suffix, base);
+  const response = await fetch(url, {
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+    redirect: 'error'
+  });
+  if (!response.ok) throw new Error('Hub HTTP ' + response.status);
+  return response.json();
+}
+const { state, state_error } = await get('/snapshot');
+if (state_error) throw new Error(state_error);
 if (!Array.isArray(state?.tools)) throw new Error('Complete a turn and check persistence');
 const required = ['computer_observe', 'computer_act'];
-if (process.argv[3] !== 'direct') required.push('modality_assist');
+if (process.argv[3] === 'direct') {
+  const { session: current } = await get('');
+  if (!current.connected) throw new Error('Connect the worker and try again');
+  if (!current.worker_capabilities?.includes('direct-tool-images')) {
+    throw new Error('Upgrade the worker for direct screenshots or use reference mode');
+  }
+} else required.push('modality_assist');
 for (const name of required) {
   const present = state.tools.some(tool => tool.name === name);
   console.log(name, present ? 'present' : 'missing');
@@ -290,7 +303,9 @@ change permissions, choose **Save changes** and restart the worker.
 - **Keyboard input** — Focus an empty editor and ask the agent to type a short
   test word. Check the target and text before approving. Never enter credentials.
 - **Revoke access** — Cancel any active run, then clear **Allow desktop
-  observation** to remove access to the screen, mouse and keyboard.
+  observation**. This stops new screenshots and desktop input. In direct
+  mode, saved screenshots stay in the conversation and may still be sent
+  to the main model in later requests.
 
 Grants survive Hub restarts. Deleting a session removes its grants.
 Headless subagents never inherit them. A disabled device is unavailable

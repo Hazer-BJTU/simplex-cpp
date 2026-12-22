@@ -19,6 +19,14 @@ export function utf8Prefix(text: string, maximum: number): string {
     return encoded.subarray(0, end).toString('utf8');
 }
 
+/** Older workers can echo attachments on both tool outputs and pending results in status. */
+function contentMetadata(value: unknown): unknown {
+    const extras = object(value);
+    if (!extras || !Object.hasOwn(extras, 'simplex.additional_content')) return value;
+    const { 'simplex.additional_content': _attachments, ...metadata } = extras;
+    return metadata;
+}
+
 /** Bounded diagnostic traversal. Keep field types, mark omission on the containing object. */
 export function diagnosticPreview(value: unknown, depth = 0, budget = { nodes: 128 }): unknown {
     if (budget.nodes-- <= 0 || depth > 12) return { display_omitted: true };
@@ -30,7 +38,8 @@ export function diagnosticPreview(value: unknown, depth = 0, budget = { nodes: 1
     let shortened = false;
     for (const [key, item] of Object.entries(source)) {
         if (Object.keys(result).length >= 64 || budget.nodes <= 0 || key.length > 128) { shortened = true; break; }
-        result[key] = diagnosticPreview(item, depth + 1, budget);
+        const visible = key === 'extras' && typeof source.modality === 'string' ? contentMetadata(item) : item;
+        result[key] = diagnosticPreview(visible, depth + 1, budget);
         if (typeof item === 'string' && result[key] !== item) {
             shortened = true;
             if (key === 'raw') { result.truncated = true; result.bytes = Buffer.byteLength(item); }
@@ -135,7 +144,7 @@ function toolContent(value: unknown, textBudget: number): unknown {
             result.bytes = typeof source.bytes === 'number' ? source.bytes : Buffer.byteLength(source.raw);
         }
     }
-    if (source.extras !== undefined) result.extras = boundedDiagnostic(source.extras, 512);
+    if (source.extras !== undefined) result.extras = boundedDiagnostic(contentMetadata(source.extras), 512);
     return result;
 }
 

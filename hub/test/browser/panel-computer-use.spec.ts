@@ -7,8 +7,9 @@ import { createHub } from '../../src/hub.ts';
 import { createLogger } from '../../src/log.ts';
 import { ConfigurationStore, workerDocument } from '../../src/configurations/store.ts';
 
-for (const screen of [{ width: 1280, height: 800, color: 'light' }, { width: 360, height: 640, color: 'dark' }] as const) {
-    test(`session desktop permissions follow profile selection and explicit edits at ${screen.width}px`, async ({ page }, info) => {
+const screens = [{ width: 1280, height: 800, color: 'light' }, { width: 360, height: 640, color: 'dark' }] as const;
+for (const mode of ['reference', 'direct']) for (const screen of screens) {
+    test(`${mode} desktop permissions follow profile selection and explicit edits at ${screen.width}px`, async ({ page }, info) => {
         const config = defaultConfig();
         config.dataDir = await mkdtemp(join(tmpdir(), 'simplex-desktop-panel-'));
         config.listen.port = config.toolRequests.port = 0;
@@ -21,8 +22,12 @@ for (const screen of [{ width: 1280, height: 800, color: 'light' }, { width: 360
             const { url } = await hub.start();
             const store = new ConfigurationStore(config);
             const doc = workerDocument(store.read('worker', 'default').text);
-            doc.set('modality_assist_model', doc.get('driver_model'));
-            doc.set('hub_remote_call', { endpoint: '{{hub.tools_endpoint}}', tools: [{ schema_file: 'computer-use.yaml' }] });
+            const direct = mode === 'direct';
+            if (direct) {
+                doc.setIn(['providers', doc.get('driver_model'), 'endpoint', 'extras', 'multimodal_tool_results'], true);
+            } else doc.set('modality_assist_model', doc.get('driver_model'));
+            const schema_file = direct ? 'computer-use-direct.yaml' : 'computer-use.yaml';
+            doc.set('hub_remote_call', { endpoint: '{{hub.tools_endpoint}}', tools: [{ schema_file }] });
             store.save('worker', 'desktop', doc.toString(), null);
             await page.setViewportSize({ width: screen.width, height: screen.height });
             await page.emulateMedia({ colorScheme: screen.color });
@@ -54,7 +59,12 @@ for (const screen of [{ width: 1280, height: 800, color: 'light' }, { width: 360
             await observe.check();
             await expect(mouse).not.toBeChecked();
             await expect(keyboard).not.toBeChecked();
-            await expect(dialog).toContainText('vision provider');
+            const recipient = direct ? 'main model receives' : 'vision provider';
+            await expect(dialog).toContainText(recipient);
+            if (direct) {
+                await expect(dialog).not.toContainText('vision provider');
+                await expect(dialog.getByText(/Later requests may still include saved images/)).toBeInViewport({ ratio: 1 });
+            }
             expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
             await expect(dialog.getByRole('button', { name: 'Create session' })).toBeInViewport({ ratio: 1 });
             await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
@@ -71,12 +81,18 @@ for (const screen of [{ width: 1280, height: 800, color: 'light' }, { width: 360
                 await expect(page.getByRole('dialog', { name: 'Computer Use' })).toBeVisible();
             };
             await edit();
+            await expect(dialog).toContainText(recipient);
             await page.screenshot({ path: info.outputPath('edit.png'), animations: 'disabled' });
             await mouse.uncheck();
             await dialog.getByRole('button', { name: 'Save changes' }).click();
             await expect(header).toContainText('View only');
             await edit();
             await observe.uncheck();
+            if (direct) {
+                await expect(dialog).toContainText(recipient);
+                await expect(dialog).toContainText('Revoking access stops new screenshots and input');
+                await expect(dialog).toContainText('Later requests may still include saved images');
+            }
             await dialog.getByRole('button', { name: 'Save changes' }).click();
             await expect(header).not.toContainText('View only');
             expect(hub.registry.require('desktop').computerUse).toBeUndefined();

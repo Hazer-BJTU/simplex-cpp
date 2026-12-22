@@ -15,7 +15,7 @@ import { readManagedSession } from '../../src/launch/managed-sessions.ts';
 import { renderSessionConfig, sessionDir, workerConfigPath } from '../../src/launch/config-render.ts';
 import { api, startE2eHub, e2eSkip, WORKER_BIN } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
-import { fakeDesktop } from '../helpers/desktop.js';
+import { checkDesktop, fakeDesktop } from '../helpers/desktop.js';
 
 function installTestScreen(t, root, large = false) {
     let png = readFileSync(new URL('../../../utils/fileio/test/fixtures/pixel.png', import.meta.url));
@@ -157,7 +157,7 @@ it('refuses standalone direct desktop tools before starting a driver without ima
         });
     });
 
-it('returns cached images on the driver tool messages and replays them from SQLite without a vision exchange',
+it('returns cached images directly and replays them from SQLite after revocation and restart',
     { skip: e2eSkip, timeout: 60000 }, async t => {
         const ctx = await startE2eHub({ computerUse: { enabled: true, authorization: 'session',
             permissions: { mouse: true } } });
@@ -210,7 +210,8 @@ it('returns cached images on the driver tool messages and replays them from SQLi
         const start = async () => {
             const started = await ctx.hub.supervisor.start(session);
             assert.equal(started.ok, true, started.error);
-            await until(() => session.connected && session.identity.state === 'live', { timeout: 15000 });
+            await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+            assert.ok(session.workerCapabilities.names.includes('direct-tool-images'));
         };
         await start();
         panel.send({ type: 'subscribe', session: session.id });
@@ -248,6 +249,8 @@ it('returns cached images on the driver tool messages and replays them from SQLi
         assert.match(requests[3].messages.at(-1).content[0].text, /\[\[input_dispatched\]\]: true/);
         const saved = await api(ctx.base, '/api/sessions/direct/snapshot');
         assert.equal(saved.body.backend, 'sqlite');
+        const { stdout } = await checkDesktop(ctx, session, 'direct');
+        assert.deepEqual(stdout.trim().split(/\r?\n/), ['computer_observe present', 'computer_act present']);
         const records = saved.body.state.turns[0].agent_loop_step.flatMap(step => step.invoke_returns ?? []);
         assert.equal(records.length, 3);
         for (const record of records) {
@@ -257,6 +260,16 @@ it('returns cached images on the driver tool messages and replays them from SQLi
         }
         assert.equal((await ctx.hub.supervisor.stop(session)).ok, true);
         await until(() => !session.connected && !session.process?.describe().process_group_cleanup_pending);
+        const check = await api(ctx.base, '/api/configurations/computer-use', {
+            method: 'POST', body: { session: session.id },
+        });
+        assert.deepEqual(check.body, { deliveryMode: 'direct' });
+        const off = { observe: false, mouse: false, keyboard: false };
+        const revoked = await api(ctx.base, '/api/sessions/direct/computer-use', { method: 'PUT', body: {
+            revision: created.body.session.computer_use.revision, computerUse: off,
+        } });
+        assert.equal(revoked.status, 200, revoked.body.message);
+        assert.deepEqual(revoked.body.session.computer_use.access, off);
         await start();
         run('again');
         const { envelope } = await panel.waitFor(m => m.envelope?.event === 'run_finished' && m.envelope.request_id === 'again',
@@ -388,10 +401,7 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         const names = driver[0].tools.map(tool => tool.function.name);
         for (const name of ['computer_observe', 'computer_act', 'modality_assist']) assert.ok(names.includes(name));
         assert.doesNotMatch(JSON.stringify(driver[0].tools), /schema_file|computer-use\.yaml/);
-        const script = join(root, 'check-desktop.mjs');
-        writeFileSync(script, block('js'));
-        const { stdout } = await promisify(execFile)(process.execPath, [script, session.id],
-            { env: { ...process.env, HUB_URL: ctx.base }, timeout: 10000 });
+        const { stdout } = await checkDesktop(ctx, session);
         assert.deepEqual(stdout.trim().split(/\r?\n/),
             ['computer_observe present', 'computer_act present', 'modality_assist present']);
         const observed = run('observe');
@@ -420,7 +430,7 @@ it('runs the documented observation-only setup and catalogue check on a managed 
             method: 'POST', body: { session: session.id },
         });
         assert.equal(checked.status, 200);
-        assert.deepEqual(checked.body, {});
+        assert.deepEqual(checked.body, { deliveryMode: 'reference' });
         const edited = await api(ctx.base, url, { method: 'PUT', body: grant });
         assert.equal(edited.status, 200, edited.body.message);
         assert.deepEqual(edited.body.session.computer_use.access, grant.computerUse);
