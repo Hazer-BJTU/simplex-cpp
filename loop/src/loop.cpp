@@ -1,6 +1,7 @@
 #include "loop/loop.hpp"
 #include "loop/events.hpp"
 #include "dataclass/tool_content.hpp"
+#include "llm/compat/responses/tool_replay.hpp"
 #include "llm/models.hpp"
 #include "tools/registry.hpp"
 #include "eventbus/event_bus.hpp"
@@ -264,10 +265,11 @@ void trim_tool_images(State& draft, const MultimodalTrimming& limits) {
     }
     if (bytes <= limits.max_bytes || messages.size() <= limits.min_keep_messages) return;
 
+    // Text-only tool results can be concatenated without separators.
+    static constexpr char placeholder[] = "\n[Image removed from tool history by multimodal trimming.]\n";
     const auto replace_image = [](model_io::Content& part) {
         if (part.modality == model_io::Modality::Image) {
-            // Text-only tool results can be concatenated without separators.
-            part = {model_io::ContentType::Text, "\n[Image removed from tool history by multimodal trimming.]\n"};
+            part = {model_io::ContentType::Text, placeholder};
         }
     };
     const auto cutoff = messages.size() - limits.min_keep_messages;
@@ -276,6 +278,7 @@ void trim_tool_images(State& draft, const MultimodalTrimming& limits) {
         if (pinned) continue;
         for (auto& part : item.content) replace_image(part);
         replace_image(item.invoke_return->output);
+        llm::responses::replace_captured_tool_images(*item.invoke_return, placeholder);
         if (item.content.empty()) item.content.push_back(item.invoke_return->output);
     }
 }

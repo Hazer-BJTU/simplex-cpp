@@ -15,15 +15,18 @@
 # DID is that the target, not the module-wide llm_iface, is what a consumer
 # links for it. See ../README.md.
 # =============================================================================
+# The loop edits replay data before persistence, without loading the HTTP adapter.
+add_library(llm_responses_replay INTERFACE)
+target_include_directories(llm_responses_replay INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(llm_responses_replay INTERFACE dataclass_iface)
+
 add_library(llm_responses SHARED
     src/model.cpp
     src/interpreter.cpp
     src/stream_handler.cpp
     src/reader.cpp
 )
-target_include_directories(llm_responses PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(llm_responses PUBLIC llm_iface endpoint_lib)
+target_link_libraries(llm_responses PUBLIC llm_responses_replay llm_iface endpoint_lib)
 target_compile_options(llm_responses PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 if(LTO_SUPPORT)
     set_target_properties(llm_responses PROPERTIES

@@ -12,6 +12,7 @@ target_link_libraries(loop_lib PUBLIC
     llm_iface
     tools_iface
     logging_lib)
+target_link_libraries(loop_lib PRIVATE llm_responses_replay)
 set_target_properties(loop_lib PROPERTIES OUTPUT_NAME agent_loop)
 target_compile_options(loop_lib PRIVATE "${SIMPLEX_DEBUG_COMPILE_OPTIONS}")
 

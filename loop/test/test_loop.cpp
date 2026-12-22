@@ -8,6 +8,7 @@
 #include "loop/loop.hpp"
 #include "dataclass/tool_content.hpp"
 #include "loop/events.hpp"
+#include "llm/compat/responses/interpreter.hpp"
 #include "llm/models.hpp"
 #include "tools/registry.hpp"
 #include "eventbus/event_bus.hpp"
@@ -408,6 +409,60 @@ BOOST_AUTO_TEST_CASE(image_trimming_restores_history_counts_only_image_messages_
     BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
     BOOST_TEST(Json(*f.state.turns[0].agent_loop_step[0].invoke_returns) == trimmed);
     BOOST_TEST(f.set->tool->count == 5);
+}
+
+BOOST_AUTO_TEST_CASE(image_trimming_updates_captured_responses_outputs_before_save_and_replay) {
+    using Json = nlohmann::json;
+    Fixture f;
+    f.model.call_count = 3;
+    BOOST_REQUIRE(f.run(true, input(), 1).status == loop::RunStatus::ExchangeLimit);
+    auto& results = *f.state.turns[0].agent_loop_step[0].invoke_returns;
+    const std::string old_image = "data:image/png;base64,AAAA";
+    const std::string recent_image = "data:image/png;base64,BBBB";
+    for (auto& result : results) {
+        result.content.push_back({model_io::ContentType::ExternalRef, old_image, {}, model_io::Modality::Image});
+    }
+    results[2].content.back().raw = recent_image;
+    const Json captured = {
+        {"type", "function_call_output"}, {"id", "fco_0"}, {"call_id", "call0"}, {"status", "completed"},
+        {"output", Json::array({
+            {{"type", "input_text"}, {"text", "captured text"}},
+            {{"type", "input_image"}, {"image_url", old_image}, {"detail", "low"}},
+            {{"type", "input_file"}, {"file_id", "keep-file"}},
+        })},
+    };
+    results[0].invoke_return->extras = captured;
+    // The second result uses canonical content. Its unrelated metadata must survive.
+    const Json metadata = {{"status", "ok"}, {"output", captured["output"][0]}};
+    results[1].invoke_return->extras = metadata;
+    f.state = Json(f.state).get<State>();
+    f.trimming = {1, 1};
+    Json body;
+    f.model.inspect = [&](const State& snapshot) {
+        model_io::ModelEndpoint endpoint;
+        endpoint.base_url = "https://example.invalid";
+        endpoint.request_path = "/v1/responses";
+        endpoint.auth.scheme = model_io::AuthScheme::None;
+        llm::responses::ResponsesInterpreter interpreter;
+        body = Json::parse(interpreter.build_request(snapshot, endpoint, {{"model", "test"}}).body());
+    };
+    BOOST_REQUIRE(f.run(false).status == loop::RunStatus::Completed);
+    const Json saved = f.state;
+    const auto& records = saved.at("turns")[0].at("agent_loop_step")[0].at("invoke_returns");
+    auto expected = captured;
+    expected["output"][1] = {{"type", "input_text"}, {"text", trimmed_image}};
+    BOOST_CHECK(records[0].at("invoke_return").at("extras") == expected);
+    BOOST_CHECK(records[1].at("invoke_return").at("extras") == metadata);
+    BOOST_CHECK(saved.dump().find(old_image) == std::string::npos);
+    BOOST_CHECK(body.dump().find(old_image) == std::string::npos);
+    Json outputs = Json::array();
+    for (const auto& entry : body.at("input")) {
+        if (entry.at("type") == "function_call_output") outputs.push_back(entry);
+    }
+    BOOST_REQUIRE_EQUAL(outputs.size(), 3u);
+    BOOST_CHECK(outputs[0] == expected);
+    BOOST_CHECK(outputs[1].at("output")[1] == expected["output"][1]);
+    BOOST_CHECK(outputs[2].at("output")[1].at("image_url") == recent_image);
 }
 
 BOOST_AUTO_TEST_CASE(image_trimming_waits_for_successful_projection_and_preserves_pinned_history) {
