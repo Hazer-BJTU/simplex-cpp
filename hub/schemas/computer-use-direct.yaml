@@ -53,17 +53,29 @@
     required: [frame_id, action]
     anyOf:
       - required: [x, "y"]
-        properties: {action: {enum: [move, click, double_click]}}
+        properties: {action: {enum: [move]}}
+        not: {anyOf: [{required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [x, "y"]
+        properties: {action: {enum: [click, double_click]}}
+        not: {anyOf: [{required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
       - required: [dx]
-        properties: {action: {enum: [scroll]}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}]}
+        properties: {action: {enum: [scroll]}, dx: {minimum: 1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dx]
+        properties: {action: {enum: [scroll]}, dx: {maximum: -1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
       - required: [dy]
-        properties: {action: {enum: [scroll]}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}]}
+        properties: {action: {enum: [scroll]}, dy: {minimum: 1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dy]
+        properties: {action: {enum: [scroll]}, dy: {maximum: -1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
       - required: [key]
         properties: {action: {enum: [key]}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [text]}]}
       - required: [text]
         properties: {action: {enum: [type]}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}]}
     properties:
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest unused frame identifier., minLength: 1}
