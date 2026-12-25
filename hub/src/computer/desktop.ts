@@ -14,6 +14,15 @@ export class InputReleaseUnknown extends ToolFailure {
     }
 }
 
+/** A native release was confirmed and the next click was never sent. */
+export class PartialClick extends ToolFailure {
+    readonly clicks: 0 | 1;
+    constructor(reason: 'focus_lost' | 'stale_frame' | 'aborted', clicks: 0 | 1) {
+        super(reason, 'pointer moved but the click sequence stopped');
+        this.clicks = clicks;
+    }
+}
+
 const RELEASE_GRACE_MS = 2000;
 
 const failures: Record<string, string> = {
@@ -79,7 +88,7 @@ export function robotDesktop(dataDir: string): Desktop {
         const deadline = setTimeout(abort, 15000);
         signal.addEventListener('abort', abort, { once: true });
         child.on('error', abort);
-        child.on('message', (reply: { ready?: boolean; inputReady?: boolean; dispatched?: boolean;
+        child.on('message', (reply: { ready?: boolean; inputReady?: boolean; dispatched?: boolean; clicksDispatched?: 0 | 1;
             error?: string; result?: Capture }) => {
             if (settled) return;
             // The next grant request, final receipt or failure is sent only
@@ -87,7 +96,11 @@ export function robotDesktop(dataDir: string): Desktop {
             inInput = false;
             if (reply.error === 'input_release_unknown') failure = new InputReleaseUnknown();
             if (reply.dispatched) dispatched();
-            if (stopping) return abort();
+            const clicks = reply.clicksDispatched;
+            if (stopping) {
+                if (clicks !== undefined && !failure) failure = new PartialClick('aborted', clicks);
+                return abort();
+            }
             if ((reply.ready && !sent) || (reply.inputReady && sent && job.input)) {
                 try {
                     validate();
@@ -100,11 +113,16 @@ export function robotDesktop(dataDir: string): Desktop {
                     }
                 } catch (error) {
                     inInput = false;
-                    if (!admittedInput) failure = error;
+                    if (clicks !== undefined) {
+                        failure = new PartialClick(error instanceof ToolFailure && error.code === 'stale_frame'
+                            ? 'stale_frame' : 'aborted', clicks);
+                    } else if (!admittedInput) failure = error;
                     abort();
                 }
             } else if (reply.error && !failure) {
-                failure = new ToolFailure(reply.error, failures[reply.error] ?? 'desktop is unavailable');
+                failure = clicks !== undefined && (reply.error === 'focus_lost' || reply.error === 'stale_frame')
+                    ? new PartialClick(reply.error, clicks)
+                    : new ToolFailure(reply.error, failures[reply.error] ?? 'desktop is unavailable');
             } else {
                 result = reply.result;
             }

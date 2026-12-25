@@ -34,12 +34,82 @@ function installTestScreen(t, root, large = false) {
         'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
         'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
         'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
+        'scrollMouse: () => record("scroll"),',
         'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => {',
         'record(button); if (button === "right") throw Error("private native detail"); } };',
     ].join('\n'));
     install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
     return { events, png };
 }
+
+for (const direct of [false, true]) it('rejects invalid desktop calls before approval in '
+    + (direct ? 'direct' : 'reference') + ' mode', { skip: e2eSkip, timeout: 60000 }, async t => {
+    const ctx = await startE2eHub({ computerUse: { enabled: true,
+        allowedSessions: ['desktop'], permissions: { mouse: true } } });
+    const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+    const root = ctx.config.dataDir;
+    t.after(async () => {
+        await panel.close();
+        await ctx.hub.stop();
+        rmSync(root, { recursive: true, force: true });
+    });
+    const { events } = installTestScreen(t, root);
+    const spec = { provider: 'mock', model: 'mock-auto' };
+    const session = ctx.hub.registry.create('desktop', spec);
+    const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
+        endpoints: ctx.hub.supervisor.endpointsFor(session.id, session.token), mock: { baseUrl: ctx.hub.mock.baseUrl } });
+    document.tools = { intrinsic: ['hub_remote_call'] };
+    if (direct) document.providers[document.driver_model].endpoint.extras = { multimodal_tool_results: true };
+    const file = direct ? 'computer-use-direct.yaml' : 'computer-use.yaml';
+    document.hub_remote_call.tools = parse(readFileSync(new URL('../../schemas/' + file, import.meta.url), 'utf8'));
+    const path = workerConfigPath(ctx.config, session.id);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(document));
+
+    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' },
+        { action: 'click', x: 500, y: 500, hold_ms: 50 }];
+    const valid = { action: 'scroll', dx: 0, dy: 2 };
+    const steps = [...invalid, valid];
+    const replies = [];
+    let frame;
+    ctx.hub.mock.scenarioDelta = (_, body) => {
+        const last = body.messages.at(-1);
+        if (last.role === 'tool') {
+            const text = typeof last.content === 'string' ? last.content : last.content[0].text;
+            replies.push(text);
+            if (replies.length === 1) frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+        }
+        const index = replies.length;
+        if (index > steps.length) return { text: 'done' };
+        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frame };
+        return { toolCall: { index: 0, id: 'call-' + index, type: 'function', function: {
+            name: index === 0 ? 'computer_observe' : 'computer_act', arguments: JSON.stringify(args),
+        } } };
+    };
+    const started = await ctx.hub.supervisor.start(session);
+    assert.equal(started.ok, true, started.error);
+    await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+    panel.send({ type: 'subscribe', session: session.id });
+    await panel.waitFor(m => m.type === 'subscribed');
+    panel.send({ type: 'input', session: session.id, request_id: 'validate',
+        content: [{ type: 'text', modality: 'text', raw: 'validate' }] });
+    const approvals = new Map();
+    for (;;) {
+        const msg = await panel.waitFor(m => m.envelope?.event === 'run_finished'
+            || (m.type === 'confirmation' && m.open && !approvals.has(m.confirmation.confirmation_id)),
+        { timeout: 15000 });
+        if (msg.envelope) break;
+        const { confirmation_id, call } = msg.confirmation;
+        approvals.set(confirmation_id, call.arguments);
+        panel.send({ type: 'confirmation', session: session.id, confirmation_id, decision: 'approved' });
+    }
+    assert.ok(frame);
+    assert.equal(replies.length, steps.length + 1);
+    assert.deepEqual([...approvals.values()], [{ coordinate_space: 'normalized' },
+        { ...valid, frame_id: frame, coordinate_space: 'normalized' }]);
+    assert.match(replies.at(-1), /\[\[input_dispatched\]\]: true/);
+    assert.equal(readFileSync(events, 'utf8'), 'scroll');
+});
 
 it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes it on finish',
     { skip: e2eSkip, timeout: 60000 }, async t => {

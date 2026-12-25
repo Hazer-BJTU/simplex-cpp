@@ -56,15 +56,17 @@ export async function waitForChange(before: Buffer, wait: VisualWait, waitMs: nu
     let pause = waitMs;
     for (;;) {
         await delay(pause);
+        if (performance.now() >= deadline) return candidate ? 'timeout' : 'unchanged';
         const current = sample();
         const now = performance.now();
+        // A slow capture can finish after the deadline even if it started in time.
+        if (now >= deadline) return candidate || changed(before, current) ? 'timeout' : 'unchanged';
         if (changed(candidate ?? before, current)) {
             candidate = current;
             since = now;
         } else if (candidate && now - since >= wait.stableMs) {
             return 'stable';
         }
-        if (now >= deadline) return candidate ? 'timeout' : 'unchanged';
         pause = Math.min(100, deadline - now);
     }
 }

@@ -4,7 +4,7 @@ import type { Logger } from '../log.ts';
 import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
 import { actionJob, isDirectDesktopRpc, observation, selectView, type Frame, type Job } from './operations.ts';
-import { InputReleaseUnknown, robotDesktop, type Desktop } from './desktop.ts';
+import { InputReleaseUnknown, PartialClick, robotDesktop, type Desktop } from './desktop.ts';
 import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
 
 interface Lease {
@@ -221,10 +221,13 @@ export class ComputerService {
                 this.log.error('Desktop access suspended. Check for held keys or buttons before restarting the Hub.');
                 throw error;
             }
-            if (error instanceof ToolFailure && error.code === 'pointer_moved_only') {
-                return result.field('pointer_move_dispatched', true).field('click_dispatched', false)
-                    .field('screenshot_available', false).field('reason', 'stale_frame')
-                    .block('hint', 'Pointer movement was dispatched. No click was sent. Observe again before acting.').build();
+            if (error instanceof PartialClick) {
+                const effect = error.clicks === 1 ? 'Only the first click was sent.' : 'The pointer moved. No click was sent.';
+                const focus = error.code === 'focus_lost' ? ' Restore focus to the target window.' : '';
+                return result.field('pointer_move_dispatched', true).field('click_dispatched', error.clicks === 1)
+                    .field('clicks_dispatched', error.clicks).field('partial_delivery', true)
+                    .field('screenshot_available', false).field('reason', error.code)
+                    .block('hint', effect + focus + ' Observe again before acting. Do not repeat input automatically.').build();
             }
             if (dispatched) {
                 if (error instanceof ToolFailure && error.code === 'focus_lost') {
