@@ -358,8 +358,10 @@ latest screenshot.
 ```
 
 Keep `left + width` and `top + height` within 1000. Use the new
-`frame_id` for the next crop or action. A successful action returns
-a full view. Scroll values are wheel steps.
+`frame_id` for the next crop or action. A crop replaces the previous
+frame, so the next coordinates refer to the crop. Actions return a full
+view. To scroll, send `dx` or `dy` in wheel steps at the current pointer.
+Omit `x` and `y`. To reposition, move first and use the returned frame.
 
 Older sessions with `coordinate_space` set to `pixels` use the PNG's own
 pixels. If you maintain inline declarations, update both desktop tools

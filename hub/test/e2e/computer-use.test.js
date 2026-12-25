@@ -64,7 +64,8 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
         const path = workerConfigPath(ctx.config, session.id);
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, stringify(document));
+        // Preserve string property names such as "y" for the YAML 1.1 worker.
+        writeFileSync(path, JSON.stringify(document));
 
         const driver = [], vision = [];
         let frame, file;
@@ -84,10 +85,16 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
                 if (file) return call('modality_assist', { path: [file], request: 'Locate the target on a 0..1000 scale.' });
             }
             if (driver.length === 3 && last.content.includes('Target at')) {
-                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
+                return call('computer_act', { action: 'scroll', dy: 1, x: 500, y: 500, frame_id: frame });
             }
             if (driver.length === 4) {
-                const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
+            }
+            if (driver.length === 5) return call('computer_observe', {
+                frame_id: frame, region: { left: 0, top: 0, width: 5, height: 5 },
+            });
+            if (driver.length === 6) {
+                const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(driver[4].messages.at(-1).content)?.[1];
                 if (next) return call('computer_act', { action: 'click', button: 'right', x: 1000, y: 1000, frame_id: next });
             }
             return { text: 'done' };
@@ -110,7 +117,7 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             panel.send({ type: 'confirmation', session: session.id,
                 confirmation_id: message.confirmation.confirmation_id, decision: 'approved' });
         }
-        assert.equal(approvals.length, 3, driver.at(-1)?.messages.at(-1)?.content);
+        assert.equal(approvals.length, 4, driver.at(-1)?.messages.at(-1)?.content);
         assert.match(driver[1].messages.at(-1).content, /\[\[coordinate_space\]\]: normalized/);
         assert.match(driver[1].messages.at(-1).content, /normalized integers.*\(1000,1000\)/);
         assert.equal(vision.length, 1);
@@ -122,11 +129,13 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         for (const content of [saved, JSON.stringify(driver), JSON.stringify(panel.messages)]) {
             assert.doesNotMatch(content, /data:image|iVBORw0KGgo/);
         }
-        const after = driver[3].messages.at(-1).content;
+        assert.match(driver[3].messages.at(-1).content, /Omit x and y/);
+        const after = driver[4].messages.at(-1).content;
         assert.match(after, /\[\[input_dispatched\]\]: true/);
         assert.match(after, /\[\[frame_id\]\]: frame-/);
         assert.ok(!after.includes(frame));
-        const uncertain = driver[4].messages.at(-1).content;
+        assert.match(driver[5].messages.at(-1).content, /stale_frame.*new frame_id/);
+        const uncertain = driver[6].messages.at(-1).content;
         assert.match(uncertain, /delivery_unknown/);
         assert.match(uncertain, /input may already have occurred/i);
         assert.match(uncertain, /observe.*before/i);
@@ -141,7 +150,7 @@ it('refuses standalone direct desktop tools before starting a driver without ima
         t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
         const path = join(root, 'worker.yaml');
         const desktop = parse(readFileSync(new URL('../../schemas/computer-use-direct.yaml', import.meta.url), 'utf8'));
-        writeFileSync(path, stringify({
+        writeFileSync(path, JSON.stringify({
             providers: { driver: { plugin: 'deepseek', model: 'mock-auto', endpoint: {
                 base_url: 'http://127.0.0.1:1', auth: { scheme: 'none' },
             } } },

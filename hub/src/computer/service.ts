@@ -167,7 +167,8 @@ export class ComputerService {
             const stale = 'This image is for comparison only. Observe again before acting or cropping.';
             if (direct) {
                 const hint = 'Inspect the attached screenshot directly. The temporary cached PNG is at the path above. '
-                    + (expired ? stale : 'Use target centers ' + units + '. Verify the effect before acting again.');
+                    + (expired ? stale : 'Use only this frame_id. Use target centers ' + units
+                        + '. Verify the effect before acting again.');
                 const metadata = Object.entries({ operation, ...fields }).map(([key, value]) =>
                     `[[${key}]]: ${value}`).join('\n');
                 return { content: {
@@ -180,7 +181,7 @@ export class ComputerService {
             for (const [key, value] of Object.entries(fields)) result.field(key, value);
             return result.block('hint', expired ? stale
                 : 'Use modality_assist with path as a one-element array. Ask for target centers '
-                    + units + '. Verify the effect before acting again.').build();
+                    + units + '. Use only this frame_id. Verify the effect before acting again.').build();
         } catch (error) {
             if (error instanceof InputReleaseUnknown) {
                 this.releaseUnknown = true;
