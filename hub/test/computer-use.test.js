@@ -32,6 +32,8 @@ it('validates desktop coordinates, crop pairs and scroll fields before approval 
     const frame_id = 'latest', region = { left: 10, top: 20, width: 50, height: 100 };
     assert.ok(observe({}) && observe({ frame_id, region }));
     assert.ok(!observe({ frame_id }) && !observe({ region }));
+    assert.ok(observe({ frame_id, regions: Array(4).fill(region) }));
+    assert.ok(!observe({ frame_id, regions: Array(5).fill(region) }));
     for (const delta of [{ dx: 1 }, { dx: -1 }, { dy: -2 }, { dx: 0, dy: 2 }, { dx: -20, dy: 0 }]) {
         const scroll = { frame_id, action: 'scroll', ...delta };
         assert.ok(act(scroll));
@@ -753,6 +755,72 @@ it('keeps the bound window across frames and failed calls and rechecks focus bef
         assert.equal((await observe({ bind_window: false })).window_bound, undefined);
         assert.ok((await observe()).frame_id);
     });
+
+it('returns a single sample with native detail and maps clicks from a selected crop', async t => {
+    const { act, observe, captures, events } = nativeFixture(t, 8, 6, 'mouseClick() {log(":click");}');
+    const coordinate_space = 'normalized';
+    const first = await observe({ coordinate_space });
+    const regions = [{ left: 0, top: 0, width: 500, height: 500 },
+        { left: 500, top: 500, width: 500, height: 500 }];
+    const multi = await observe({ coordinate_space, frame_id: first.frame_id, regions });
+    assert.equal(readFileSync(captures, 'utf8'), '0,0,8,6;0,0,8,6;');
+    assert.deepEqual([multi.width, multi.height], [4, 3]);
+    assert.deepEqual([multi.view_1_width, multi.view_2_height], [4, 3]);
+    assert.deepEqual([...readFileSync(multi.view_1_path).subarray(-4)], [3, 2, 0, 255]);
+    assert.deepEqual([...readFileSync(multi.view_2_path).subarray(0, 4)], [4, 3, 0, 255]);
+    const click = { action: 'click', coordinate_space, view_id: 2, x: 1000, y: 1000 };
+    await assert.rejects(act(first.frame_id, click), { code: 'stale_frame' });
+    await assert.rejects(act(multi.frame_id, { ...click, view_id: 3 }), { code: 'invalid_arguments' });
+    const after = await act(multi.frame_id, click);
+    assert.equal(readFileSync(events, 'utf8'), '7,5:click');
+    assert.equal(after.view_1_path, undefined);
+    await assert.rejects(act(multi.frame_id, { ...click, view_id: 1 }), { code: 'stale_frame' });
+    await assert.rejects(act(after.frame_id, click), { code: 'invalid_arguments' });
+});
+
+it('maps nested region views including padded HiDPI BGR data and legacy PNG pixels', async t => {
+    const { observe, act, events } = nativeFixture(t, 5, 4, [
+        'screen: { capture(x,y,w,h) { const width=2*w,height=2*h,byteWidth=width*3+3;',
+        'const image=Buffer.alloc(height*byteWidth);',
+        'for(let j=0;j<height;j++) for(let i=0;i<width;i++){',
+        'image[j*byteWidth+i*3]=2*x+i;image[j*byteWidth+i*3+1]=2*y+j;}',
+        'return {image,width,height,byteWidth,bytesPerPixel:3}; } },',
+    ].join('\n'));
+    const first = await observe();
+    const region = { left: 3, top: 2, width: 2, height: 2 };
+    const multi = await observe({ frame_id: first.frame_id, regions: [region] });
+    assert.deepEqual([multi.view_1_width, multi.view_1_height], [4, 4]);
+    const bytes = readFileSync(multi.view_1_path);
+    assert.deepEqual([...bytes.subarray(0, 4)], [0, 4, 6, 255]);
+    assert.deepEqual([...bytes.subarray(-4)], [0, 7, 9, 255]);
+    const next = await observe({ frame_id: multi.frame_id, view_id: 1,
+        region: { left: 2, top: 2, width: 2, height: 2 } });
+    assert.deepEqual([next.width, next.height], [2, 2]);
+    await act(next.frame_id, { action: 'move', x: 1, y: 1 });
+    assert.equal(readFileSync(events, 'utf8'), '4,3');
+});
+
+it('checks every view and reserves all cache slots before publishing multi-region results', async t => {
+    const { observe, config, captures } = nativeFixture(t, 4, 4);
+    const { frame_id } = await observe();
+    const region = { left: 0, top: 0, width: 2, height: 2 };
+    for (const args of [
+        { regions: [] }, { regions: [region, null] }, { regions: [region], region },
+        { regions: Array(5).fill(region) }, { regions: [region, { ...region, width: 5 }] },
+        { regions: [region], view_id: 1 }, { regions: [region], bind_window: false },
+    ]) await assert.rejects(observe({ frame_id, ...args }), { code: 'invalid_arguments' });
+    assert.equal(readFileSync(captures, 'utf8'), '0,0,4,4;');
+    config.computerUse.screenshots.maxFrames = 2;
+    await assert.rejects(observe({ frame_id, regions: [region, region] }), { code: 'capture_too_large' });
+    const again = await observe();
+    config.computerUse.screenshots.maxBytes = 79;
+    await assert.rejects(observe({ frame_id: again.frame_id, regions: [region] }), { code: 'capture_too_large' });
+    config.computerUse.screenshots.maxBytes = 80;
+    const last = await observe();
+    const both = await observe({ frame_id: last.frame_id, regions: [region] });
+    assert.equal(existsSync(last.path), false);
+    assert.ok(existsSync(both.path) && existsSync(both.view_1_path));
+});
 
 it('limits the first encode of 4K frames and recaptures a small region at native detail', async t => {
     const { observe, act, events, captures, install } = nativeFixture(t, 3840, 2160, 'mouseClick() { log(":click"); }');

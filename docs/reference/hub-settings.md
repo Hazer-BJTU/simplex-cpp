@@ -127,8 +127,8 @@ history after the cached PNG expires.
 | `screenshots.maxEdge` | `1280` | Maximum length of the longer side in pixels. A 3840 × 2160 screen becomes 1280 × 720. Smaller images keep their size. |
 | `frameTtlSeconds` | `60` | Time from capture to use the latest screenshot for one action or crop. |
 | `screenshots.ttlSeconds` | `600` | How long a PNG can stay in the cache during a run. |
-| `screenshots.maxFrames` | `20` | Maximum number of cached screenshots. |
-| `screenshots.maxBytes` | `134217728` | Total cache size in bytes (128 MiB). Each PNG is limited to 8 MiB. |
+| `screenshots.maxFrames` | `20` | Maximum number of cached PNGs. A multi-region capture needs one slot for the full view and one per crop. |
+| `screenshots.maxBytes` | `134217728` | Total cache size in bytes (128 MiB). All PNGs from one capture share an 8 MiB limit. |
 
 Use a private folder for each Hub, separate from worker storage. On Windows,
 use a relative path, a full drive path or a UNC path. For a remote worker,

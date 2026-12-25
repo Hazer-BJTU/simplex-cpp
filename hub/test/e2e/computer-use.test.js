@@ -69,21 +69,23 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
     const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' },
         { action: 'click', x: 500, y: 500, hold_ms: 50 }];
     const valid = { action: 'scroll', dx: 0, dy: 2 };
-    const steps = [...invalid, valid];
-    const replies = [];
-    let frame;
+    const regions = Array.from({ length: 5 }, (_, i) => ({ left: i * 200, top: 0, width: 200, height: 1000 }));
+    const four = { regions: regions.slice(0, 4) };
+    const steps = [...invalid, valid, { regions }, four];
+    const replies = [], frames = [];
     ctx.hub.mock.scenarioDelta = (_, body) => {
         const last = body.messages.at(-1);
         if (last.role === 'tool') {
             const text = typeof last.content === 'string' ? last.content : last.content[0].text;
             replies.push(text);
-            if (replies.length === 1) frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+            const frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+            if (frame) frames.push(frame);
         }
         const index = replies.length;
         if (index > steps.length) return { text: 'done' };
-        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frame };
+        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frames.at(-1) };
         return { toolCall: { index: 0, id: 'call-' + index, type: 'function', function: {
-            name: index === 0 ? 'computer_observe' : 'computer_act', arguments: JSON.stringify(args),
+            name: args.action ? 'computer_act' : 'computer_observe', arguments: JSON.stringify(args),
         } } };
     };
     const started = await ctx.hub.supervisor.start(session);
@@ -103,11 +105,14 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
         approvals.set(confirmation_id, call.arguments);
         panel.send({ type: 'confirmation', session: session.id, confirmation_id, decision: 'approved' });
     }
-    assert.ok(frame);
+    assert.equal(new Set(frames).size, 3);
     assert.equal(replies.length, steps.length + 1);
     assert.deepEqual([...approvals.values()], [{ coordinate_space: 'normalized' },
-        { ...valid, frame_id: frame, coordinate_space: 'normalized' }]);
-    assert.match(replies.at(-1), /\[\[input_dispatched\]\]: true/);
+        { ...valid, frame_id: frames[0], coordinate_space: 'normalized' },
+        { ...four, frame_id: frames[1], coordinate_space: 'normalized' }]);
+    assert.match(replies.at(-3), /\[\[input_dispatched\]\]: true/);
+    assert.match(replies.at(-2), /one to four rectangles/);
+    assert.match(replies.at(-1), /\[\[view_4_path\]\]:/);
     assert.equal(readFileSync(events, 'utf8'), 'scroll');
 });
 
@@ -287,10 +292,17 @@ for (const trim of [false, true]) it(trim
             const frame_id = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
             const path = /\[\[path\]\]: ([^\n]+)/.exec(text)?.[1];
             if (path && existsSync(path) && readFileSync(path).equals(png)) files.push(path);
-            if (frame_id && requests.length === 2) return call('computer_observe', {
-                frame_id, region: { left: 250, top: 250, width: 500, height: 500 },
-            });
-            if (frame_id && requests.length === 3) return call('computer_act', { frame_id, action: 'click', x: 500, y: 500 });
+            if (frame_id && requests.length === 2) {
+                const region = { left: 250, top: 250, width: 500, height: 500 };
+                return call('computer_observe', trim ? { frame_id, region }
+                    : { frame_id, regions: [region, { ...region, left: 0 }] });
+            }
+            if (frame_id && requests.length === 3) {
+                for (const match of text.matchAll(/\[\[view_\d+_path\]\]: ([^\n]+)/g)) {
+                    if (existsSync(match[1]) && readFileSync(match[1]).equals(png)) files.push(match[1]);
+                }
+                return call('computer_act', { frame_id, action: 'click', x: 500, y: 500, ...(trim ? {} : { view_id: 2 }) });
+            }
             return { text: 'done' };
         };
         const start = async () => {
@@ -317,7 +329,7 @@ for (const trim of [false, true]) it(trim
         }
         assert.equal(approved.size, 3);
         assert.equal(requests.length, 4);
-        assert.equal(new Set(files).size, 3);
+        assert.equal(new Set(files).size, trim ? 3 : 5);
         await until(() => files.every(path => !existsSync(path)));
         assert.equal(readFileSync(events, 'utf8'), '0,0left');
         assert.doesNotMatch(JSON.stringify(requests[0].tools), /modality_assist/);
@@ -327,10 +339,11 @@ for (const trim of [false, true]) it(trim
             assert.equal(body.multimodal_tool_results, undefined);
             assert.equal(last.role, 'tool');
             assert.equal(last.tool_call_id, 'call-' + (i + 1));
-            assert.deepEqual(last.content.map(part => part.type), ['text', 'image_url']);
+            const count = !trim && i === 1 ? 3 : 1;
+            assert.deepEqual(last.content.map(part => part.type), ['text', ...Array(count).fill('image_url')]);
             assert.match(last.content[0].text, /cached PNG/);
             assert.doesNotMatch(last.content[0].text, /modality_assist|base64/);
-            assert.ok(last.content[1].image_url.url === image);
+            assert.ok(last.content.slice(1).every(part => part.image_url.url === image));
         }
         assert.match(requests[3].messages.at(-1).content[0].text, /\[\[input_dispatched\]\]: true/);
         const toolMessages = body => body.messages.filter(m => m.role === 'tool');
@@ -353,7 +366,9 @@ for (const trim of [false, true]) it(trim
                 assert.equal(sent[i].content, record.content[0].raw + record.content[1].raw);
             } else {
                 assert.ok(record.content[1].raw === image);
-                assert.equal(JSON.stringify(record).split('data:image/png;base64,').length, 2);
+                const count = !trim && i === 1 ? 3 : 1;
+                assert.equal(record.content.length, count + 1);
+                assert.equal(JSON.stringify(record).split('data:image/png;base64,').length, count + 1);
                 assert.ok(sent[i].content[1].image_url.url === image);
             }
         }
@@ -479,8 +494,15 @@ it('runs the documented observation-only setup and catalogue check on a managed 
                 type: 'function', function: { name, arguments: JSON.stringify(args) } } });
             if (driver.length === 2) return call('computer_observe', {});
             if (driver.length === 3) {
-                const file = /\[\[path\]\]: ([^\n]+)/.exec(last.content)?.[1];
-                if (file) return call('modality_assist', { path: [file], request: 'Read the word.' });
+                const frame_id = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                if (frame_id) return call('computer_observe', { frame_id, regions: [
+                    { left: 0, top: 0, width: 1000, height: 200 },
+                    { left: 0, top: 800, width: 1000, height: 200 },
+                ] });
+            }
+            if (driver.length === 4) {
+                const paths = [...last.content.matchAll(/\[\[view_\d+_path\]\]: ([^\n]+)/g)].map(match => match[1]);
+                if (paths.length === 2) return call('modality_assist', { path: paths, request: 'Read the word.' });
             }
             return { text: 'ready' };
         };
@@ -503,13 +525,19 @@ it('runs the documented observation-only setup and catalogue check on a managed 
         assert.deepEqual(stdout.trim().split(/\r?\n/),
             ['computer_observe present', 'computer_act present', 'modality_assist present']);
         const observed = run('observe');
-        const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open, { timeout: 10000 });
-        assert.equal(confirmation.call.name, 'computer_observe');
-        panel.send({ type: 'confirmation', session: session.id,
-            confirmation_id: confirmation.confirmation_id, decision: 'approved' });
+        const seen = new Set();
+        while (seen.size < 2) {
+            const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open
+                && !seen.has(m.confirmation.confirmation_id), { timeout: 10000 });
+            assert.equal(confirmation.call.name, 'computer_observe');
+            seen.add(confirmation.confirmation_id);
+            panel.send({ type: 'confirmation', session: session.id,
+                confirmation_id: confirmation.confirmation_id, decision: 'approved' });
+        }
         await observed;
         assert.equal(vision.length, 1);
-        assert.equal(vision[0].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
+        const dataUrl = 'data:image/png;base64,' + png.toString('base64');
+        assert.deepEqual(vision[0].messages.at(-1).content.slice(1).map(part => part.image_url.url), [dataUrl, dataUrl]);
         assert.ok(!existsSync(events));
         assert.match(driver.at(-1).messages.at(-1).content, /test word/);
 

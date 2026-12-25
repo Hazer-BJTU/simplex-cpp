@@ -53,7 +53,7 @@
 //                    additionalProperties: false, anyOf
 //   a property       type (string | boolean | integer | array | object),
 //                    description, default, enum, minimum, maximum, minLength,
-//                    maxLength, pattern, minItems, items; objects may also state
+//                    maxLength, pattern, minItems, maxItems, items; objects may also state
 //                    properties, required and boolean additionalProperties
 //   items            type: string, or a recursively checked object schema
 //   an anyOf branch  required, optional not: {required: [property]} or
