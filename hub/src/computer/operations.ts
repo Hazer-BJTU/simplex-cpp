@@ -12,12 +12,15 @@ export function isDirectDesktopRpc(route: string): boolean {
 }
 
 export interface Rect { x: number; y: number; width: number; height: number }
-export interface Frame {
-    id: string;
-    coordinateSpace: 'pixels' | 'normalized';
+export interface View {
     width: number;
     height: number;
     bounds: Rect;
+}
+export interface Frame extends View {
+    id: string;
+    coordinateSpace: 'pixels' | 'normalized';
+    views?: View[];
     layout: string;
     expires: number;
 }
@@ -32,6 +35,7 @@ export interface Job {
     maxEdge: number;
     input?: Action;
     region?: Rect;
+    regions?: Rect[];
     layout?: string;
     expires?: number;
     waitMs?: number;
@@ -39,8 +43,10 @@ export interface Job {
     /** true binds the foreground window. Only the Hub can supply a saved identity. */
     window?: true | string;
 }
-export type Capture = Pick<Frame, 'width' | 'height' | 'bounds' | 'layout'> & {
-    png: Buffer;
+export type ImageView = View & { png: Buffer };
+export type Capture = ImageView & {
+    layout: string;
+    views?: ImageView[];
     sampledAt: number;
     window?: string;
     waitStatus?: 'stable' | 'timeout' | 'unchanged';
@@ -93,8 +99,22 @@ function rectangle(area: unknown, frame: Frame): Rect {
 }
 
 export function observation(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> {
+    if (args.regions !== undefined) {
+        fields(args, 'frame_id', 'regions');
+        check(Array.isArray(args.regions) && args.regions.length >= 1 && args.regions.length <= 4);
+        return { layout: frame.layout, expires: frame.expires,
+            regions: args.regions.map(area => rectangle(area, frame)) };
+    }
     fields(args, 'frame_id', 'region');
     return { layout: frame.layout, expires: frame.expires, region: rectangle(args.region, frame) };
+}
+
+/** View 0 is the primary image. Additional views share its one-use frame. */
+export function selectView(frame: Frame, viewId: unknown): Frame {
+    if (viewId === undefined || viewId === 0) return frame;
+    const views = frame.views ?? [];
+    const index = integer(viewId, 1, views.length);
+    return { ...frame, ...views[index - 1]! };
 }
 
 export function actionJob(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> & { input: Action } {

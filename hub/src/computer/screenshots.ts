@@ -128,10 +128,10 @@ export class Screenshots {
         this.target = name => worker.paths.join(worker.root, scope, run, name);
     }
 
-    prune(reserve = 0): boolean {
+    prune(reserve = 0, count = 1): boolean {
         const now = Date.now();
         const full = () => this.bytes + this.cleanup.bytes + reserve > this.limits.maxBytes
-            || this.files.length + this.cleanup.count >= this.limits.maxFrames;
+            || this.files.length + this.cleanup.count + count > this.limits.maxFrames;
         while (this.files.length && (this.files[0]!.expires <= now || (reserve && full()))) {
             const file = this.files.shift()!;
             this.cleanup.remove(file.path, file.bytes);
@@ -143,16 +143,36 @@ export class Screenshots {
         return this.files.length > 0;
     }
 
-    async publish(png: Buffer, validate: () => void): Promise<{ id: string; path: string }> {
-        if (png.length > this.limits.maxBytes) {
+    /** Reserve every view together so no path in a new reply can evict a sibling. */
+    async publish(pngs: Buffer[], validate: () => void): Promise<{ id: string; paths: string[] }> {
+        const bytes = pngs.reduce((n, png) => n + png.length, 0);
+        if (bytes > this.limits.maxBytes || pngs.length > this.limits.maxFrames) {
             throw new ToolFailure('capture_too_large', 'screenshot exceeds cache size limit');
         }
+        this.prune(bytes, pngs.length);
+        privateDirectory(this.directory, true);
+        const written = [];
+        try {
+            for (const png of pngs) {
+                validate();
+                written.push(await this.write(png, validate));
+            }
+            validate();
+        } catch (error) {
+            for (const file of written) this.cleanup.remove(file.path, file.bytes);
+            throw error;
+        }
+        const expires = Date.now() + 1000 * this.limits.ttlSeconds;
+        for (const { path, bytes } of written) this.files.push({ path, bytes, expires });
+        this.bytes += bytes;
+        return { id: written[0]!.id, paths: written.map(file => this.target(file.id + '.png')) };
+    }
+
+    private async write(png: Buffer, validate: () => void) {
         const id = 'frame-' + randomUUID();
         const name = id + '.png';
         const file = join(this.directory, name);
         const temporary = file + '.tmp';
-        this.prune(png.length);
-        privateDirectory(this.directory, true);
         try {
             await writeFile(temporary, png, { flag: 'wx', mode: 0o600 });
             validate();
@@ -162,9 +182,7 @@ export class Screenshots {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') this.cleanup.remove(temporary, png.length);
             throw error;
         }
-        this.files.push({ path: file, bytes: png.length, expires: Date.now() + 1000 * this.limits.ttlSeconds });
-        this.bytes += png.length;
-        return { id, path: this.target(name) };
+        return { id, path: file, bytes: png.length };
     }
 
     close(): void {

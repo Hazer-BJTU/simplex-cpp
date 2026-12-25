@@ -3,7 +3,7 @@ import { desktopAccess } from './access.ts';
 import type { Logger } from '../log.ts';
 import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
-import { actionJob, isDirectDesktopRpc, observation, type Frame, type Job } from './operations.ts';
+import { actionJob, isDirectDesktopRpc, observation, selectView, type Frame, type Job } from './operations.ts';
 import { InputReleaseUnknown, PartialClick, robotDesktop, type Desktop } from './desktop.ts';
 import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
 
@@ -96,7 +96,7 @@ export class ComputerService {
         }
         // The worker fills in "normalized" before confirmation for the bundled tools.
         // Older snapshots omit the field and use PNG pixels.
-        const { coordinate_space: coordinateSpace = 'pixels', ...args } = request.arguments;
+        const { coordinate_space: coordinateSpace = 'pixels', view_id: viewId, ...args } = request.arguments;
         if (coordinateSpace !== 'pixels' && coordinateSpace !== 'normalized') {
             throw new ToolFailure('invalid_arguments', 'unknown coordinate space');
         }
@@ -114,7 +114,7 @@ export class ComputerService {
             if (frame.direct !== direct) {
                 throw new ToolFailure('invalid_arguments', 'use the delivery mode of the referenced frame');
             }
-            return frame;
+            return selectView(frame, viewId);
         };
         if (act) {
             const action = actionJob(args, requireFrame());
@@ -124,12 +124,12 @@ export class ComputerService {
                 throw new ToolFailure('permission_denied', 'desktop input is disabled for this device');
             }
         } else if (Object.hasOwn(args, 'bind_window')) {
-            if (Object.keys(args).length !== 1 || typeof args.bind_window !== 'boolean') {
+            if (viewId !== undefined || Object.keys(args).length !== 1 || typeof args.bind_window !== 'boolean') {
                 throw new ToolFailure('invalid_arguments', 'bind_window requires a full observation');
             }
             if (args.bind_window) job.window = bound ?? true;
             else delete job.window;
-        } else if (Object.keys(args).length) {
+        } else if (viewId !== undefined || Object.keys(args).length) {
             Object.assign(job, observation(args, requireFrame()));
         }
         if (!this.lease) {
@@ -162,7 +162,10 @@ export class ComputerService {
             if (job.window && (!shot.window || (job.window !== true && shot.window !== job.window))) {
                 throw new ToolFailure('focus_lost', 'could not verify the target window');
             }
-            const { id, path } = await lease.files.publish(shot.png, validate);
+            const views = shot.views ?? [];
+            if (views.length !== (job.regions?.length ?? 0)) throw new Error('incomplete desktop capture');
+            const pngs = [shot.png, ...views.map(view => view.png)];
+            const { id, paths } = await lease.files.publish(pngs, validate);
             validate();
             if (shot.window) this.windows.set(lease.run, shot.window);
             else this.windows.delete(lease.run);
@@ -172,34 +175,46 @@ export class ComputerService {
             // Encoding, IPC and writing the file all count against input
             // freshness. Retain an old image for comparison only.
             const expired = !Number.isFinite(expires) || Date.now() >= expires;
-            lease.current = { id, coordinateSpace, direct, bounds, layout, width, height, expires: expired ? 0 : expires };
+            lease.current = { id, coordinateSpace, direct, bounds, layout, width, height, expires: expired ? 0 : expires,
+                views: views.map(({ bounds, width, height }) => ({ bounds, width, height })) };
             const units = coordinateSpace === 'normalized'
                 ? 'as normalized integers from (0,0) at top left to (1000,1000) at bottom right'
                 : 'in PNG pixels from the top left';
-            const fields = { input_dispatched: dispatched, frame_id: id, path, width, height,
+            const fields: Record<string, string | number | boolean> = {
+                input_dispatched: dispatched, frame_id: id, path: paths[0]!, width, height,
                 coordinate_space: coordinateSpace, frame_expired: expired,
                 ...(shot.window ? { window_bound: true } : {}),
                 ...(shot.waitStatus ? { wait_status: shot.waitStatus } : {}) };
+            for (const [i, view] of views.entries()) {
+                const name = 'view_' + (i + 1);
+                fields[name + '_path'] = paths[i + 1]!;
+                fields[name + '_width'] = view.width;
+                fields[name + '_height'] = view.height;
+            }
+            const viewHint = views.length ? ' View 0 is the full screen. Views 1 through ' + views.length
+                + ' are the requested regions in order. Use view_id for coordinates within that image.'
+                + ' All views share one frame_id. A new capture replaces them all.' : '';
             const waitHint = shot.waitStatus && shot.waitStatus !== 'stable'
                 ? ' No settled change confirmed. Observe again if needed. Never repeat input automatically.' : '';
             const stale = 'This image is for comparison only. Observe again before acting or cropping.';
+            const guidance = (expired ? stale : 'Use only this frame_id. Use target centers ' + units
+                + '. Verify the effect before acting again.') + viewHint + waitHint;
             if (direct) {
-                const hint = 'Inspect the attached screenshot directly. The temporary cached PNG is at the path above. '
-                    + (expired ? stale : 'Use only this frame_id. Use target centers ' + units
-                        + '. Verify the effect before acting again.') + waitHint;
+                const hint = (views.length ? 'Inspect the attached images directly. The temporary cached PNG paths are above. '
+                    : 'Inspect the attached screenshot directly. The temporary cached PNG is at the path above. ') + guidance;
                 const metadata = Object.entries({ operation, ...fields }).map(([key, value]) =>
                     `[[${key}]]: ${value}`).join('\n');
                 return { content: {
                     type: 'text', modality: 'text', raw: metadata + '\n\n' + hint,
-                    extras: { 'simplex.additional_content': [{
-                        type: 'external_ref', modality: 'image', raw: 'data:image/png;base64,' + shot.png.toString('base64'),
-                    }] },
+                    extras: { 'simplex.additional_content': pngs.map(png => ({
+                        type: 'external_ref', modality: 'image', raw: 'data:image/png;base64,' + png.toString('base64'),
+                    })) },
                 } };
             }
             for (const [key, value] of Object.entries(fields)) result.field(key, value);
-            return result.block('hint', (expired ? stale
-                : 'Use modality_assist with path as a one-element array. Ask for target centers '
-                    + units + '. Use only this frame_id. Verify the effect before acting again.') + waitHint).build();
+            const inspect = views.length ? 'Use modality_assist with the desired paths in one array. '
+                : 'Use modality_assist with path as a one-element array. ';
+            return result.block('hint', (expired ? '' : inspect) + guidance).build();
         } catch (error) {
             if (error instanceof InputReleaseUnknown) {
                 this.releaseUnknown = true;

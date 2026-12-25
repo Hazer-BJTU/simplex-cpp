@@ -92,7 +92,7 @@ std::string require_string_at(const json& object, std::string_view key,
 // The checked vocabulary includes strings, booleans, integers, string arrays
 // and nested objects/object arrays used by remote payloads. Object members are
 // checked recursively (at most 32 levels); opaque provider/extras objects may
-// omit properties. String patterns and bounds, array minimum sizes, and fixed
+// omit properties. String patterns and bounds, array size bounds, and fixed
 // anyOf absence predicates are validated rather than passed through unchecked.
 // Structured defaults/enums remain unsupported until a tool needs their validation.
 
@@ -100,8 +100,9 @@ constexpr std::string_view kSchemaVocabulary =
     "type, properties, required, additionalProperties, anyOf";
 constexpr std::string_view kPropertyVocabulary =
     "type, description, default, enum, minimum, maximum, minLength, maxLength, pattern, "
-    "minItems, items, properties, required, additionalProperties";
-constexpr std::string_view kNarrowingVocabulary = "enum, minimum, maximum, minLength, maxLength, pattern, minItems";
+    "minItems, maxItems, items, properties, required, additionalProperties";
+constexpr std::string_view kNarrowingVocabulary =
+    "enum, minimum, maximum, minLength, maxLength, pattern, minItems, maxItems";
 constexpr std::string_view kTypeVocabulary = "string, boolean, integer, array, object";
 
 /// Whether `value` is a JSON instance of `kind`. No coercion, and the same rule
@@ -155,6 +156,7 @@ struct ValueClauses {
     const json* max_length = nullptr;
     detail::SchemaPattern pattern;
     const json* min_items = nullptr;
+    const json* max_items = nullptr;
 
     /// Nothing stated about the values, so any value of the declared kind is a
     /// value the declaration allows.
@@ -162,7 +164,7 @@ struct ValueClauses {
     {
         return allowed_values == nullptr && minimum == nullptr && maximum == nullptr
                && min_length == nullptr && max_length == nullptr
-               && !pattern && min_items == nullptr;
+               && !pattern && min_items == nullptr && max_items == nullptr;
     }
 };
 
@@ -232,6 +234,9 @@ void check_value_against_clauses(const json& value, std::string_view kind,
     }
     if (clauses.min_items != nullptr && value.size() < clauses.min_items->get<std::size_t>()) {
         fail(file, path, "array has fewer than minItems elements");
+    }
+    if (clauses.max_items != nullptr && value.size() > clauses.max_items->get<std::size_t>()) {
+        fail(file, path, "array has more than maxItems elements");
     }
 }
 
@@ -306,7 +311,7 @@ void check_value_against_clauses(const json& value, std::string_view kind,
         }
         clauses.min_length = &*length;
     }
-    for (const char* key : {"maxLength", "minItems"}) {
+    for (const char* key : {"maxLength", "minItems", "maxItems"}) {
         const auto bound = schema.find(key);
         if (bound == schema.end()) continue;
         if (kind != (std::string_view(key) == "maxLength" ? "string" : "array")
@@ -314,10 +319,14 @@ void check_value_against_clauses(const json& value, std::string_view kind,
             fail(file, path + "/" + key, "bound must be a nonnegative integer on its corresponding kind");
         }
         if (std::string_view(key) == "maxLength") clauses.max_length = &*bound;
-        else clauses.min_items = &*bound;
+        else if (std::string_view(key) == "minItems") clauses.min_items = &*bound;
+        else clauses.max_items = &*bound;
     }
     if (clauses.min_length && clauses.max_length && *clauses.min_length > *clauses.max_length) {
         fail(file, path + "/maxLength", "maxLength must not be below minLength");
+    }
+    if (clauses.min_items && clauses.max_items && *clauses.min_items > *clauses.max_items) {
+        fail(file, path + "/maxItems", "maxItems must not be below minItems");
     }
     if (const auto pattern = schema.find("pattern"); pattern != schema.end()) {
         if (kind != "string" || !pattern->is_string()) {
@@ -396,7 +405,7 @@ void check_property(const json& property, const std::filesystem::path& file,
     for (const auto& entry : property.items()) {
         if (!is_one_of(entry.key(), {"type", "description", "default", "enum",
                                      "minimum", "maximum", "minLength", "maxLength", "pattern",
-                                     "minItems", "items", "properties", "required", "additionalProperties"})) {
+                                     "minItems", "maxItems", "items", "properties", "required", "additionalProperties"})) {
             fail(file, path + "/" + entry.key(),
                  std::format("\"{}\" is not part of the argument-schema "
                              "vocabulary this project supports ({}); a keyword "
@@ -556,7 +565,7 @@ void check_exclusion(const json& excluded, const json& properties,
 /// it may name properties the schema declares (it cannot introduce one), it
 /// must add a requirement or a checked absence predicate, and
 /// its property entries may only tighten a value (`enum`, `minimum`,
-/// `maximum`, `minLength`, `maxLength`, `pattern`, `minItems`), because the type
+/// `maximum`, `minLength`, `maxLength`, `pattern`, `minItems`, `maxItems`), because the type
 /// and the description come from the property itself.
 void check_branch(const json& branch, const json& properties,
                   const json& required, const std::filesystem::path& file,
@@ -622,7 +631,7 @@ void check_branch(const json& branch, const json& properties,
             }
             for (const auto& clause : entry.value().items()) {
                 if (!is_one_of(clause.key(), {"enum", "minimum", "maximum", "minLength",
-                        "maxLength", "pattern", "minItems"})) {
+                        "maxLength", "pattern", "minItems", "maxItems"})) {
                     fail(file, here + "/" + clause.key(),
                          std::format("\"{}\" is not something an alternative "
                                      "may narrow ({}): the type and the "

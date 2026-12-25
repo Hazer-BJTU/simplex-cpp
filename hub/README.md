@@ -1057,6 +1057,9 @@ profiles and platform instructions. It also ships in the npm package at
    npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
    ```
 
+   For optional [window binding on Windows](../docs/deployment/computer-use.md#keep-input-in-one-window),
+   add `koffi@3.2.1` to the same command.
+
 2. For per-session permissions, remove any old `allowedSessions` list,
    merge this block into `hub.config.jsonc` and restart the Hub.
 
@@ -1108,7 +1111,8 @@ to revoke all desktop access. Headless subagents cannot use the desktop.
 Only one run can use the desktop at a time. If input may have been sent,
 check a fresh screenshot before trying again. If the Hub suspends access,
 check for held keys or buttons before restarting. See
-[coordinates and crops](../docs/deployment/computer-use.md#coordinates-and-detail)
+[action waits](../docs/deployment/computer-use.md#wait-for-the-result-of-an-action),
+[coordinates and multiple crops](../docs/deployment/computer-use.md#coordinates-and-detail)
 and [troubleshooting](../docs/deployment/computer-use.md#frame-lifetime-and-recovery).
 
 ## Headless delegation
