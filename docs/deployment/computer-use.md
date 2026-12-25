@@ -21,6 +21,9 @@ and screenshot folder.
 or [build them together](../building/local.md). For direct return, use
 builds that include `computer-use-direct.yaml` and a worker with direct
 image support. The v1.5.1 worker supports reference mode only.
+For new profiles using the bundled multi-region schemas, upgrade both
+components together. Workers through v1.5.2 cannot load the `maxItems`
+field in those schemas.
 
 <details>
 <summary>Using an older release?</summary>

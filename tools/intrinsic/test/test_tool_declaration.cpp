@@ -336,7 +336,8 @@ BOOST_AUTO_TEST_CASE(extended_branch_narrowings_arrive_verbatim)
     const std::vector<std::pair<Json, Json>> cases = {
         {{{"type", "string"}, {"description", "Bounded text"}}, {{"maxLength", 10}}},
         {{{"type", "string"}, {"description", "Identifier"}}, {{"pattern", "^[a-z]+$"}}},
-        {{{"type", "array"}, {"description", "Text list"}, {"items", {{"type", "string"}}}}, {{"minItems", 1}}}
+        {{{"type", "array"}, {"description", "Text list"}, {"items", {{"type", "string"}}}}, {{"minItems", 1}}},
+        {{{"type", "array"}, {"description", "Text list"}, {"items", {{"type", "string"}}}}, {{"maxItems", 4}}}
     };
     for (const auto& [property, narrowing] : cases) {
         const Json schema = {
@@ -507,7 +508,7 @@ BOOST_AUTO_TEST_CASE(structured_payload_schemas_are_preserved_and_malformed_cons
     Scratch scratch;
     using Json = nlohmann::json;
     const Json payload = {
-        {"type", "array"}, {"description", "Content parts"}, {"minItems", 1},
+        {"type", "array"}, {"description", "Content parts"}, {"minItems", 1}, {"maxItems", 4},
         {"items", {{"type", "object"}, {"additionalProperties", false},
             {"required", Json::array({"raw"})},
             {"properties", {{"raw", {{"type", "string"}, {"description", "Text"}, {"minLength", 1}}},
@@ -529,6 +530,10 @@ BOOST_AUTO_TEST_CASE(structured_payload_schemas_are_preserved_and_malformed_cons
     for (const auto& [pointer, value] : std::vector<std::pair<std::string, Json>>{
             {"/argument_schema/properties/payload/minItems", -1},
             {"/argument_schema/properties/payload/minItems", 1.5},
+            {"/argument_schema/properties/payload/maxItems", 0},
+            {"/argument_schema/properties/payload/maxItems", -1},
+            {"/argument_schema/properties/payload/maxItems", 1.5},
+            {"/argument_schema/properties/target/maxItems", 4},
             {"/argument_schema/properties/payload/items/required", Json::array({"missing"})},
             {"/argument_schema/properties/payload/items/additionalProperties", "false"},
             {"/argument_schema/properties/payload/items/properties/raw/typo", true},
@@ -1092,7 +1097,7 @@ argument_schema:
 )");
     BOOST_TEST(mentions(empty_narrowing, "/argument_schema/anyOf/0/properties/input"));
     BOOST_TEST(mentions(empty_narrowing,
-        "a narrowing must state one of enum, minimum, maximum, minLength, maxLength, pattern, minItems"));
+        "a narrowing must state one of enum, minimum, maximum, minLength, maxLength, pattern, minItems, maxItems"));
     BOOST_TEST(mentions(refusal_of(scratch, R"(
 name: probe
 description: a probe

@@ -33,6 +33,7 @@
         type: array
         description: One to four rectangles within the source view. Returns a full view and the requested crops in order.
         minItems: 1
+        maxItems: 4
         items:
           type: object
           additionalProperties: false

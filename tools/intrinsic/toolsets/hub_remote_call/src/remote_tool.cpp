@@ -64,6 +64,10 @@ bool settle(Json& value, const Json& schema, std::size_t& remaining)
 std::string_view desktop_hint(std::string_view route, const Json& args)
 {
     if (route == "declared/computer/observe" || route == direct_observe) {
+        if (args.contains("regions")) {
+            return "Use the latest frame_id with one to four rectangles in regions. "
+                "Omit the single region field. Each rectangle must fit the selected view.";
+        }
         return "For a full view omit the frame and region. For a crop use the latest frame_id "
             "and a rectangle within the latest image. A crop replaces the old frame.";
     }

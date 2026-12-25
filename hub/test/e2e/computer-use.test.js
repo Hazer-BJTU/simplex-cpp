@@ -69,21 +69,23 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
     const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' },
         { action: 'click', x: 500, y: 500, hold_ms: 50 }];
     const valid = { action: 'scroll', dx: 0, dy: 2 };
-    const steps = [...invalid, valid];
-    const replies = [];
-    let frame;
+    const regions = Array.from({ length: 5 }, (_, i) => ({ left: i * 200, top: 0, width: 200, height: 1000 }));
+    const four = { regions: regions.slice(0, 4) };
+    const steps = [...invalid, valid, { regions }, four];
+    const replies = [], frames = [];
     ctx.hub.mock.scenarioDelta = (_, body) => {
         const last = body.messages.at(-1);
         if (last.role === 'tool') {
             const text = typeof last.content === 'string' ? last.content : last.content[0].text;
             replies.push(text);
-            if (replies.length === 1) frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+            const frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+            if (frame) frames.push(frame);
         }
         const index = replies.length;
         if (index > steps.length) return { text: 'done' };
-        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frame };
+        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frames.at(-1) };
         return { toolCall: { index: 0, id: 'call-' + index, type: 'function', function: {
-            name: index === 0 ? 'computer_observe' : 'computer_act', arguments: JSON.stringify(args),
+            name: args.action ? 'computer_act' : 'computer_observe', arguments: JSON.stringify(args),
         } } };
     };
     const started = await ctx.hub.supervisor.start(session);
@@ -103,11 +105,14 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
         approvals.set(confirmation_id, call.arguments);
         panel.send({ type: 'confirmation', session: session.id, confirmation_id, decision: 'approved' });
     }
-    assert.ok(frame);
+    assert.equal(new Set(frames).size, 3);
     assert.equal(replies.length, steps.length + 1);
     assert.deepEqual([...approvals.values()], [{ coordinate_space: 'normalized' },
-        { ...valid, frame_id: frame, coordinate_space: 'normalized' }]);
-    assert.match(replies.at(-1), /\[\[input_dispatched\]\]: true/);
+        { ...valid, frame_id: frames[0], coordinate_space: 'normalized' },
+        { ...four, frame_id: frames[1], coordinate_space: 'normalized' }]);
+    assert.match(replies.at(-3), /\[\[input_dispatched\]\]: true/);
+    assert.match(replies.at(-2), /one to four rectangles/);
+    assert.match(replies.at(-1), /\[\[view_4_path\]\]:/);
     assert.equal(readFileSync(events, 'utf8'), 'scroll');
 });
 

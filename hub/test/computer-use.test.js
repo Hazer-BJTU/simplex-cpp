@@ -32,6 +32,8 @@ it('validates desktop coordinates, crop pairs and scroll fields before approval 
     const frame_id = 'latest', region = { left: 10, top: 20, width: 50, height: 100 };
     assert.ok(observe({}) && observe({ frame_id, region }));
     assert.ok(!observe({ frame_id }) && !observe({ region }));
+    assert.ok(observe({ frame_id, regions: Array(4).fill(region) }));
+    assert.ok(!observe({ frame_id, regions: Array(5).fill(region) }));
     for (const delta of [{ dx: 1 }, { dx: -1 }, { dy: -2 }, { dx: 0, dy: 2 }, { dx: -20, dy: 0 }]) {
         const scroll = { frame_id, action: 'scroll', ...delta };
         assert.ok(act(scroll));
