@@ -58,6 +58,9 @@ Use `npm.cmd` in PowerShell if needed.
 npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
 ```
 
+For optional **Windows window binding**, append `koffi@3.2.1` to the same
+install command. No extra module is needed for ordinary input or waits.
+
 ## Prepare storage and profiles before creating a session
 
 Merge this block into `hub.config.jsonc` and remove any old `allowedSessions`
@@ -329,6 +332,48 @@ Headless subagents never inherit them. A disabled device is unavailable
 under the Hub's [device settings](../reference/hub-settings.md#computer-use).
 
 ![Computer Use on a narrow screen with keyboard input disabled by the Hub](./assets/desktop-permissions.png)
+
+## Keep input in one window
+
+On Windows, focus the target and ask the agent to start with
+`computer_observe({"bind_window":true})`. Check the returned screenshot
+and `window_bound` before approving input. The Hub checks the foreground
+window before input and rejects pointer targets outside that window.
+If focus changes, restore it and request a fresh observation. The Hub
+never switches focus for you. A full observation with `bind_window: false`
+clears the binding. It also ends with the run.
+
+This optional check still captures the primary display. Focus can change
+while an input is in progress. Keep using an isolated desktop. If binding
+is unavailable, a request to bind fails without sending input.
+
+## Wait for the result of an action
+
+By default, `computer_act` waits 150 ms after input and returns one image.
+Use `wait_ms` (0–5000) for a different delay. For a slow update, add
+`wait_for` to wait for a visible change to settle. For example, watch
+the bottom quarter for up to three seconds after a short Space press.
+
+```json
+{
+  "frame_id": "<latest frame_id>",
+  "action": "key", "key": "space", "hold_ms": 60,
+  "wait_for": {
+    "region": { "left": 0, "top": 750, "width": 1000, "height": 250 },
+    "timeout_ms": 3000, "stable_ms": 200
+  }
+}
+```
+
+- `hold_ms` (1–500) applies only to a key. RobotJS also pauses for this
+  long after releasing it. Omit it to use the normal tap.
+- `wait_for: {}` watches the latest view for up to 2500 ms, including
+  the initial delay. Leave room for `stable_ms` (default 200) in the timeout.
+  Choose a smaller region to avoid background animation.
+- Local samples stay on the Hub. The final full screenshot reports
+  `wait_status` as `stable`, `unchanged` or `timeout` (change without
+  confirmed stability). Always check the result before acting again.
+  A timeout never causes a second input.
 
 ## Coordinates and detail
 

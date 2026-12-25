@@ -4,14 +4,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLayout, type Display, type Layout } from './display.ts';
 import type { Action, Capture, Job, Rect } from './operations.ts';
-
-interface Bitmap {
-    image: Buffer;
-    byteWidth: number;
-    bytesPerPixel: number;
-    width: number;
-    height: number;
-}
+import { signature, validateBitmap, waitForChange, type Bitmap } from './visual-wait.ts';
+import { foreground, type WindowGuard } from './window.ts';
 
 interface Robot {
     setXDisplayName(name: string): void;
@@ -22,6 +16,7 @@ interface Robot {
     moveMouse(x: number, y: number): void;
     mouseClick(button: string, double: boolean): void;
     scrollMouse(dx: number, dy: number): void;
+    setKeyboardDelay(ms: number): void;
     keyTap(key: string, modifiers: string[]): void;
     typeString(text: string): void;
 }
@@ -97,9 +92,7 @@ function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string, ma
     if (bounds.width * bounds.height > 34_000_000) throw new Error('display too large');
     const sampledAt = Date.now();
     const bitmap = robot.screen.capture(bounds.x, bounds.y, bounds.width, bounds.height);
-    const { image, byteWidth, bytesPerPixel: stride } = bitmap;
-    if (bitmap.width < 1 || bitmap.height < 1 || ![3, 4].includes(stride) || byteWidth < stride * bitmap.width
-        || image.length < byteWidth * bitmap.height) throw new Error('unsupported bitmap');
+    validateBitmap(bitmap);
     const longest = Math.max(bitmap.width, bitmap.height);
     // Limit pixels before encoding. Larger operator limits may still require
     // a smaller PNG to fit two frames in modality_assist's 16 MiB budget.
@@ -144,8 +137,28 @@ function main(): void {
         try {
             const { bounds, id: layout } = display;
             if (job.layout && layout !== job.layout) return send({ error: 'stale_frame' });
+            let guard: WindowGuard | undefined;
+            if (job.window !== undefined) {
+                if (process.platform !== 'win32') return send({ error: 'window_binding_unavailable' });
+                try { guard = foreground(require(join(dependencies, 'koffi')), job.window); }
+                catch { return send({ error: 'window_binding_unavailable' }); }
+                if (!guard.matches()) return send({ error: 'focus_lost' });
+            }
+            let waitStatus: Capture['waitStatus'];
             if (job.input) {
                 if (robot.getAccessibilityPermission() === false) return send({ error: 'permission_denied' });
+                if (job.input.action === 'key' && job.input.holdMs !== undefined) {
+                    // RobotJS applies this delay both inside keyTap and after release.
+                    // Keep both transitions in one synchronous native grant.
+                    robot.setKeyboardDelay(job.input.holdMs);
+                }
+                const wait = job.waitFor;
+                const sample = (rect: Rect) => {
+                    if (guard && !guard.matches()) throw new FocusLost();
+                    if (rect.width * rect.height > 34_000_000) throw new Error('display too large');
+                    return signature(robot.screen.capture(rect.x, rect.y, rect.width, rect.height));
+                };
+                const before = wait && sample(wait.region);
                 for (const step of steps(robot, job.input)) {
                     // Recheck after both the move and the button grant. A primary
                     // swap can leave the framebuffer dimensions unchanged.
@@ -163,26 +176,41 @@ function main(): void {
                         if (afterMove) return send({ error: 'pointer_moved_only' });
                         return send({ error: uncertain ? 'delivery_unknown' : 'stale_frame' });
                     }
+                    if (guard && !guard.matches(job.input, afterMove)) {
+                        if (afterMove) return send({ error: 'pointer_moved_only' });
+                        return send({ error: uncertain ? 'delivery_unknown' : 'focus_lost' });
+                    }
                     uncertain = true;
                     try { step(); }
                     catch { return send({ error: 'input_release_unknown' }); }
                 }
                 dispatched = true;
                 process.send!({ dispatched });
-                await delay(150);
+                const waitMs = job.waitMs ?? 150;
+                if (wait && before) waitStatus = await waitForChange(before, wait, waitMs, () => sample(wait.region));
+                else await delay(waitMs);
                 if (desktopLayout(robot.getDisplays()).id !== layout) return send({ error: 'stale_frame' });
             } else if (job.expires !== undefined && Date.now() >= job.expires) {
                 return send({ error: 'stale_frame' });
             }
+            if (guard && !guard.matches()) return send({ error: 'focus_lost' });
             const result = capture(robot, encode, job.region ?? bounds, layout, job.maxEdge);
+            if (guard) {
+                if (!guard.matches()) return send({ error: 'focus_lost' });
+                result.window = guard.id;
+            }
+            if (waitStatus) result.waitStatus = waitStatus;
             // Discard the pixels if RandR changed while sampling or encoding.
             if (desktopLayout(robot.getDisplays()).id !== layout) return send({ error: 'stale_frame' });
             send({ result });
-        } catch {
+        } catch (error) {
+            if (error instanceof FocusLost) return send({ error: 'focus_lost' });
             send({ error: uncertain && !dispatched ? 'delivery_unknown' : 'capture_failed' });
         }
     });
     process.send!({ ready: true });
 }
+
+class FocusLost extends Error {}
 
 try { main(); } catch { send({ error: 'desktop_unavailable' }); }

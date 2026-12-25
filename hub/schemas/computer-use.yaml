@@ -21,7 +21,11 @@
       - required: []
         not: {anyOf: [{required: [region]}, {required: [frame_id]}]}
       - required: [frame_id, region]
+        not: {required: [bind_window]}
     properties:
+      bind_window:
+        type: boolean
+        description: On a full Windows observation only, true binds the foreground window for this run. False clears the binding. On focus_lost stop and ask the user to restore focus.
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest frame identifier for a region., minLength: 1}
       region:
@@ -42,6 +46,7 @@
     Top left is (0,0), center is (500,500) and bottom right is (1000,1000).
     Move and clicks require x and y. Scroll at the current pointer with
     nonzero dx or dy. Omit x and y for scroll. Move first to reposition.
+    For delayed effects use wait_ms or wait_for. A stable image does not prove success.
     Key requires key. Type requires text. Never type secrets. Inspect the returned
     full screenshot using modality_assist to verify the effect. If uncertain,
     observe again before acting. Never automatically repeat an input.
@@ -66,6 +71,25 @@
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest unused frame identifier., minLength: 1}
       action: {type: string, description: Single input operation., enum: [move, click, double_click, scroll, key, type]}
+      hold_ms: {type: integer, description: Key only. Hold the key this long in milliseconds., minimum: 1, maximum: 500}
+      wait_ms: {type: integer, description: Delay after input before capture or polling. Defaults to 150 ms., minimum: 0, maximum: 5000}
+      wait_for:
+        type: object
+        description: Wait locally for a visual change followed by stability. Use {} for defaults. Only the final image is returned.
+        additionalProperties: false
+        properties:
+          timeout_ms: {type: integer, description: Total wait budget including wait_ms and stable_ms. Defaults to 2500., minimum: 200, maximum: 5000}
+          stable_ms: {type: integer, description: Required quiet period after a change. Defaults to 200., minimum: 50, maximum: 1000}
+          region:
+            type: object
+            description: Rectangle in the latest image. Left plus width and top plus height must each be at most 1000.
+            additionalProperties: false
+            required: [left, top, width, height]
+            properties:
+              left: {type: integer, description: Normalized left edge., minimum: 0, maximum: 999}
+              top: {type: integer, description: Normalized top edge., minimum: 0, maximum: 999}
+              width: {type: integer, description: Width in thousandths of the image width., minimum: 1, maximum: 1000}
+              height: {type: integer, description: Height in thousandths of the image height., minimum: 1, maximum: 1000}
       x: {type: integer, description: Normalized position from left to right., minimum: 0, maximum: 1000}
       y: {type: integer, description: Normalized position from top to bottom., minimum: 0, maximum: 1000}
       button: {type: string, description: Mouse button for clicks. Defaults to left., enum: [left, right, middle]}

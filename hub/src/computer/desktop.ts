@@ -23,6 +23,8 @@ const failures: Record<string, string> = {
     backend_unavailable: 'install the optional RobotJS and PNG modules in the Hub data directory',
     unsupported_environment: 'the Hub needs an interactive Windows, macOS or X11 desktop',
     capture_failed: 'the desktop helper could not capture a screenshot',
+    window_binding_unavailable: 'window binding needs Windows and the optional koffi module',
+    focus_lost: 'target window is no longer focused or the pointer target is outside it',
 };
 
 function helperEnvironment(): NodeJS.ProcessEnv {
