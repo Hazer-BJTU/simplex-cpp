@@ -21,7 +21,7 @@
     properties:
       bind_window:
         type: boolean
-        description: On a full Windows observation only, true binds the foreground window for this run. False clears the binding. On focus_lost stop and ask the user to restore focus.
+        description: On Windows, true binds the foreground window when the full observation executes after approval. Verify the target in the screenshot. False clears the binding. Stop on focus_lost.
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest frame identifier for a region., minLength: 1}
       region:
@@ -54,28 +54,28 @@
     anyOf:
       - required: [x, "y"]
         properties: {action: {enum: [move]}}
-        not: {anyOf: [{required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [x, "y"]
         properties: {action: {enum: [click, double_click]}}
-        not: {anyOf: [{required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [dx]
         properties: {action: {enum: [scroll]}, dx: {minimum: 1}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [dx]
         properties: {action: {enum: [scroll]}, dx: {maximum: -1}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [dy]
         properties: {action: {enum: [scroll]}, dy: {minimum: 1}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [dy]
         properties: {action: {enum: [scroll]}, dy: {maximum: -1}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}, {required: [hold_ms]}]}
       - required: [key]
         properties: {action: {enum: [key]}}
         not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [text]}]}
       - required: [text]
         properties: {action: {enum: [type]}}
-        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}]}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [hold_ms]}]}
     properties:
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest unused frame identifier., minLength: 1}

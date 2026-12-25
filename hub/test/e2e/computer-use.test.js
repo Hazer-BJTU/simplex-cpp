@@ -66,7 +66,8 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(document));
 
-    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' }];
+    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' },
+        { action: 'click', x: 500, y: 500, hold_ms: 50 }];
     const valid = { action: 'scroll', dx: 0, dy: 2 };
     const steps = [...invalid, valid];
     const replies = [];

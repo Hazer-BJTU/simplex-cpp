@@ -28,26 +28,35 @@ function send(message: object): void {
     process.send!(message, () => process.disconnect?.());
 }
 
+/** A click step carries the number of complete clicks since the pointer move. */
+interface Step { run: () => void; clicksDispatched?: 0 | 1 }
+
 /** Each step must leave all keys and buttons released before asking for another grant. */
-function* steps(robot: Robot, input: Action): Generator<() => void> {
+function* steps(robot: Robot, input: Action, bound: boolean): Generator<Step> {
     switch (input.action) {
         case 'move':
         case 'click':
         case 'double_click':
-            yield () => robot.moveMouse(input.x, input.y);
-            if (input.action !== 'move') yield () => robot.mouseClick(input.button, input.action === 'double_click');
+            yield { run: () => robot.moveMouse(input.x, input.y) };
+            if (input.action === 'move') break;
+            // RobotJS performs both Windows clicks inside one native call.
+            // Bound windows need a fresh grant and target check between them.
+            yield { clicksDispatched: 0, run: () => robot.mouseClick(input.button, !bound && input.action === 'double_click') };
+            if (bound && input.action === 'double_click') {
+                yield { clicksDispatched: 1, run: () => robot.mouseClick(input.button, false) };
+            }
             break;
         case 'scroll': {
             // RobotJS uses native wheel deltas on Windows, pixels on macOS and
             // X11 button steps. Positive native values move left and up.
             const step = process.platform === 'win32' ? 120 : process.platform === 'darwin' ? 40 : 1;
-            yield () => robot.scrollMouse(-input.dx * step, -input.dy * step);
+            yield { run: () => robot.scrollMouse(-input.dx * step, -input.dy * step) };
             break;
         }
         case 'type':
-            for (const character of input.text) yield () => robot.typeString(character);
+            for (const character of input.text) yield { run: () => robot.typeString(character) };
             break;
-        case 'key': yield () => robot.keyTap(input.key, input.modifiers); break;
+        case 'key': yield { run: () => robot.keyTap(input.key, input.modifiers) }; break;
     }
 }
 
@@ -159,29 +168,26 @@ function main(): void {
                     return signature(robot.screen.capture(rect.x, rect.y, rect.width, rect.height));
                 };
                 const before = wait && sample(wait.region);
-                for (const step of steps(robot, job.input)) {
-                    // Recheck after both the move and the button grant. A primary
-                    // swap can leave the framebuffer dimensions unchanged.
-                    const afterMove = uncertain && (job.input.action === 'click' || job.input.action === 'double_click');
+                for (const { run, clicksDispatched } of steps(robot, job.input, !!guard)) {
+                    // Preserve RobotJS's inter-click pause, before requesting the next grant.
+                    if (clicksDispatched === 1) await delay(200);
+                    const afterMove = clicksDispatched !== undefined;
                     const grant = new Promise<unknown>(resolve => process.once('message', resolve));
-                    process.send!({ inputReady: true });
+                    process.send!({ inputReady: true, clicksDispatched });
                     const granted = await grant === 'input';
+                    const stop = (reason: 'focus_lost' | 'stale_frame') => send({
+                        error: uncertain && !afterMove ? 'delivery_unknown' : reason, clicksDispatched,
+                    });
+                    if (!granted) return stop('stale_frame');
                     if (afterMove) {
-                        let current: Layout;
-                        try { current = desktopLayout(robot.getDisplays()); }
-                        catch { return send({ error: 'pointer_moved_only' }); }
-                        if (current.id !== layout) return send({ error: 'pointer_moved_only' });
+                        // A primary swap can leave framebuffer dimensions unchanged.
+                        try { if (desktopLayout(robot.getDisplays()).id !== layout) return stop('stale_frame'); }
+                        catch { return stop('stale_frame'); }
                     }
-                    if (!granted || job.expires === undefined || Date.now() >= job.expires) {
-                        if (afterMove) return send({ error: 'pointer_moved_only' });
-                        return send({ error: uncertain ? 'delivery_unknown' : 'stale_frame' });
-                    }
-                    if (guard && !guard.matches(job.input, afterMove)) {
-                        if (afterMove) return send({ error: 'pointer_moved_only' });
-                        return send({ error: uncertain ? 'delivery_unknown' : 'focus_lost' });
-                    }
+                    if (guard && !guard.matches(job.input, afterMove)) return stop('focus_lost');
+                    if (job.expires === undefined || Date.now() >= job.expires) return stop('stale_frame');
                     uncertain = true;
-                    try { step(); }
+                    try { run(); }
                     catch { return send({ error: 'input_release_unknown' }); }
                 }
                 dispatched = true;

@@ -335,13 +335,24 @@ under the Hub's [device settings](../reference/hub-settings.md#computer-use).
 
 ## Keep input in one window
 
-On Windows, focus the target and ask the agent to start with
-`computer_observe({"bind_window":true})`. Check the returned screenshot
-and `window_bound` before approving input. The Hub checks the foreground
-window before input and rejects pointer targets outside that window.
-If focus changes, restore it and request a fresh observation. The Hub
-never switches focus for you. A full observation with `bind_window: false`
-clears the binding. It also ends with the run.
+On Windows, `computer_observe({"bind_window":true})` binds the foreground
+window **when the approved observation runs**. Clicking **Approve** on
+the target desktop can bring the panel to the front and bind it instead.
+
+1. Keep **Ask** enabled. Where possible, approve from a trusted second
+   device while the intended application has focus on the Hub desktop.
+2. Start with observation only. Check the returned screenshot for the
+   intended window and its active control, such as a focused text field.
+   `window_bound: true` only confirms that a window was bound.
+3. If you cannot verify the target, decline input. Clear a mistaken
+   binding with a full observation using `bind_window: false`, then bind
+   again. If the approval panel keeps taking focus, stay in view-only mode.
+
+The Hub checks the foreground window before input and the pointer target
+before each click. If focus changes, restore it and observe again.
+If a double-click stops after the first click, `clicks_dispatched: 1`
+means that click already went out. Check its effect before any further
+input. The Hub never switches focus for you. The binding ends with the run.
 
 This optional check still captures the primary display. Focus can change
 while an input is in progress. Keep using an isolated desktop. If binding
