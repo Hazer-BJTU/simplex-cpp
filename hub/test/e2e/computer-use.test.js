@@ -66,7 +66,8 @@ for (const direct of [false, true]) it('rejects invalid desktop calls before app
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(document));
 
-    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' }];
+    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' },
+        { action: 'click', x: 500, y: 500, hold_ms: 50 }];
     const valid = { action: 'scroll', dx: 0, dy: 2 };
     const steps = [...invalid, valid];
     const replies = [];
@@ -157,7 +158,8 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
                 return call('computer_act', { action: 'scroll', dy: 1, x: 500, y: 500, frame_id: frame });
             }
             if (driver.length === 4) {
-                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
+                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame,
+                    wait_ms: 0, wait_for: { timeout_ms: 200, stable_ms: 50 } });
             }
             if (driver.length === 5) return call('computer_observe', {
                 frame_id: frame, region: { left: 0, top: 0, width: 5, height: 5 },
@@ -200,6 +202,7 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         }
         assert.match(driver[3].messages.at(-1).content, /Omit x and y/);
         const after = driver[4].messages.at(-1).content;
+        assert.match(after, /\[\[wait_status\]\]: unchanged/);
         assert.match(after, /\[\[input_dispatched\]\]: true/);
         assert.match(after, /\[\[frame_id\]\]: frame-/);
         assert.ok(!after.includes(frame));

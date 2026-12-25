@@ -12,6 +12,7 @@ import { snapshotConfigs } from '../src/configurations/session.ts';
 import { ComputerService } from '../src/computer/service.ts';
 import { clearOrphans, ScreenshotCleanup, screenshotRoot, workerDirectory } from '../src/computer/screenshots.ts';
 import { robotDesktop } from '../src/computer/desktop.ts';
+import { ToolFailure } from '../src/worker/tool-context.ts';
 import { x11Layout } from '../src/computer/display.ts';
 import { input, observation } from '../src/computer/operations.ts';
 import { fakeDesktop, output, report } from './helpers/desktop.js';
@@ -39,10 +40,10 @@ it('validates desktop coordinates, crop pairs and scroll fields before approval 
     for (const delta of [{}, { dx: 0 }, { dy: 0 }, { dx: 0, dy: 0 }]) {
         assert.ok(!act({ frame_id, action: 'scroll', ...delta }));
     }
-    const fields = { x: 50, y: 60, button: 'left', dx: 2, dy: 1, key: 'a', modifiers: ['shift'], text: 'abc' };
+    const fields = { x: 50, y: 60, button: 'left', dx: 2, dy: 1, key: 'a', modifiers: ['shift'], hold_ms: 50, text: 'abc' };
     for (const [action, allowed] of Object.entries({
         move: ['x', 'y'], click: ['x', 'y', 'button'], double_click: ['x', 'y', 'button'],
-        scroll: ['dx', 'dy'], key: ['key', 'modifiers'], type: ['text'],
+        scroll: ['dx', 'dy'], key: ['key', 'modifiers', 'hold_ms'], type: ['text'],
     })) {
         const args = { frame_id, action, ...Object.fromEntries(allowed.map(k => [k, fields[k]])) };
         assert.ok(act(args), action);
@@ -574,6 +575,184 @@ function installNativeFixture(t, root, width, height, methods) {
     install('pngjs', 'exports.PNG = {sync:{write:({width,data})=>width>5?Buffer.alloc(8388609):data}};');
     return { events, release, layout, captures, install };
 }
+
+it('rejects malformed waits, key holds and window options before consuming a frame', async t => {
+    const { observe, act, calls } = fixture(t);
+    const { frame_id } = await observe();
+    const key = { action: 'key', key: 'space' };
+    for (const args of [
+        { hold_ms: 501 }, { hold_ms: 0 }, { hold_ms: 1.2 }, { wait_ms: -1 }, { wait_ms: 5001 },
+        { wait_for: null }, { wait_for: [] }, { wait_for: { stable_ms: 1001 } },
+        { wait_for: { timeout_ms: 5001 } }, { wait_for: { timeout_ms: 300, stable_ms: 200 } },
+        { wait_for: { region: { left: 1, top: 1, width: 400, height: 3 } } },
+        { wait_for: { auto_retry: true } }, { action: 'type', key: undefined, text: 'a', hold_ms: 30 },
+        { bind_window: false },
+    ]) await assert.rejects(act(frame_id, { ...key, ...args }), { code: 'invalid_arguments' });
+    for (const args of [{ bind_window: 'test' }, { bind_window: true, frame_id }]) {
+        await assert.rejects(observe(args), { code: 'invalid_arguments' });
+    }
+    await assert.rejects(act(frame_id, { action: 'move', x: 1, y: 2, hold_ms: 10 }), { code: 'invalid_arguments' });
+    const result = await act(frame_id, key);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].waitMs, 150);
+    assert.equal(calls[1].input.holdMs, undefined);
+    assert.equal(result.wait_status, undefined);
+});
+
+it('holds a key once and polls a region locally before publishing only the settled full view', async t => {
+    const { observe, act, events, install } = nativeFixture(t, 4, 4, [
+        'setKeyboardDelay(ms) { log("hold=" + ms + ";"); },',
+        'keyTap(key) { log("tap=" + key + ";"); this.screen.pressed = true; },',
+        'screen: { n: 0, capture(x,y,w,h) {',
+        'log([x,y,w,h].join(",")+";");',
+        'const color = this.pressed ? (++this.n < 2 ? 0 : this.n < 3 ? 60 : 120) : 0;',
+        'return {width:w,height:h,byteWidth:w*4,bytesPerPixel:4,image:Buffer.alloc(4*w*h,color)}; } },',
+    ].join('\n'));
+    install('pngjs', 'exports.PNG={sync:{write:({data})=>{require("node:fs").appendFileSync('
+        + JSON.stringify(events) + ',"encode;");return data}}};');
+    const coordinate_space = 'normalized';
+    const first = await observe({ coordinate_space });
+    const after = await act(first.frame_id, { coordinate_space, action: 'key', key: 'space', hold_ms: 45,
+        wait_ms: 0, wait_for: { region: { left: 500, top: 250, width: 500, height: 500 }, stable_ms: 80 } });
+    assert.equal(after.wait_status, 'stable');
+    assert.equal(after.input_dispatched, true);
+    assert.equal(readFileSync(after.path)[0], 120);
+    assert.match(readFileSync(events, 'utf8'),
+        /^0,0,4,4;encode;hold=45;2,1,2,2;tap=space;(?:2,1,2,2;){4,}0,0,4,4;encode;$/);
+});
+
+it('returns the final image on no change or continuous animation without a second input', async t => {
+    const { observe, act, events } = nativeFixture(t, 2, 2, [
+        'keyTap(k) { log(k); this.screen.animate = k === "b"; },',
+        'screen: { n: 0, capture() { return {width:2,height:2,byteWidth:8,bytesPerPixel:4,',
+        'image:Buffer.alloc(16, this.animate ? (++this.n%2 ? 255 : 0) : 0)}; } },',
+    ].join('\n'));
+    let frame = await observe();
+    for (const [key, status] of [['a', 'unchanged'], ['b', 'timeout']]) {
+        frame = await act(frame.frame_id, { action: 'key', key, wait_ms: 0,
+            wait_for: { timeout_ms: 310, stable_ms: 200 } });
+        assert.equal(frame.wait_status, status);
+        assert.ok(existsSync(frame.path));
+        assert.equal(frame.input_dispatched, true);
+    }
+    assert.equal(readFileSync(events, 'utf8'), 'ab');
+});
+
+it('does not confirm stability when sampling crosses the deadline', async t => {
+    // The change at 175 ms needs until 375 ms to settle, beyond the 300 ms budget.
+    const { observe, act, events } = nativeFixture(t, 2, 2, [
+        'keyTap() { log("key;"); this.screen.times = [175,285,393,410];',
+        'let now=0; Object.defineProperty(performance,"now",{value:()=>now});',
+        'this.screen.advance = ms => { now=ms; log(ms+";"); }; },',
+        'screen: { capture() { if(this.times) this.advance(this.times.shift());',
+        'return {width:2,height:2,byteWidth:8,bytesPerPixel:4,image:Buffer.alloc(16,this.times ? 255 : 0)}; } },',
+    ].join('\n'));
+    const first = await observe();
+    const result = await act(first.frame_id, { action: 'key', key: 'a', wait_ms: 80,
+        wait_for: { timeout_ms: 300, stable_ms: 200 } });
+    assert.equal(result.wait_status, 'timeout');
+    assert.equal(result.input_dispatched, true);
+    assert.equal(readFileSync(result.path)[0], 255);
+    assert.equal(readFileSync(events, 'utf8'), 'key;175;285;393;410;');
+});
+
+it('requires a fresh grant and a matching window, cursor, layout and frame for the second Windows click',
+    { skip: process.platform !== 'win32' }, async t => {
+        const { observe, act, config, install, events, release } = nativeFixture(t, 4, 4, [
+            'getScreenCapturePermission() {',
+            '  process.on("message", msg => { if (msg === "input") log("grant;"); }); return true; },',
+            'getDisplays() { return [{x:0,y:0,width:globalThis.change==="layout" ? 3 : 4,height:4,isMain:true}]; },',
+            'moveMouse() { log("move;"); },',
+            'mouseClick(button, double) { log(double ? "pair;" : "click;");',
+            '  globalThis.change=fs.readFileSync(release,"utf8");',
+            '  if (globalThis.change==="expiry") Date.now=()=>Number.MAX_SAFE_INTEGER; }',
+        ].join('\n'));
+        install('koffi', [
+            'exports.struct = () => {};',
+            'exports.load = () => ({ func: sig => ({',
+            'GetForegroundWindow: () => globalThis.change==="focus" ? 2 : 1,',
+            'GetWindowThreadProcessId: (handle,pid) => {pid[0]=99;return 10;},',
+            'WindowFromPoint: () => globalThis.change==="hit" ? 2 : 1, GetAncestor: h => h,',
+            'GetCursorPos: p => {p.x=globalThis.change==="cursor" ? 2 : 1; p.y=0; return 1;}',
+            '})[sig.split(" ")[2].split("(")[0]] });',
+        ].join('\n'));
+        const action = { action: 'double_click', x: 1, y: 0, wait_ms: 0 };
+        for (const change of ['focus', 'cursor', 'hit', 'layout', 'expiry', 'none']) {
+            writeFileSync(release, change);
+            writeFileSync(events, '');
+            const { frame_id } = await observe({ bind_window: true });
+            const result = await act(frame_id, action);
+            const prefix = 'grant;move;grant;click;grant;';
+            assert.equal(readFileSync(events, 'utf8'), prefix + (change === 'none' ? 'click;' : ''), change);
+            if (change === 'none') {
+                assert.ok(result.frame_id && result.input_dispatched);
+                continue;
+            }
+            assert.equal(result.reason, ['layout', 'expiry'].includes(change) ? 'stale_frame' : 'focus_lost');
+            assert.equal(result.partial_delivery, true);
+            assert.equal(result.clicks_dispatched, 1);
+            assert.equal(result.screenshot_available, false);
+            await assert.rejects(act(frame_id, action), { code: 'stale_frame' });
+        }
+        // The Hub can also reject the second grant before the helper rechecks the frame.
+        writeFileSync(events, '');
+        let admissions = 0;
+        await assert.rejects(robotDesktop(config.dataDir)({
+            maxEdge: 4, window: '1/99/10', expires: Date.now() + 5000, input: { ...action, button: 'left' },
+        }, new AbortController().signal, () => {
+            if (++admissions === 4) throw new ToolFailure('stale_frame', 'expired at grant');
+        }, () => assert.fail('double-click unexpectedly completed')), { code: 'stale_frame', clicks: 1 });
+        assert.equal(readFileSync(events, 'utf8'), 'grant;move;grant;click;');
+    });
+
+it('fails closed if the optional window guard is unavailable', async t => {
+    const { observe, captures } = nativeFixture(t, 3, 3);
+    await assert.rejects(observe({ bind_window: true }), { code: 'window_binding_unavailable' });
+    assert.equal(existsSync(captures), false);
+    assert.ok((await observe()).frame_id);
+});
+
+it('keeps the bound window across frames and failed calls and rechecks focus before every grant',
+    { skip: process.platform !== 'win32' }, async t => {
+        const { observe, act, install, events, release } = nativeFixture(t, 4, 4,
+            'keyTap(k) { log(k); if (k === "b") fs.writeFileSync(release, "2"); },'
+            + 'typeString(k) { log(k); fs.writeFileSync(release, "2"); }');
+        install('koffi', [
+            'const fs = require("node:fs"); const state = ' + JSON.stringify(release) + ';',
+            'exports.struct = () => {};',
+            'exports.load = () => ({ func: sig => ({',
+            'GetForegroundWindow: () => Number(fs.readFileSync(state)),',
+            'GetWindowThreadProcessId: (handle,pid) => { pid[0] = 99; return 10; },',
+            'WindowFromPoint: p => p.x === 1 ? 1 : 3, GetAncestor: h => h,',
+            'GetCursorPos: p => {p.x=2;p.y=0;return 1;}',
+            '})[sig.split(" ")[2].split("(")[0]] });',
+        ].join('\n'));
+        writeFileSync(release, '1');
+        const first = await observe({ bind_window: true });
+        assert.equal(first.window_bound, true);
+        const second = await act(first.frame_id, { action: 'key', key: 'a', wait_ms: 0 });
+        assert.equal(second.window_bound, true);
+        writeFileSync(release, '2');
+        await assert.rejects(act(second.frame_id, { action: 'key', key: 'x' }), { code: 'focus_lost' });
+        await assert.rejects(observe(), { code: 'focus_lost' });
+        await assert.rejects(observe({ bind_window: true }), { code: 'focus_lost' });
+        writeFileSync(release, '1');
+        await assert.rejects(act((await observe()).frame_id, { action: 'click', x: 3, y: 0 }), { code: 'focus_lost' });
+        const moved = await act((await observe()).frame_id, { action: 'click', x: 1, y: 0 });
+        assert.equal(moved.pointer_move_dispatched, true);
+        assert.equal(moved.click_dispatched, false);
+        assert.equal(moved.clicks_dispatched, 0);
+        assert.equal(moved.reason, 'focus_lost');
+        const lost = await act((await observe()).frame_id, { action: 'key', key: 'b', wait_ms: 0, wait_for: {} });
+        assert.equal(lost.input_dispatched, true);
+        assert.equal(lost.reason, 'focus_lost');
+        assert.equal(lost.screenshot_available, false);
+        writeFileSync(release, '1');
+        await assert.rejects(act((await observe()).frame_id, { action: 'type', text: 'cd' }), { code: 'delivery_unknown' });
+        assert.equal(readFileSync(events, 'utf8'), 'a1,0bc');
+        assert.equal((await observe({ bind_window: false })).window_bound, undefined);
+        assert.ok((await observe()).frame_id);
+    });
 
 it('limits the first encode of 4K frames and recaptures a small region at native detail', async t => {
     const { observe, act, events, captures, install } = nativeFixture(t, 3840, 2160, 'mouseClick() { log(":click"); }');
