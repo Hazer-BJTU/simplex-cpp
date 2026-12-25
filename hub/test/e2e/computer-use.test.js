@@ -34,12 +34,81 @@ function installTestScreen(t, root, large = false) {
         'module.exports = { setXDisplayName() {}, getAccessibilityPermission: () => true,',
         'getScreenCapturePermission: () => true, getDisplays: () => [{isMain:true,x:0,y:0,width:1,height:1}],',
         'screen: {capture: () => ({width:1,height:1,byteWidth:4,bytesPerPixel:4,image:Buffer.alloc(4)})},',
+        'scrollMouse: () => record("scroll"),',
         'moveMouse: (x,y) => record([x,y].join(",")), mouseClick: button => {',
         'record(button); if (button === "right") throw Error("private native detail"); } };',
     ].join('\n'));
     install('pngjs', 'exports.PNG = {sync:{write:()=>Buffer.from("' + png.toString('base64') + '","base64")}};');
     return { events, png };
 }
+
+for (const direct of [false, true]) it('rejects invalid desktop calls before approval in '
+    + (direct ? 'direct' : 'reference') + ' mode', { skip: e2eSkip, timeout: 60000 }, async t => {
+    const ctx = await startE2eHub({ computerUse: { enabled: true,
+        allowedSessions: ['desktop'], permissions: { mouse: true } } });
+    const panel = await connectWorker(ctx.wsBase + '/panel/ws');
+    const root = ctx.config.dataDir;
+    t.after(async () => {
+        await panel.close();
+        await ctx.hub.stop();
+        rmSync(root, { recursive: true, force: true });
+    });
+    const { events } = installTestScreen(t, root);
+    const spec = { provider: 'mock', model: 'mock-auto' };
+    const session = ctx.hub.registry.create('desktop', spec);
+    const { document } = renderSessionConfig({ config: ctx.config, sessionId: session.id, rawSpec: spec,
+        endpoints: ctx.hub.supervisor.endpointsFor(session.id, session.token), mock: { baseUrl: ctx.hub.mock.baseUrl } });
+    document.tools = { intrinsic: ['hub_remote_call'] };
+    if (direct) document.providers[document.driver_model].endpoint.extras = { multimodal_tool_results: true };
+    const file = direct ? 'computer-use-direct.yaml' : 'computer-use.yaml';
+    document.hub_remote_call.tools = parse(readFileSync(new URL('../../schemas/' + file, import.meta.url), 'utf8'));
+    const path = workerConfigPath(ctx.config, session.id);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(document));
+
+    const invalid = [{ action: 'scroll', dy: 0 }, { action: 'move', x: 500, y: 500, button: 'left' }];
+    const valid = { action: 'scroll', dx: 0, dy: 2 };
+    const steps = [...invalid, valid];
+    const replies = [];
+    let frame;
+    ctx.hub.mock.scenarioDelta = (_, body) => {
+        const last = body.messages.at(-1);
+        if (last.role === 'tool') {
+            const text = typeof last.content === 'string' ? last.content : last.content[0].text;
+            replies.push(text);
+            if (replies.length === 1) frame = /\[\[frame_id\]\]: ([^\n]+)/.exec(text)?.[1];
+        }
+        const index = replies.length;
+        if (index > steps.length) return { text: 'done' };
+        const args = index === 0 ? {} : { ...steps[index - 1], frame_id: frame };
+        return { toolCall: { index: 0, id: 'call-' + index, type: 'function', function: {
+            name: index === 0 ? 'computer_observe' : 'computer_act', arguments: JSON.stringify(args),
+        } } };
+    };
+    const started = await ctx.hub.supervisor.start(session);
+    assert.equal(started.ok, true, started.error);
+    await until(() => session.connected && session.workerCapabilities, { timeout: 15000 });
+    panel.send({ type: 'subscribe', session: session.id });
+    await panel.waitFor(m => m.type === 'subscribed');
+    panel.send({ type: 'input', session: session.id, request_id: 'validate',
+        content: [{ type: 'text', modality: 'text', raw: 'validate' }] });
+    const approvals = new Map();
+    for (;;) {
+        const msg = await panel.waitFor(m => m.envelope?.event === 'run_finished'
+            || (m.type === 'confirmation' && m.open && !approvals.has(m.confirmation.confirmation_id)),
+        { timeout: 15000 });
+        if (msg.envelope) break;
+        const { confirmation_id, call } = msg.confirmation;
+        approvals.set(confirmation_id, call.arguments);
+        panel.send({ type: 'confirmation', session: session.id, confirmation_id, decision: 'approved' });
+    }
+    assert.ok(frame);
+    assert.equal(replies.length, steps.length + 1);
+    assert.deepEqual([...approvals.values()], [{ coordinate_space: 'normalized' },
+        { ...valid, frame_id: frame, coordinate_space: 'normalized' }]);
+    assert.match(replies.at(-1), /\[\[input_dispatched\]\]: true/);
+    assert.equal(readFileSync(events, 'utf8'), 'scroll');
+});
 
 it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes it on finish',
     { skip: e2eSkip, timeout: 60000 }, async t => {
@@ -64,7 +133,8 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             new URL('../../schemas/computer-use.yaml', import.meta.url), 'utf8'));
         const path = workerConfigPath(ctx.config, session.id);
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, stringify(document));
+        // Preserve string property names such as "y" for the YAML 1.1 worker.
+        writeFileSync(path, JSON.stringify(document));
 
         const driver = [], vision = [];
         let frame, file;
@@ -84,10 +154,16 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
                 if (file) return call('modality_assist', { path: [file], request: 'Locate the target on a 0..1000 scale.' });
             }
             if (driver.length === 3 && last.content.includes('Target at')) {
-                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
+                return call('computer_act', { action: 'scroll', dy: 1, x: 500, y: 500, frame_id: frame });
             }
             if (driver.length === 4) {
-                const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(last.content)?.[1];
+                return call('computer_act', { action: 'click', x: 500, y: 500, frame_id: frame });
+            }
+            if (driver.length === 5) return call('computer_observe', {
+                frame_id: frame, region: { left: 0, top: 0, width: 5, height: 5 },
+            });
+            if (driver.length === 6) {
+                const next = /\[\[frame_id\]\]: ([^\n]+)/.exec(driver[4].messages.at(-1).content)?.[1];
                 if (next) return call('computer_act', { action: 'click', button: 'right', x: 1000, y: 1000, frame_id: next });
             }
             return { text: 'done' };
@@ -110,7 +186,7 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
             panel.send({ type: 'confirmation', session: session.id,
                 confirmation_id: message.confirmation.confirmation_id, decision: 'approved' });
         }
-        assert.equal(approvals.length, 3, driver.at(-1)?.messages.at(-1)?.content);
+        assert.equal(approvals.length, 4, driver.at(-1)?.messages.at(-1)?.content);
         assert.match(driver[1].messages.at(-1).content, /\[\[coordinate_space\]\]: normalized/);
         assert.match(driver[1].messages.at(-1).content, /normalized integers.*\(1000,1000\)/);
         assert.equal(vision.length, 1);
@@ -122,11 +198,13 @@ it('keeps PNGs in the auxiliary exchange, acts on a referenced frame and removes
         for (const content of [saved, JSON.stringify(driver), JSON.stringify(panel.messages)]) {
             assert.doesNotMatch(content, /data:image|iVBORw0KGgo/);
         }
-        const after = driver[3].messages.at(-1).content;
+        assert.match(driver[3].messages.at(-1).content, /Omit x and y/);
+        const after = driver[4].messages.at(-1).content;
         assert.match(after, /\[\[input_dispatched\]\]: true/);
         assert.match(after, /\[\[frame_id\]\]: frame-/);
         assert.ok(!after.includes(frame));
-        const uncertain = driver[4].messages.at(-1).content;
+        assert.match(driver[5].messages.at(-1).content, /stale_frame.*new frame_id/);
+        const uncertain = driver[6].messages.at(-1).content;
         assert.match(uncertain, /delivery_unknown/);
         assert.match(uncertain, /input may already have occurred/i);
         assert.match(uncertain, /observe.*before/i);
@@ -141,7 +219,7 @@ it('refuses standalone direct desktop tools before starting a driver without ima
         t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
         const path = join(root, 'worker.yaml');
         const desktop = parse(readFileSync(new URL('../../schemas/computer-use-direct.yaml', import.meta.url), 'utf8'));
-        writeFileSync(path, stringify({
+        writeFileSync(path, JSON.stringify({
             providers: { driver: { plugin: 'deepseek', model: 'mock-auto', endpoint: {
                 base_url: 'http://127.0.0.1:1', auth: { scheme: 'none' },
             } } },

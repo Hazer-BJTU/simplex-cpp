@@ -4,6 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { it } from 'node:test';
+import Ajv from 'ajv';
+import { parse } from 'yaml';
 import { loadConfig, parseConfigText, validateConfig } from '../src/config.ts';
 import { ConfigurationStore, launchDocument } from '../src/configurations/store.ts';
 import { snapshotConfigs } from '../src/configurations/session.ts';
@@ -19,6 +21,37 @@ import { connectWorker, until, workerEvent } from './helpers/worker.js';
 
 const policy = { enabled: true, allowedSessions: ['one', 'two'], permissions: { mouse: true, keyboard: true } };
 const desktop = { x: -800, y: 20, width: 800, height: 600 };
+
+it('validates desktop coordinates, crop pairs and scroll fields before approval in either mode', () => {
+    const load = suffix => parse(readFileSync(new URL('../schemas/computer-use' + suffix + '.yaml', import.meta.url),
+        'utf8')).map(tool => tool.argument_schema);
+    const schemas = load('');
+    assert.deepEqual(load('-direct'), schemas);
+    const [observe, act] = schemas.map(schema => new Ajv({ strict: false }).compile(schema));
+    const frame_id = 'latest', region = { left: 10, top: 20, width: 50, height: 100 };
+    assert.ok(observe({}) && observe({ frame_id, region }));
+    assert.ok(!observe({ frame_id }) && !observe({ region }));
+    for (const delta of [{ dx: 1 }, { dx: -1 }, { dy: -2 }, { dx: 0, dy: 2 }, { dx: -20, dy: 0 }]) {
+        const scroll = { frame_id, action: 'scroll', ...delta };
+        assert.ok(act(scroll));
+        assert.ok(!act({ ...scroll, x: 500 }) && !act({ ...scroll, y: 500 }));
+    }
+    for (const delta of [{}, { dx: 0 }, { dy: 0 }, { dx: 0, dy: 0 }]) {
+        assert.ok(!act({ frame_id, action: 'scroll', ...delta }));
+    }
+    const fields = { x: 50, y: 60, button: 'left', dx: 2, dy: 1, key: 'a', modifiers: ['shift'], text: 'abc' };
+    for (const [action, allowed] of Object.entries({
+        move: ['x', 'y'], click: ['x', 'y', 'button'], double_click: ['x', 'y', 'button'],
+        scroll: ['dx', 'dy'], key: ['key', 'modifiers'], type: ['text'],
+    })) {
+        const args = { frame_id, action, ...Object.fromEntries(allowed.map(k => [k, fields[k]])) };
+        assert.ok(act(args), action);
+        for (const [k, v] of Object.entries(fields)) {
+            if (!allowed.includes(k)) assert.ok(!act({ ...args, [k]: v }), action + ' with ' + k);
+        }
+    }
+    assert.ok(!act({ frame_id, action: 'move', x: 1010, y: 50 }));
+});
 
 function fixture(t, options = {}, implementation) {
     const config = testConfig({ computerUse: { ...policy, ...options } });

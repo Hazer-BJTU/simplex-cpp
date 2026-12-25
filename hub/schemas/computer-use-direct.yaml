@@ -8,10 +8,15 @@
     Omit arguments for a full view. For finer detail supply the latest frame_id
     and region together. Use normalized coordinates from (0,0) at top left to
     (1000,1000) at bottom right of the latest image, including a crop.
-    Each new view supersedes the previous frame for input.
+    A crop replaces the old frame for both actions and further crops.
+    Use the new frame_id and coordinates relative to the new image.
   argument_schema:
     type: object
     additionalProperties: false
+    anyOf:
+      - required: []
+        not: {anyOf: [{required: [region]}, {required: [frame_id]}]}
+      - required: [frame_id, region]
     properties:
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest frame identifier for a region., minLength: 1}
@@ -31,7 +36,8 @@
     Dispatch one input to the authorized desktop using the latest frame_id.
     Use normalized integers relative to the latest image, including a crop.
     Top left is (0,0), center is (500,500) and bottom right is (1000,1000).
-    Move and clicks require x and y. Scroll at the pointer with dx or dy.
+    Move and clicks require x and y. Scroll at the current pointer with
+    nonzero dx or dy. Omit x and y for scroll. Move first to reposition.
     Key requires key. Type requires text. Never type secrets. Inspect the attached
     full screenshot directly to verify the effect. The path is a temporary
     cached PNG. If uncertain, observe again before acting. Never automatically
@@ -40,6 +46,31 @@
     type: object
     additionalProperties: false
     required: [frame_id, action]
+    anyOf:
+      - required: [x, "y"]
+        properties: {action: {enum: [move]}}
+        not: {anyOf: [{required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [x, "y"]
+        properties: {action: {enum: [click, double_click]}}
+        not: {anyOf: [{required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dx]
+        properties: {action: {enum: [scroll]}, dx: {minimum: 1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dx]
+        properties: {action: {enum: [scroll]}, dx: {maximum: -1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dy]
+        properties: {action: {enum: [scroll]}, dy: {minimum: 1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [dy]
+        properties: {action: {enum: [scroll]}, dy: {maximum: -1}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [key]}, {required: [modifiers]}, {required: [text]}]}
+      - required: [key]
+        properties: {action: {enum: [key]}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [text]}]}
+      - required: [text]
+        properties: {action: {enum: [type]}}
+        not: {anyOf: [{required: [x]}, {required: ["y"]}, {required: [button]}, {required: [dx]}, {required: [dy]}, {required: [key]}, {required: [modifiers]}]}
     properties:
       coordinate_space: {type: string, description: Use 0..1000 on each axis., enum: [normalized], default: normalized}
       frame_id: {type: string, description: Latest unused frame identifier., minLength: 1}

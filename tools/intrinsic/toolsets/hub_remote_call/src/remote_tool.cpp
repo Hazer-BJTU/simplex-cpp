@@ -59,7 +59,26 @@ bool settle(Json& value, const Json& schema, std::size_t& remaining)
     return true;
 }
 
-std::string rejection(const Json& error, std::string_view route)
+// Only fixed, route-specific guidance is safe to show. Never echo arguments
+// or a remote rejection message, which may contain private desktop text.
+std::string_view desktop_hint(std::string_view route, const Json& args)
+{
+    if (route == "declared/computer/observe" || route == direct_observe) {
+        return "For a full view omit the frame and region. For a crop use the latest frame_id "
+            "and a rectangle within the latest image. A crop replaces the old frame.";
+    }
+    if (route == "declared/computer/act" || route == direct_act) {
+        if (args.contains("action") && args.at("action") == "scroll") {
+            return "Scroll at the current pointer with dx or dy (-20..20, at least one nonzero). "
+                "Omit x and y. To reposition, move first and use the returned frame_id.";
+        }
+        return "Use the latest frame_id and only fields for the chosen action. "
+            "For normalized coordinates use integers from 0 to 1000 relative to the latest image.";
+    }
+    return {};
+}
+
+std::string rejection(const Json& error, std::string_view route, const Json& args)
 {
     const auto& code = error.at("code").get_ref<const std::string&>();
     if (code == "not_implemented") return "Hub does not support this capability (not_implemented)";
@@ -74,6 +93,13 @@ std::string rejection(const Json& error, std::string_view route)
         }
         return "Delivery is uncertain (delivery_unknown). Check remote state before acting again. "
             "Do not retry automatically.";
+    }
+    if (const auto hint = desktop_hint(route, args); !hint.empty()) {
+        if (code == "stale_frame") {
+            return "Desktop frame is missing, replaced or expired (stale_frame). "
+                "Observe again and use the new frame_id. A crop also replaces the frame.";
+        }
+        if (code == "invalid_arguments") return "Desktop request rejected (invalid_arguments). " + std::string(hint);
     }
     // Never copy arbitrary rejection messages or invalid labels into the conversation.
     if (code.size() > 80 || code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")
@@ -138,6 +164,7 @@ void GenericRemoteTool::ensure_arguments(model_io::InvokeQuery& query) const
     } catch (const std::exception&) {
         // Keep validator and JSON diagnostics, including input values, private.
     }
+    if (const auto hint = desktop_hint(route_, query.arguments); !hint.empty()) bad_argument(std::string(hint));
     bad_argument("arguments must match the declared schema and fit the 1 MiB request budget");
 }
 
@@ -151,7 +178,7 @@ boost::asio::awaitable<model_io::Content> GenericRemoteTool::invoke(
     } catch (const std::exception&) {
         invoke_failed("Hub exchange failed. The operation may have committed. Check before repeating it.");
     }
-    if (response.at("status") == "rejected") invoke_failed(rejection(response.at("error"), route_));
+    if (response.at("status") == "rejected") invoke_failed(rejection(response.at("error"), route_, query.arguments));
     try {
         co_return decode_result(response.at("result"));
     } catch (const std::exception&) {
