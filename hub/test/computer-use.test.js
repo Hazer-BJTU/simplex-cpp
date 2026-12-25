@@ -31,12 +31,25 @@ it('validates desktop coordinates, crop pairs and scroll fields before approval 
     const frame_id = 'latest', region = { left: 10, top: 20, width: 50, height: 100 };
     assert.ok(observe({}) && observe({ frame_id, region }));
     assert.ok(!observe({ frame_id }) && !observe({ region }));
-    for (const delta of [{ dx: 1 }, { dy: -2 }, { dx: 0, dy: 2 }]) {
+    for (const delta of [{ dx: 1 }, { dx: -1 }, { dy: -2 }, { dx: 0, dy: 2 }, { dx: -20, dy: 0 }]) {
         const scroll = { frame_id, action: 'scroll', ...delta };
         assert.ok(act(scroll));
         assert.ok(!act({ ...scroll, x: 500 }) && !act({ ...scroll, y: 500 }));
     }
-    assert.ok(!act({ frame_id, action: 'scroll' }));
+    for (const delta of [{}, { dx: 0 }, { dy: 0 }, { dx: 0, dy: 0 }]) {
+        assert.ok(!act({ frame_id, action: 'scroll', ...delta }));
+    }
+    const fields = { x: 50, y: 60, button: 'left', dx: 2, dy: 1, key: 'a', modifiers: ['shift'], text: 'abc' };
+    for (const [action, allowed] of Object.entries({
+        move: ['x', 'y'], click: ['x', 'y', 'button'], double_click: ['x', 'y', 'button'],
+        scroll: ['dx', 'dy'], key: ['key', 'modifiers'], type: ['text'],
+    })) {
+        const args = { frame_id, action, ...Object.fromEntries(allowed.map(k => [k, fields[k]])) };
+        assert.ok(act(args), action);
+        for (const [k, v] of Object.entries(fields)) {
+            if (!allowed.includes(k)) assert.ok(!act({ ...args, [k]: v }), action + ' with ' + k);
+        }
+    }
     assert.ok(!act({ frame_id, action: 'move', x: 1010, y: 50 }));
 });
 
