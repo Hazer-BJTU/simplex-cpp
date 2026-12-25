@@ -72,9 +72,9 @@ against the current worker and run and independently validates its arguments.
 | Route in configuration | Arguments and result |
 | --- | --- |
 | `session/info` | `{}` returns session ID, kind and connected state. |
-| `computer/observe` | `{}` captures the desktop. Supply a current `frame_id` with `region` for a crop. Returns a temporary worker-readable PNG path and dimensions. |
+| `computer/observe` | `{}` captures the desktop. Use the latest `frame_id` with `region` for one crop or `regions` for a full view and up to four crops. Returns temporary worker-readable PNG paths and dimensions. |
 | `computer/act` | One permitted input using the latest `frame_id`. Optional `hold_ms` for keys, `wait_ms` for a delay or `wait_for` for a visual change. Returns dispatch status and a fresh reference if capture succeeds. |
-| `computer/observe-direct`, `computer/act-direct` | Same operations and cache paths. Successful captures also include a PNG data URL as an image part. |
+| `computer/observe-direct`, `computer/act-direct` | Same operations and cache paths. Successful captures also include one PNG image part per view, in order. |
 | `plan` | Same arguments as the native plan tool. Both share the plan queue and store. |
 | `subagent/clean-fork` | `{}` starts a direct child and returns its ID and lifecycle. |
 | `subagent/send` | Same text request and lifecycle operations as native send. The Hub builds the child content part. |
@@ -85,7 +85,8 @@ Hub authorization. Reference mode uses [modality_assist](../modality_assist/READ
 to inspect the paths in a separate vision request. For [direct tool return](../../../../docs/deployment/computer-use.md#direct-tool-return),
 select the direct pair and enable `endpoint.extras.multimodal_tool_results`
 on the driver. A stale frame or uncertain action needs a new observation.
-See [Windows window binding and action waits](../../../../docs/deployment/computer-use.md#keep-input-in-one-window).
+See [focus and action waits](../../../../docs/deployment/computer-use.md#keep-input-in-one-window)
+and [selecting a view](../../../../docs/deployment/computer-use.md#coordinates-and-detail).
 
 Unknown routes return a correlated `rejected` reply with code
 `not_implemented`. The worker reports the rejection to the model without

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopLayout, type Display, type Layout } from './display.ts';
-import type { Action, Capture, Job, Rect } from './operations.ts';
+import type { Action, Capture, ImageView, Job, Rect } from './operations.ts';
 import { signature, validateBitmap, waitForChange, type Bitmap } from './visual-wait.ts';
 import { foreground, type WindowGuard } from './window.ts';
 
@@ -88,11 +88,21 @@ function rgba(bitmap: Bitmap, width: number, height: number): Buffer {
     return data;
 }
 
-function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string, maxEdge: number): Capture {
-    if (bounds.width * bounds.height > 34_000_000) throw new Error('display too large');
-    const sampledAt = Date.now();
-    const bitmap = robot.screen.capture(bounds.x, bounds.y, bounds.width, bounds.height);
-    validateBitmap(bitmap);
+/** Slice the native bitmap before scaling. Keep its original row stride,
+ * including padding, and account for HiDPI points vs bitmap pixels. */
+function crop(bitmap: Bitmap, bounds: Rect, area: Rect): Bitmap {
+    const left = area.x - bounds.x, top = area.y - bounds.y;
+    if (left < 0 || top < 0 || left + area.width > bounds.width || top + area.height > bounds.height) {
+        throw new Error('region outside capture');
+    }
+    const x = Math.floor(left * bitmap.width / bounds.width);
+    const y = Math.floor(top * bitmap.height / bounds.height);
+    const width = Math.ceil((left + area.width) * bitmap.width / bounds.width) - x;
+    const height = Math.ceil((top + area.height) * bitmap.height / bounds.height) - y;
+    return { ...bitmap, width, height, image: bitmap.image.subarray(y * bitmap.byteWidth + x * bitmap.bytesPerPixel) };
+}
+
+function encodeView(bitmap: Bitmap, encode: Encoder, bounds: Rect, maxEdge: number, limit: number): ImageView {
     const longest = Math.max(bitmap.width, bitmap.height);
     // Limit pixels before encoding. Larger operator limits may still require
     // a smaller PNG to fit two frames in modality_assist's 16 MiB budget.
@@ -101,10 +111,27 @@ function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string, ma
         const height = Math.max(1, Math.round(bitmap.height * edge / longest));
         const data = rgba(bitmap, width, height);
         const png = encode({ width, height, data }, { colorType: 2, deflateLevel: 3 });
-        if (png.length <= 8 * 1024 * 1024) return { png, width, height, bounds, layout, sampledAt };
+        if (png.length <= limit) return { png, width, height, bounds };
         if (edge === 1) break;
     }
     throw new Error('screenshot too large');
+}
+
+function capture(robot: Robot, encode: Encoder, bounds: Rect, layout: string, job: Job): Capture {
+    if (bounds.width * bounds.height > 34_000_000) throw new Error('display too large');
+    const sampledAt = Date.now();
+    const bitmap = robot.screen.capture(bounds.x, bounds.y, bounds.width, bounds.height);
+    validateBitmap(bitmap);
+    // Bound aggregate PNGs to 8 MiB, even for direct replies. Bound multi-view
+    // encoding work separately to eight megapixels of first-pass output.
+    const count = 1 + (job.regions?.length ?? 0);
+    const limit = Math.floor(8 * 1024 * 1024 / count);
+    const edge = count === 1 ? job.maxEdge : Math.min(job.maxEdge, Math.floor(Math.sqrt(8_388_608 / count)));
+    const result: Capture = { ...encodeView(bitmap, encode, bounds, edge, limit), layout, sampledAt };
+    if (job.regions) {
+        result.views = job.regions.map(area => encodeView(crop(bitmap, bounds, area), encode, area, edge, limit));
+    }
+    return result;
 }
 
 function main(): void {
@@ -194,7 +221,7 @@ function main(): void {
                 return send({ error: 'stale_frame' });
             }
             if (guard && !guard.matches()) return send({ error: 'focus_lost' });
-            const result = capture(robot, encode, job.region ?? bounds, layout, job.maxEdge);
+            const result = capture(robot, encode, job.region ?? bounds, layout, job);
             if (guard) {
                 if (!guard.matches()) return send({ error: 'focus_lost' });
                 result.window = guard.id;

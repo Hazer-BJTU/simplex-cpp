@@ -58,7 +58,7 @@ Use `npm.cmd` in PowerShell if needed.
 npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
 ```
 
-For optional **Windows window binding**, append `koffi@3.2.1` to the same
+To **bind a window on Windows**, append `koffi@3.2.1` to the same
 install command. No extra module is needed for ordinary input or waits.
 
 ## Prepare storage and profiles before creating a session
@@ -390,7 +390,7 @@ latest screenshot, including a crop. Each axis runs from 0 to 1000.
 | `(0, 0)` | `(500, 500)` | `(1000, 1000)` |
 
 <details>
-<summary>How to request a crop</summary>
+<summary>How to request one or more crops</summary>
 
 This `computer_observe` call selects the bottom-right quarter of the
 latest screenshot.
@@ -407,6 +407,31 @@ Keep `left + width` and `top + height` within 1000. Use the new
 frame, so the next coordinates refer to the crop. Actions return a full
 view. To scroll, send `dx` or `dy` in wheel steps at the current pointer.
 Omit `x` and `y`. To reposition, move first and use the returned frame.
+
+For details in several places, use `regions` instead of `region`. This
+captures the screen once and returns the full view followed by up to four
+crops in request order. For example, inspect the top and bottom strips.
+
+```json
+{
+  "frame_id": "<latest frame_id>",
+  "regions": [
+    { "left": 0, "top": 0, "width": 1000, "height": 150 },
+    { "left": 0, "top": 800, "width": 1000, "height": 200 }
+  ]
+}
+```
+
+Use the **new** `frame_id` and `view_id: 2` to act within the bottom
+strip. Its center is still `(500, 500)`. Omit `view_id` for the full
+screen. The same selection works for the next crop or wait region.
+All views share one frame. The next capture replaces them together.
+
+Direct mode attaches all images. In reference mode, pass the desired
+paths (`path`, `view_1_path`, `view_2_path`) to `modality_assist` in one
+array. Keep enough cache space for all images including the full view.
+They share the 8 MiB PNG budget. For maximum detail in one area, use
+`region` alone.
 
 Older sessions with `coordinate_space` set to `pixels` use the PNG's own
 pixels. If you maintain inline declarations, update both desktop tools
