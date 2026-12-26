@@ -550,6 +550,10 @@ Messages sent together are read in order as one user turn. With an empty
 box the button shows **Cancel run**. To cancel while keeping a draft,
 use **Cancel the active run** in the Ctrl/Cmd+K palette.
 
+The panel loads long batches in order, including messages from other panels.
+If the worker changes before confirming delivery, check conversation history
+before sending the message again. The panel never resends it automatically.
+
 Both the Hub and the worker must support `steer`. During manual compaction
 or with an older worker, the panel keeps your draft for the next request.
 Sending “Continue” as text creates a **new message and turn**. To resume

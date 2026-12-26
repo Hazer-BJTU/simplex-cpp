@@ -120,6 +120,8 @@ export interface ContentPart {
     raw: string;
     /** True when this display value omits original content. */
     truncated?: boolean;
+    /** A binary display part can omit its bytes entirely. */
+    omitted?: boolean;
     /** Original content length in bytes when supplied by the worker. */
     bytes?: number;
     /** Media category, independent of `type`: the worker requires it and never
@@ -174,11 +176,16 @@ export interface HistoryTurn {
     omitted_user_parts?: number;
 }
 
+/** Position in a steering batch, measured in parts and UTF-8 bytes. */
+export interface HistoryInputCursor {
+    part: number;
+    offset: number;
+}
+
 /**
  * Built-in worker data is at most 252 KiB of compact UTF-8 JSON, including
  * escaping and metadata. Worker events fit 256 KiB; raw excludes the data body.
- * Answer sources support independent exact-content pagination. Whole turns/steps preserve the existing cursor;
- * continued turns repeat user parts and append steps without new user entries.
+ * Continued turns repeat their preview unless an input cursor is present.
  */
 export interface HistoryPage {
     /** Request correlation token; preserve it unchanged across related replies. */
@@ -193,6 +200,9 @@ export interface HistoryPage {
     next: number;
     /** Next exchange cursor within next; preserve both cursor components. */
     next_step: number;
+    /** Optional steering input cursors for the first and next turn. */
+    user_cursor?: HistoryInputCursor;
+    next_user_cursor?: HistoryInputCursor;
     /** Total turns known to the worker for this history revision. */
     total: number;
     /** Projected turns returned by this page; not restorable worker state. */
@@ -773,7 +783,7 @@ export type PanelMessage =
     }
     | { v?: number; type: 'history'; session: SessionId; request_id?: string;
         /** Starting turn/cursor position requested by the consumer. */
-        start?: number; step?: number; limit?: number }
+        start?: number; step?: number; limit?: number; user_cursor?: HistoryInputCursor }
     | {
         /** Panel protocol version; omission retains legacy v1 behavior. */
         v?: number;

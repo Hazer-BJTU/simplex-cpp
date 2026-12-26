@@ -15,6 +15,7 @@ import type { SkillRecovery } from '../app/skillInput.ts';
  */
 import type {
     ContentPart,
+    HistoryInputCursor,
     HubMessage,
     PayloadOptions,
     SessionId,
@@ -29,7 +30,7 @@ import { createConfirmationDecisions, type ConfirmationDecisions } from './confi
 import { ApiError, createRest, type RestClient, type WorkerAction } from './rest.ts';
 import { createPanelSocket, type PanelSocket } from './socket.ts';
 import { createTokenStore, type HistoryLike, type KeyValueStorage, type LocationLike, type TokenStore } from './token.ts';
-import { parseHistoryPage } from '../state/history.ts';
+import { parseHistoryPage, sameInputCursor } from '../state/history.ts';
 import { parseCompactResult } from '../state/compact.ts';
 
 /** Query parameter carrying the selected session, so a view can be linked to. */
@@ -300,6 +301,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
 
     const historyRequests = new Map<SessionId, {
         id: string; start: number; step: number;
+        userCursor?: HistoryInputCursor;
         revision: number | null; retries: number;
     }>();
     const subscribedSessions = new Set<SessionId>();
@@ -346,18 +348,20 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
     }
 
     function requestHistory(sessionId: SessionId, start = 0, step = 0,
-        revision: number | null = null, retries = 0): boolean {
+        revision: number | null = null, retries = 0, userCursor?: HistoryInputCursor): boolean {
         if (!store.getState().hasCapability('session-history')
             || !subscribedSessions.has(sessionId)
             || !workerSupportsHistory(sessionId)) return false;
         const requestId = newRequestId();
+        const steering = store.getState().sessions.get(sessionId)?.worker_capabilities?.includes('steer');
         const sent = socket.send({ type: 'history', session: sessionId,
-            request_id: requestId, start, step, limit: 10 });
+            request_id: requestId, start, step, limit: 10,
+            ...(steering && { user_cursor: userCursor ?? { part: 0, offset: 0 } }) });
         if (sent) {
             historyRequests.set(sessionId, {
-                id: requestId, start, step, revision, retries,
+                id: requestId, start, step, revision, retries, ...(userCursor && { userCursor }),
             });
-            if (start === 0 && step === 0) store.getState().beginHistory(sessionId);
+            if (start === 0 && step === 0 && !userCursor) store.getState().beginHistory(sessionId);
         }
         return sent;
     }
@@ -534,7 +538,8 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                     if (receipt?.status === 'committed' && Array.isArray(receipt.request_ids)) {
                         const items = store.getState().views.get(message.session)?.items ?? [];
                         const own = new Set(items.flatMap(item => item.kind === 'outbox'
-                            && item.steer?.status === 'committed' ? [item.requestId] : []));
+                            && item.steer?.status === 'committed' && item.steer.worker === message.envelope.worker_id
+                            && item.steer.run === message.envelope.run_id ? [item.requestId] : []));
                         if (receipt.request_ids.some(id => !own.has(id))) requestHistory(message.session);
                     }
                 }
@@ -579,10 +584,11 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                             return;
                         }
                         if (page.start !== pending.start || page.step !== pending.step
+                            || !sameInputCursor(page.user_cursor, pending.userCursor)
                             || (page.next < page.total || page.next_step > 0)
                                 && (page.next < pending.start
                                     || page.next === pending.start
-                                        && page.next_step <= pending.step)) {
+                                        && page.next_step <= pending.step && !page.next_user_cursor)) {
                             failHistory(message.session,
                                 'Worker returned an invalid conversation history page.');
                             return;
@@ -595,7 +601,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                         }
                         if (page.next < page.total || page.next_step > 0) {
                             if (!requestHistory(message.session, page.next,
-                                page.next_step, page.revision, pending.retries)) {
+                                page.next_step, page.revision, pending.retries, page.next_user_cursor)) {
                                 failHistory(message.session,
                                     'Could not continue conversation history loading.');
                             }
@@ -611,7 +617,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                     const pending = historyRequests.get(message.session);
                     if (pending && pending.id === data?.request_id) {
                         if (pending.revision !== null
-                            && (pending.start > 0 || pending.step > 0)) {
+                            && (pending.start > 0 || pending.step > 0 || pending.userCursor)) {
                             restartHistory(message.session, pending.retries);
                         } else {
                             failHistory(message.session,

@@ -75,6 +75,7 @@ struct HistoryRequest {
     std::size_t start = 0;
     std::size_t step = 0;
     std::size_t limit = 10;
+    std::optional<protocol::HistoryInputCursor> user_cursor = std::nullopt;
 };
 SIMPLEX_CORE_PROTOCOL_API HistoryRequest parse_history_request(const nlohmann::json& payload);
 /** The worker message for a query the transport refused before validation. */
@@ -102,7 +103,7 @@ inline constexpr std::size_t history_page_max_bytes =
  * with its default compact UTF-8 encoding. Count user content, response content,
  * reasoning, JSON escaping, separators and all page metadata, including revision.
  * The remaining envelope allowance keeps worker history events within
- * history_event_max_bytes without changing the start/step cursor contract.
+ * history_event_max_bytes. Clients can opt into an additional input cursor.
  * Answer previews have a separate encoded aggregate budget and expose a
  * committed source for exact answer_page() reads. Reasoning stays a short
  * explicit preview. Whole turns/steps preserve the existing history cursor.

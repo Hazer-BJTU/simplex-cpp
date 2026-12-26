@@ -55,6 +55,7 @@ import {
     type Problem,
     type Round,
     type RunFailure,
+    type TimelineEntry,
     type ToolCall,
 } from './rounds.ts';
 
@@ -343,6 +344,13 @@ function historyInput(turn: HistoryTurn): string {
     return turn.user.map(contentText).filter(part => part.trim()).join('\n\n');
 }
 
+function InputOmissions({ turn }: { turn: HistoryTurn }) {
+    const count = turn.omitted_user_parts;
+    return count ? <p className="mt-1 text-xs text-warn">
+        History omitted {count} input {count === 1 ? 'part' : 'parts'}.
+    </p> : null;
+}
+
 /** Recover the user's text for a detailed run replayed from hub events. */
 function RestoredUserMessage({ turn }: { turn: HistoryTurn }) {
     if (turn.internal_input) return null;
@@ -353,8 +361,34 @@ function RestoredUserMessage({ turn }: { turn: HistoryTurn }) {
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">
                 {text || '(empty input)'}
             </p>
+            <InputOmissions turn={turn} />
         </article>
     );
+}
+
+/** Older workers may return only the first few parts of a shared batch. */
+function SteeringMessage({ entry }: { entry: Extract<TimelineEntry, { kind: 'steer' }> }) {
+    const { historical: turn, items, requestIds } = entry;
+    const local = items.length ? <div className="space-y-2">{items.map(item =>
+        <UserMessage key={item.id} item={item} />)}</div> : null;
+    if (!turn) return local ?? <p className="text-xs text-ink-muted">Additional user input received.</p>;
+    if (!requestIds || !local) return <RestoredUserMessage turn={turn} />;
+    if (items.length === requestIds.length) return local;
+    if (!turn.omitted_user_parts && !turn.user.some(part => part.truncated || part.omitted)) {
+        return <RestoredUserMessage turn={turn} />;
+    }
+    // Exactly one part per submission plus the worker's separators gives
+    // each request ID a known position, including repeated identical text.
+    if (turn.user.length + (turn.omitted_user_parts ?? 0) === requestIds.length * 2 - 1) {
+        const own = new Map(items.map(item => [item.requestId, item.parts]));
+        const user = requestIds.flatMap((id, index) => own.get(id) ?? turn.user.slice(index * 2, index * 2 + 1));
+        return <RestoredUserMessage turn={{ ...turn, user }} />;
+    }
+    // Multipart submissions cannot be aligned from a partial preview alone.
+    return <>{local}<details className="mt-1 text-xs text-ink-muted">
+        <summary>Incomplete history from all panels</summary>
+        <RestoredUserMessage turn={turn} />
+    </details></>;
 }
 
 /** Compact history projection; tool arguments and results never enter it. */
@@ -380,6 +414,7 @@ const HistoryRound = memo(function HistoryRound({ turn, open, onToggle, inputLin
                         <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">
                             {user || '(empty input)'}
                         </p>
+                        <InputOmissions turn={turn} />
                     </div>
                 </Line>}
                 {turn.steps.map((step) => {
@@ -598,12 +633,7 @@ const RoundBody = memo(function RoundBody({ round, historicalInput, actionableFa
             {round.timeline.map((entry) => {
                 let content: ReactNode = null;
                 if (entry.kind === 'steer') {
-                    if (entry.historical && entry.items.length !== entry.batchSize) {
-                        content = <RestoredUserMessage turn={entry.historical} />;
-                    } else if (entry.items.length) {
-                        content = <div className="space-y-2">{entry.items.map(item =>
-                            <UserMessage key={item.id} item={item} />)}</div>;
-                    } else content = <p className="text-xs text-ink-muted">Additional user input received.</p>;
+                    content = <SteeringMessage entry={entry} />;
                 } else if (entry.kind === 'compact') {
                     const result = round.compactResult;
                     content = result ? (

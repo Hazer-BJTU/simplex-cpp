@@ -24,6 +24,7 @@ import type {
     ConfirmationPrompt,
     ContentPart,
     HistoryTurn,
+    HistoryInputCursor,
     RequestRecord,
     SessionId,
     TranscriptEpoch,
@@ -161,6 +162,7 @@ export interface HistoryLoad {
     readonly sequence: number;
     readonly next: number;
     readonly nextStep: number;
+    readonly nextUserCursor?: HistoryInputCursor;
     readonly truncated: boolean;
 }
 

@@ -8,7 +8,7 @@ one run at a time.
 | --- | --- |
 | Worker protocol identifier | `simplex-worker` |
 | Manifest format | `simplex.worker-protocol/1` |
-| Structural SHA-256, first 12 digits | `ae93ad007934` |
+| Structural SHA-256, first 12 digits | `a30870709cec` |
 
 Run `simplex protocol` for the installed worker's complete manifest and
 `simplex protocol --hash` for its full fingerprint. The format version describes
@@ -42,7 +42,7 @@ routes. [Security boundaries](../security.md)
 | Payload | `message` | Fresh `request_id`, nonempty ordered `content` | Starts a turn on admission. |
 | Payload | `continue` | Fresh `request_id` | Continues from eligible state, including saved compaction memory. |
 | Payload | `compact` | Fresh `request_id` | Runs a summary exchange and publishes the replacement state on success. |
-| Payload | `history` | `request_id`, optional `start`, `step`, `limit` | Read-only display page or `history_error`. |
+| Payload | `history` | `request_id`, optional `start`, `step`, `limit`, `user_cursor` | Read-only display page or `history_error`. |
 | Payload | `answer` | `request_id`, `source`, `part`, `offset` | Read-only exact answer page or `answer_error`. |
 | Signal | `status` | None | Current worker state and capabilities. |
 | Signal | `options` | None | Available choices and current selections. |
@@ -131,6 +131,14 @@ Read from `start: 0, step: 0`, following the returned `next` and `next_step`
 until `next == total` and `next_step == 0`. Keep one worker ID, revision and
 total for the entire refresh. Restart the read if they change. Match turns and
 steps to observed requests by their execution identity when available.
+
+To read long steering batches, include `"user_cursor": {"part": 0, "offset": 0}`.
+Copy `next_user_cursor` into the next query alongside `next` and `next_step`.
+Reset both input fields to zero when the cursor is absent. A nonzero offset
+continues the last text part at that UTF-8 byte position. Append the remaining
+parts in order. A page can advance the input cursor alone before returning
+replies. Without this option, check `omitted_user_parts` and `truncated` for
+incomplete previews. Binary data stays omitted.
 
 ### Complete answer pages
 

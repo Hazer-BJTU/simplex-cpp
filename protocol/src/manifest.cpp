@@ -225,6 +225,7 @@ std::span<const RecordDescriptor* const> record_registry() {
         &describe_record<ToolResponse>(),
         &describe_record<HistoryStep>(),
         &describe_record<HistoryTurn>(),
+        &describe_record<HistoryInputCursor>(),
         &describe_record<HistoryPage>(),
         &describe_record<AnswerPage>(),
         &describe_record<EmptyData>(),

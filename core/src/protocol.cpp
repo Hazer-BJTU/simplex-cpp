@@ -113,6 +113,7 @@ HistoryRequest parse_history_request(const nlohmann::json& payload) {
         throw std::invalid_argument("request_id must contain 1..128 bytes");
     result.start = narrow(request.start.value_or(0), "history start");
     result.step = narrow(request.step.value_or(0), "history step");
+    result.user_cursor = request.user_cursor;
     result.limit = narrow(request.limit.value_or(10), "history limit");
     if (result.limit == 0 || result.limit > 10)
         throw std::invalid_argument("history limit must be between 1 and 10");

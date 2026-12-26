@@ -1,5 +1,6 @@
 import type { SkillRecovery } from '../app/skillInput.ts';
 import { displayBytes } from './view.ts';
+import { appendHistoryInput, sameInputCursor } from './history.ts';
 import { indexViewChanges, viewProjection } from './viewProjection.ts';
 import type { OperatorQuestion, SessionPlan } from '../../../ui/index.ts';
 /**
@@ -518,7 +519,7 @@ function markSeen(view: ViewState, requestId: string): ViewState {
 function admitInput(view: ViewState, requestId: string, envelope: WorkerEnvelope): ViewState {
     let changed = false;
     const items = view.items.map((item) => {
-        if (item.kind !== 'outbox' || item.requestId !== requestId) return item;
+        if (item.kind !== 'outbox' || item.steer || item.requestId !== requestId) return item;
         if (item.state === 'admitted') return item;
         changed = true;
         const { recovery: _recovery, ...settled } = item;
@@ -585,6 +586,23 @@ function eventItem(view: ViewState, envelope: WorkerEnvelope): TranscriptItem {
     return { kind: 'event', id: nextItemId('ev'), epoch: view.epoch, envelope };
 }
 
+/** A disconnect can be brief. Only a confirmed new worker retires prior submissions. */
+function replaceSteeringWorker(view: ViewState, worker: string): ViewState {
+    let items: TranscriptItem[] | undefined;
+    for (const [index, item] of view.items.entries()) {
+        if (item.kind !== 'outbox' || !item.steer || item.state !== 'pending'
+            || item.steer.worker === worker || item.steer.status === 'unknown') continue;
+        items ??= [...view.items];
+        items[index] = { ...item, steer: { ...item.steer, status: 'unknown' } };
+    }
+    return items ? { ...view, items } : view;
+}
+
+function confirmedWorker(view: ViewState, session: SessionDescription): ViewState {
+    return session.connected && session.identity?.state === 'live' && session.identity.worker_id
+        ? replaceSteeringWorker(view, session.identity.worker_id) : view;
+}
+
 /** Bookkeeping shared by the replay and live paths. */
 function foldEnvelope(view: ViewState, envelope: WorkerEnvelope): ViewState {
     if (['history', 'answer', 'answer_error'].includes(envelope.event)) {
@@ -611,17 +629,24 @@ function foldEnvelope(view: ViewState, envelope: WorkerEnvelope): ViewState {
         const data = envelope.data as Record<string, unknown> | null;
         const ids = new Set(envelope.event === 'steer' && Array.isArray(data?.request_ids) ? data.request_ids : []);
         next = { ...next, items: next.items.map(item => {
-            if (item.kind !== 'outbox' || !item.steer || item.state !== 'pending'
+            if (item.kind !== 'outbox' || !item.steer || item.state === 'admitted'
                 || item.steer.worker !== envelope.worker_id) return item;
             const status = ids.has(item.requestId) ? data?.status : undefined;
-            if (status === 'rejected' || status === 'cancelled') {
+            const sameRun = item.steer.run === envelope.run_id;
+            if (sameRun && status === 'committed') {
+                return { ...item, state: 'admitted' as const, steer: {
+                    worker: item.steer.worker, run: item.steer.run, status,
+                } };
+            }
+            if (item.state !== 'pending') return item;
+            // A rejection may have no run ID. Once accepted, a rejected retry
+            // cannot settle the original submission.
+            if ((status === 'rejected' && item.steer.status === 'sent' && (!envelope.run_id || sameRun))
+                || (status === 'cancelled' && sameRun)) {
                 return { ...item, state: 'rejected' as const, steer: { ...item.steer, status,
                     ...(typeof data?.message === 'string' ? { message: data.message } : {}) } };
             }
-            if (item.steer.run !== envelope.run_id) return item;
-            if (status === 'committed') {
-                return { ...item, state: 'admitted' as const, steer: { ...item.steer, status } };
-            }
+            if (!sameRun) return item;
             if (status === 'pending') return { ...item, steer: { ...item.steer, status } };
             if (!next.runActive) return { ...item, steer: { ...item.steer, status: 'unknown' as const } };
             return item;
@@ -634,7 +659,7 @@ function foldEnvelope(view: ViewState, envelope: WorkerEnvelope): ViewState {
             // Settle only the rejected input. Overflow feedback can arrive
             // while a different request is still running on the worker.
             next = { ...next, items: next.items.map((item) => (
-                item.kind === 'outbox' && item.requestId === rejected && item.state === 'pending'
+                item.kind === 'outbox' && !item.steer && item.requestId === rejected && item.state === 'pending'
                     ? { ...item, state: 'rejected' as const } : item
             )) };
         }
@@ -711,7 +736,7 @@ function seedFromSession(state: PanelState, sessionId: SessionId): Partial<Panel
     const session = state.sessions.get(sessionId);
     if (!session) return {};
     return withView(state, sessionId, (view) => {
-        let next = view;
+        let next = confirmedWorker(view, session);
         for (const entry of session.requests ?? []) {
             if (!entry || typeof entry.request_id !== 'string') continue;
             const requests = new Map(next.requests);
@@ -898,7 +923,15 @@ export function createPanelStore() {
                 sessions ??= new Map(get().sessions);
                 sessions.set(session.session_id, session);
             }
-            if (sessions) set({ sessions });
+            if (sessions) {
+                set({ sessions });
+                for (const session of list) {
+                    const view = session && get().views.get(session.session_id);
+                    if (!view) continue;
+                    const next = confirmedWorker(view, session);
+                    if (next !== view) set(withView(get(), session.session_id, () => next));
+                }
+            }
         },
         noteQuestionFailure(questionId, message) {
             const failures = new Map(get().questionFailures);
@@ -943,7 +976,10 @@ export function createPanelStore() {
         },
         upsertSession(session) {
             if (!session || typeof session.session_id !== 'string') return;
-            set({ sessions: upserted(get(), session) });
+            const state = get();
+            set({ sessions: upserted(state, session),
+                ...(state.views.has(session.session_id)
+                    ? withView(state, session.session_id, view => confirmedWorker(view, session)) : {}) });
         },
         applyWelcome(message) {
             const state = get();
@@ -1124,7 +1160,9 @@ export function createPanelStore() {
             }
             set(withView(get(), sessionId, (view) => {
                 const advanced = seq !== null ? { ...view, lastSeq: seq } : view;
-                return foldEnvelope(advanced, envelope);
+                const live = ['ready', 'status', 'run_started', 'input_admitted'].includes(envelope.event);
+                return foldEnvelope(live && envelope.worker_id
+                    ? replaceSteeringWorker(advanced, envelope.worker_id) : advanced, envelope);
             }));
         },
 
@@ -1151,7 +1189,8 @@ export function createPanelStore() {
             if (envelope.event !== 'history') return false;
             let accepted = false;
             set(withView(get(), sessionId, (view) => {
-                const fresh = page.start === 0 && page.step === 0;
+                const continuingInput = !sameInputCursor(page.user_cursor);
+                const fresh = page.start === 0 && page.step === 0 && !continuingInput;
                 const load = view.historyLoad;
                 if (typeof envelope.worker_id !== 'string' || !envelope.worker_id
                     || typeof envelope.sequence !== 'number'
@@ -1159,6 +1198,7 @@ export function createPanelStore() {
                 if (!fresh && (!load || load.worker !== envelope.worker_id
                     || load.revision !== page.revision || load.total !== page.total
                     || load.next !== page.start || load.nextStep !== page.step
+                    || !sameInputCursor(load.nextUserCursor, page.user_cursor)
                     || envelope.sequence <= load.sequence)) return view;
                 const previousHistory = load?.history ?? [];
                 let history;
@@ -1176,13 +1216,18 @@ export function createPanelStore() {
                         || previous.source?.worker_id !== incoming.source?.worker_id
                         || previous.source?.request_id !== incoming.source?.request_id
                         || previous.source?.run_id !== incoming.source?.run_id) return view;
-                    if (displayBytes(previous.user) !== displayBytes(incoming.user)
-                        || JSON.stringify(previous.user) !== JSON.stringify(incoming.user)
-                        || previous.omitted_user_parts !== incoming.omitted_user_parts) return view;
+                    let input = previous;
+                    if (continuingInput && page.user_cursor) {
+                        const user = appendHistoryInput(previous, incoming, page.user_cursor);
+                        if (!user || displayBytes(user) > 512 * 1024) return view;
+                        input = { ...incoming, user };
+                    } else if (displayBytes(previous.user) !== displayBytes(incoming.user)
+                            || JSON.stringify(previous.user) !== JSON.stringify(incoming.user)
+                            || previous.omitted_user_parts !== incoming.omitted_user_parts) return view;
                     history = [...previousHistory.slice(0, -1), {
-                        ...previous,
-                        steps: [...previous.steps, ...page.turns[0]!.steps],
-                        omitted_steps: page.turns[0]!.omitted_steps,
+                        ...input,
+                        steps: [...previous.steps, ...incoming.steps],
+                        omitted_steps: incoming.omitted_steps,
                     }, ...page.turns.slice(1)];
                 } else {
                     return view;
@@ -1209,6 +1254,7 @@ export function createPanelStore() {
                     history, truncated: historyTruncated, revision: page.revision,
                     total: page.total, worker: envelope.worker_id, sequence: envelope.sequence,
                     next: page.next, nextStep: page.next_step,
+                    ...(page.next_user_cursor && { nextUserCursor: page.next_user_cursor }),
                 } };
                 return { ...view, history, historyTruncated, historyLoading: false, historyLoad: null,
                     historyRevision: page.revision,
@@ -1284,14 +1330,12 @@ export function createPanelStore() {
             if (typeof sessionId !== 'string') return;
             const session = get().sessions.get(sessionId);
             if (!session) return;
-            set({
-                sessions: upserted(get(), {
-                    ...session,
-                    connected: Boolean(connected),
-                    identity: identity
-                        ? { ...session.identity, ...identity } as SessionIdentity
-                        : session.identity,
-                }),
+            get().upsertSession({
+                ...session,
+                connected: Boolean(connected),
+                identity: identity
+                    ? { ...session.identity, ...identity } as SessionIdentity
+                    : session.identity,
             });
         },
 
@@ -1320,6 +1364,10 @@ export function createPanelStore() {
                 // the old items would duplicate everything the hub re-sent.
                 let next: ViewState = {
                     ...emptyView(sessionId),
+                    // Worker receipts contain IDs only. Keep local submissions
+                    // available while replay settles them, including on reconnect.
+                    items: view.items.filter(item => item.kind === 'outbox' && item.steer
+                        && item.state !== 'rejected'),
                     epoch: get().epoch,
                     confirmations: view.confirmations,
                     logs: view.logs,

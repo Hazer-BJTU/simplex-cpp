@@ -111,6 +111,12 @@ describe('buildPayload', () => {
             content: [{ type: 'text', raw: 'x' }] }), /must not carry/);
         assert.throws(() => buildPayload({ operation: 'history', requestId: 'h-3',
             limit: 11 }), /between 1 and 10/);
+        const cursor = { part: 3, offset: 12 };
+        assert.deepEqual(buildPayload({ operation: 'history', requestId: 'h-4',
+            user_cursor: cursor }).data.user_cursor, cursor);
+        for (const user_cursor of [null, {}, { part: -1, offset: 0 }, { part: 0, offset: 0.1 }]) {
+            assert.throws(() => buildPayload({ operation: 'history', requestId: 'bad', user_cursor }), /user_cursor/);
+        }
     });
 
     it('refuses content on a continuation', () => {

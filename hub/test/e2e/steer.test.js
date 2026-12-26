@@ -4,6 +4,8 @@ import { rmSync } from 'node:fs';
 import { it } from 'node:test';
 import { api, startE2eHub, e2eSkip } from '../helpers/e2e.js';
 import { connectWorker, until } from '../helpers/worker.js';
+import { createPanelStore } from '../../web/src/state/store.ts';
+import { parseHistoryPage } from '../../web/src/state/history.ts';
 
 const content = raw => [{ type: 'text', modality: 'text', raw }];
 
@@ -48,10 +50,20 @@ it('groups steering behind a complete tool batch in the same run, with per-messa
         await receipt('b', 'pending');
         steer('a', 'duplicate change');
         await receipt('a', 'rejected');
+        const other = await connectWorker(ctx.wsBase + '/panel/ws');
+        try {
+            other.send({ type: 'subscribe', session: 'steering' });
+            await other.waitFor(m => m.type === 'subscribed');
+            other.send({ type: 'signal', operation: 'steer', session: 'steering', run_id,
+                request_id: 'c', content: content('third change') });
+            await receipt('c', 'pending');
+        } finally {
+            await other.close();
+        }
         send({ type: 'confirmation', confirmation_id: confirmation.confirmation_id, decision: 'denied' });
         const results = await event('tool_results');
         const commit = await receipt('a', 'committed');
-        assert.deepEqual(commit.data.request_ids, ['a', 'b']);
+        assert.deepEqual(commit.data.request_ids, ['a', 'b', 'c']);
         assert.equal(commit.run_id, run_id);
         assert.equal(commit.request_id, 'parent');
         assert.ok(commit.sequence > results.sequence);
@@ -66,11 +78,46 @@ it('groups steering behind a complete tool batch in the same run, with per-messa
         assert.equal(data.turns[1].source.request_id, 'a');
         assert.equal(data.turns[1].source.run_id, run_id);
         assert.equal(data.turns[1].steps[0].execution.request_id, 'parent');
-        assert.equal(data.turns[1].user.map(p => p.raw).join(''), 'first change\n\nsecond change');
+        const expected = 'first change\n\nsecond change\n\nthird change';
+        assert.equal(data.turns[1].omitted_user_parts, 0);
+        assert.equal(data.turns[1].user.map(p => p.raw).join(''), expected);
         const messages = ctx.hub.mock.requests.at(-1).messages;
         assert.deepEqual(messages.slice(-2).map(m => m.role), ['tool', 'user']);
         const body = messages.at(-1).content;
-        assert.equal(typeof body === 'string' ? body : body.map(p => p.text).join(''), 'first change\n\nsecond change');
+        assert.equal(typeof body === 'string' ? body : body.map(p => p.text).join(''), expected);
+    });
+
+it('recovers a full steering batch across bounded history pages with the real panel store',
+    { skip: e2eSkip, timeout: 45000 }, async t => {
+        const { panel, send, event, steer, receipt } = await setup(t);
+        const { confirmation } = await panel.waitFor(m => m.type === 'confirmation' && m.open);
+        const texts = Array.from({ length: 64 }, (_, i) => 'input ' + i + ' ' + '世界'.repeat(380));
+        for (const [i, text] of texts.entries()) {
+            steer('id-' + i, text);
+            await receipt('id-' + i, 'pending');
+        }
+        send({ type: 'confirmation', confirmation_id: confirmation.confirmation_id, decision: 'denied' });
+        await receipt('id-63', 'committed');
+        await event('run_finished');
+        const store = createPanelStore();
+        let query = { start: 0, step: 0, user_cursor: { part: 0, offset: 0 } };
+        for (let index = 0; index < 5; ++index) {
+            const request_id = 'recover-' + index;
+            send({ type: 'history', request_id, ...query });
+            const envelope = await event('history', e => e.data.request_id === request_id);
+            assert.ok(Buffer.byteLength(JSON.stringify(envelope.data)) <= 252 * 1024);
+            const page = parseHistoryPage(envelope.data);
+            assert.ok(page);
+            assert.equal(store.getState().applyHistoryPage('steering', envelope, page), true);
+            if (page.next === page.total) break;
+            assert.ok(page.next_user_cursor);
+            query = { start: page.next, step: page.next_step, user_cursor: page.next_user_cursor };
+        }
+        const batch = store.getState().view('steering').history[1];
+        assert.equal(batch.user.length, 127);
+        assert.equal(batch.omitted_user_parts, 0);
+        assert.equal(batch.user.map(p => p.raw).join(''), texts.join('\n\n'));
+        assert.equal(batch.steps.length, 1);
     });
 
 it('cancels pending steering without starting another run', { skip: e2eSkip, timeout: 45000 }, async t => {

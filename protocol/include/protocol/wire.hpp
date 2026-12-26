@@ -783,6 +783,23 @@ struct StatusData {
 
 // ---- Worker requests --------------------------------------------------------
 
+/** Optional continuation within a steering turn's ordered input. */
+struct HistoryInputCursor {
+    std::uint64_t part = 0;
+    std::uint64_t offset = 0;
+
+    friend constexpr std::string_view wire_name(const HistoryInputCursor&) { return "HistoryInputCursor"; }
+    friend constexpr std::string_view wire_summary(const HistoryInputCursor&) {
+        return "Position within the user input of one history turn.";
+    }
+    friend auto wire_fields(const HistoryInputCursor&) {
+        return std::tuple{
+            integer("part", &HistoryInputCursor::part, "Zero-based input part index."),
+            integer("offset", &HistoryInputCursor::offset, "UTF-8 byte offset within a text part."),
+        };
+    }
+};
+
 /**
  * One payload request. The wire is a single flat object whose required fields
  * depend on `operation`; `wire_rules` encodes those conditions, so a shape
@@ -799,6 +816,7 @@ struct PayloadRequest {
     std::optional<AnswerSource> source;
     std::optional<std::uint64_t> part;
     std::optional<std::uint64_t> offset;
+    std::optional<HistoryInputCursor> user_cursor;
 
     friend constexpr std::string_view wire_name(const PayloadRequest&) { return "PayloadRequest"; }
     friend constexpr std::string_view wire_summary(const PayloadRequest&) {
@@ -821,6 +839,8 @@ struct PayloadRequest {
                 .default_value("0"),
             integer("limit", &PayloadRequest::limit,
                     "Requested history turn count; limits and defaults belong to the application."),
+            record<HistoryInputCursor>("user_cursor", &PayloadRequest::user_cursor,
+                    "Opt into paged steering inputs. Begin with part and offset zero."),
             record<AnswerSource>("source", &PayloadRequest::source,
                                  "Exact-answer locator; required for answer only."),
             integer("part", &PayloadRequest::part, "Answer part index, defaulted to 0.")
@@ -1070,6 +1090,8 @@ struct HistoryPage {
     std::uint64_t next_step = 0;
     std::uint64_t total = 0;
     std::vector<HistoryTurn> turns;
+    std::optional<HistoryInputCursor> user_cursor;
+    std::optional<HistoryInputCursor> next_user_cursor;
 
     friend constexpr std::string_view wire_name(const HistoryPage&) { return "HistoryPage"; }
     friend constexpr std::string_view wire_summary(const HistoryPage&) {
@@ -1084,7 +1106,11 @@ struct HistoryPage {
             integer("step", &HistoryPage::step, "Requested step cursor."),
             integer("next", &HistoryPage::next, "Next turn cursor; equals total at the end."),
             integer("next_step", &HistoryPage::next_step,
-                    "Next step cursor; zero when the turn is finished."),
+                    "Next step cursor, zero at the start of a turn or while paging user input."),
+            record<HistoryInputCursor>("user_cursor", &HistoryPage::user_cursor,
+                    "Requested input position in the first turn."),
+            record<HistoryInputCursor>("next_user_cursor", &HistoryPage::next_user_cursor,
+                    "Resume this input position in the next turn and step. Otherwise reset to zero."),
             integer("total", &HistoryPage::total, "Total turns in this revision."),
             records<HistoryTurn>("turns", &HistoryPage::turns, "Turns on this page."),
         };

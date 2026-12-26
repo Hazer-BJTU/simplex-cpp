@@ -131,7 +131,7 @@ export interface RunFailure {
  */
 export type TimelineEntry =
     | { readonly kind: 'steer'; readonly key: string; readonly items: readonly OutboxItem[];
-        readonly batchSize?: number;
+        readonly requestIds?: readonly string[];
         readonly source?: { worker_id: string; request_id: string; run_id: string };
         readonly historical?: HistoryTurn }
     | { readonly kind: 'compact'; readonly key: string }
@@ -777,6 +777,7 @@ export function buildRounds(
 
     const groups = new RoundGrouping();
     const steering = new Map<string, OutboxItem>();
+    const committedBatches = new Set<string>();
 
     for (const item of items) {
         if (item.kind === 'outbox') {
@@ -822,6 +823,9 @@ export function buildRounds(
             const data = obj(envelope.data);
             if (data?.status !== 'committed' || !Array.isArray(data.request_ids)
                 || !data.request_ids.length || !data.request_ids.every(id => typeof id === 'string')) continue;
+            const batch = JSON.stringify([envelope.worker_id, envelope.run_id, data.request_ids[0]]);
+            if (committedBatches.has(batch)) continue;
+            committedBatches.add(batch);
             const run = groups.execution(envelope);
             track(run, item);
             run.protocol.push(item);
@@ -830,7 +834,7 @@ export function buildRounds(
                 return message?.steer?.run === envelope.run_id && message.steer.worker === envelope.worker_id
                     ? [message] : [];
             });
-            run.timeline.push({ kind: 'steer', key: item.id, items: messages, batchSize: data.request_ids.length,
+            run.timeline.push({ kind: 'steer', key: item.id, items: messages, requestIds: data.request_ids,
                 source: { worker_id: envelope.worker_id, run_id: envelope.run_id,
                     request_id: data.request_ids[0]! } });
             continue;

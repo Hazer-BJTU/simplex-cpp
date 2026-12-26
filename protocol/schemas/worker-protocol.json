@@ -287,7 +287,7 @@
     "an unrecognized event name is not an envelope failure; a hub must tolerate future events",
     "the manifest describes built-in shapes only; it is not a claim that a configured provider or plugin capability is enabled"
   ],
-  "fingerprint": "ae93ad007934a52c5fe0a5905d43ec2a83103186363ccd3bfd6ca660b19121ef",
+  "fingerprint": "a30870709cec724a10f4f88f1eb9c9fb2015bd6c7d7d0328f2ea4a80b287b450",
   "fingerprint_scope": [
     "certified: field names, kinds, presence, nullability, closed vocabularies, record references, the event registry and the message registry",
     "not certified: ordering and delivery guarantees, backpressure and admission policy, resource limits, accepted option categories/values, argument and reply size budgets, cancellation and shutdown behaviour, confirmation deadlines, authorization and security judgement, persistence atomicity, and every explanatory sentence"
@@ -944,6 +944,27 @@
         ],
         "type": "string"
       },
+      "HistoryInputCursor": {
+        "additionalProperties": true,
+        "description": "Position within the user input of one history turn.",
+        "properties": {
+          "offset": {
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "offset"
+        ],
+        "type": "object"
+      },
       "HistoryPage": {
         "additionalProperties": true,
         "description": "One history page. All pages of a load must agree on worker, revision and total.",
@@ -957,6 +978,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "next_user_cursor": {
+            "$ref": "#/$defs/HistoryInputCursor"
           },
           "request_id": {
             "type": "string"
@@ -986,6 +1010,9 @@
               "$ref": "#/$defs/HistoryTurn"
             },
             "type": "array"
+          },
+          "user_cursor": {
+            "$ref": "#/$defs/HistoryInputCursor"
           }
         },
         "required": [
@@ -1382,7 +1409,8 @@
                 },
                 "source": {},
                 "start": {},
-                "step": {}
+                "step": {},
+                "user_cursor": {}
               },
               "required": [
                 "content"
@@ -1432,7 +1460,8 @@
                 },
                 "source": {},
                 "start": {},
-                "step": {}
+                "step": {},
+                "user_cursor": {}
               }
             }
           },
@@ -1479,7 +1508,8 @@
                 },
                 "source": {},
                 "start": {},
-                "step": {}
+                "step": {},
+                "user_cursor": {}
               }
             }
           },
@@ -1545,6 +1575,9 @@
                   "maximum": 18446744073709551615,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "user_cursor": {
+                  "$ref": "#/$defs/HistoryInputCursor"
                 }
               }
             }
@@ -1587,6 +1620,11 @@
                   {
                     "required": [
                       "limit"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "user_cursor"
                     ]
                   }
                 ]
@@ -1639,6 +1677,9 @@
                   "maximum": 18446744073709551615,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "user_cursor": {
+                  "$ref": "#/$defs/HistoryInputCursor"
                 }
               },
               "required": [
@@ -1699,7 +1740,8 @@
           },
           "source": {},
           "start": {},
-          "step": {}
+          "step": {},
+          "user_cursor": {}
         },
         "required": [
           "operation",
@@ -3443,6 +3485,28 @@
       "summary": "Where a run failed and whether an explicit continue may be admitted.",
       "unknown_fields": "ignore"
     },
+    "HistoryInputCursor": {
+      "fields": [
+        {
+          "kind": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "name": "part",
+          "required": true,
+          "summary": "Zero-based input part index."
+        },
+        {
+          "kind": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "name": "offset",
+          "required": true,
+          "summary": "UTF-8 byte offset within a text part."
+        }
+      ],
+      "summary": "Position within the user input of one history turn.",
+      "unknown_fields": "ignore"
+    },
     "HistoryPage": {
       "fields": [
         {
@@ -3489,7 +3553,21 @@
           "minimum": 0,
           "name": "next_step",
           "required": true,
-          "summary": "Next step cursor; zero when the turn is finished."
+          "summary": "Next step cursor, zero at the start of a turn or while paging user input."
+        },
+        {
+          "kind": "record",
+          "name": "user_cursor",
+          "record": "HistoryInputCursor",
+          "required": false,
+          "summary": "Requested input position in the first turn."
+        },
+        {
+          "kind": "record",
+          "name": "next_user_cursor",
+          "record": "HistoryInputCursor",
+          "required": false,
+          "summary": "Resume this input position in the next turn and step. Otherwise reset to zero."
         },
         {
           "kind": "integer",
@@ -3927,6 +4005,13 @@
         },
         {
           "kind": "record",
+          "name": "user_cursor",
+          "record": "HistoryInputCursor",
+          "required": false,
+          "summary": "Opt into paged steering inputs. Begin with part and offset zero."
+        },
+        {
+          "kind": "record",
           "name": "source",
           "record": "AnswerSource",
           "required": false,
@@ -3968,7 +4053,8 @@
             "limit",
             "source",
             "part",
-            "offset"
+            "offset",
+            "user_cursor"
           ],
           "requires": [
             "content"
@@ -3988,7 +4074,8 @@
             "limit",
             "source",
             "part",
-            "offset"
+            "offset",
+            "user_cursor"
           ],
           "requires": [],
           "when": {
@@ -4006,7 +4093,8 @@
             "limit",
             "source",
             "part",
-            "offset"
+            "offset",
+            "user_cursor"
           ],
           "requires": [],
           "when": {
@@ -4036,7 +4124,8 @@
             "options",
             "start",
             "step",
-            "limit"
+            "limit",
+            "user_cursor"
           ],
           "ignores": [],
           "requires": [

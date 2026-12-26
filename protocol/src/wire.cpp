@@ -29,11 +29,11 @@ void require(bool condition, std::string_view path, std::string_view message) {
 std::span<const Rule> wire_rules(const PayloadRequest&) {
     static const std::array<std::string_view, 1> content{"content"};
     static const std::array<std::string_view, 2> history_forbidden{"content", "options"};
-    static const std::array<std::string_view, 5> answer_forbidden{"content", "options", "start",
-                                                                  "step", "limit"};
+    static const std::array<std::string_view, 6> answer_forbidden{"content", "options", "start",
+                                                                  "step", "limit", "user_cursor"};
     static const std::array<std::string_view, 1> source{"source"};
-    static const std::array<std::string_view, 6> message_ignored{
-        "start", "step", "limit", "source", "part", "offset"};
+    static const std::array<std::string_view, 7> message_ignored{
+        "start", "step", "limit", "source", "part", "offset", "user_cursor"};
     static const std::array<std::string_view, 3> history_ignored{"source", "part", "offset"};
     static const Rule table[] = {
         {"operation", "message", content, {}, false, message_ignored},

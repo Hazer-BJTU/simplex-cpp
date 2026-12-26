@@ -1,7 +1,7 @@
 import { SkillStore } from '../skills/store.ts';
 import { skillRoutes } from '../skills/routes.ts';
 import { sessionStateBackend } from '../launch/config-file.ts';
-import type { SessionResponse, SessionListResponse, RemovedResponse, LogsResponse, SupervisorResult, SnapshotView } from '../../ui/protocol.ts';
+import type { SessionResponse, SessionListResponse, RemovedResponse, LogsResponse, SupervisorResult, SnapshotView, HistoryInputCursor } from '../../ui/protocol.ts';
 import type { RecoveryResponse } from '../../ui/rest.ts';
 import { diagnosticPreview, utf8Prefix } from '../protocol/display.ts';
 import { approvalArgumentPreview } from '../protocol/approval-preview.ts';
@@ -697,6 +697,7 @@ export function createPanelApi({
     /** Read-only history queries have their own panel command and no run admission. */
     function sendHistory(session: Session, message: {
         request_id?: string; start?: number; step?: number; limit?: number;
+        user_cursor?: HistoryInputCursor;
     }): { ok: true; request_id: string } | SendFailure {
         const connection = session.connection;
         if (session.closing) return { ok: false, error: 'worker lifecycle is stopping' };
@@ -710,6 +711,7 @@ export function createPanelApi({
                 operation: 'history', requestId: message.request_id ?? newRequestId(),
                 ...(message.start === undefined ? {} : { start: message.start }),
                 ...(message.step === undefined ? {} : { step: message.step }),
+                ...(message.user_cursor === undefined ? {} : { user_cursor: message.user_cursor }),
                 ...(message.limit === undefined ? {} : { limit: message.limit }),
             });
             const sent = connection.sendPayload(payload);

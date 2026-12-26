@@ -38,6 +38,30 @@ async function queries(page: Page): Promise<{ request_id: string; start: number 
     return (await response.json()).received.filter((message: { type: string }) => message.type === 'history');
 }
 
+test('follows a steering byte cursor even when the turn and step both stay at zero', async ({ page }) => {
+    await open(page);
+    const zero = { part: 0, offset: 0 };
+    const next = { part: 0, offset: 3 };
+    const input = { ...turn(), source: { ...A, request_id: 'follow-up' } };
+    await page.request.post(STUB + '/__stub/settings', { data: {
+        historyEnabled: true, historyResponses: [
+            { total: 1, next: 0, user_cursor: zero, next_user_cursor: next, turns: [{
+                ...input, user: [{ ...part('你'), bytes: 6, truncated: true }], steps: [],
+                omitted_steps: 1, omitted_user_parts: 2 }] },
+            { total: 1, next: 1, user_cursor: next, turns: [{
+                ...input, user: [part('好'), part('\n\n'), part('One more change')], omitted_user_parts: 0 }] },
+        ],
+    } });
+    await emit(page, 'ready', { active: false, capabilities: ['session-history', 'steer'] },
+        { request_id: '', run_id: '' });
+    await page.goto('/?session=demo');
+    await expect(page.getByTestId('history-turn')).toContainText(/你好\s+One more change/);
+    await expect(page.getByTestId('history-turn')).toContainText('Answer A');
+    expect(await queries(page)).toMatchObject([
+        { start: 0, step: 0, user_cursor: zero }, { start: 0, step: 0, user_cursor: next },
+    ]);
+});
+
 test('new admission cannot steal an older history input during refresh or reload', async ({ page }) => {
     await prepare(page, [turn()]);
     await replayA(page);

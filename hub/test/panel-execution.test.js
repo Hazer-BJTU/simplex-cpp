@@ -44,10 +44,10 @@ async function setup(t, steering = false) {
     socket.onopen();
     socket.receive({ type: 'welcome', hub, sessions, subscriptions: [] });
     let sequence = 0;
-    const emit = (event, request, data = {}, worker = 'worker') => socket.receive({
+    const emit = (event, request, data = {}, worker = 'worker', run_id = 'run') => socket.receive({
         type: 'event', session: 'demo', envelope: {
             type: 'event', event, session_id: 'demo', worker_id: worker,
-            sequence: ++sequence, hub_sequence: sequence, run_id: 'run', request_id: request,
+            sequence: ++sequence, hub_sequence: sequence, run_id, request_id: request,
             data,
         },
     });
@@ -90,6 +90,56 @@ test('steering keeps one execution and restores the user turn at its receipt on 
     assert.equal(restored.olderHistory.length, 0);
     assert.equal(restored.restoredRuns[0].timeline.find(e => e.kind === 'steer').historical, history[1]);
     assert.equal(restored.historyForRun.get(replay[0].key), history[0]);
+});
+
+test('steering survives a same-worker reconnect, but a replacement leaves delivery unknown', async t => {
+    const { store, client, socket, emit, sessions } = await setup(t, true);
+    emit('input_admitted', 'parent', { operation: 'message' });
+    const follow = () => {
+        assert.ok(client.sendInput('demo', [{ type: 'text', modality: 'text', raw: 'steer' }],
+            'steer', undefined, undefined, undefined, 'run'));
+        const request_ids = [socket.sent.at(-1).request_id];
+        emit('steer', 'parent', { status: 'pending', request_ids });
+        return request_ids;
+    };
+    const latest = () => store.getState().view('demo').items.findLast(x => x.kind === 'outbox').steer.status;
+    const first = follow();
+    const disconnect = () => socket.receive({ type: 'connection', session: 'demo', connected: false,
+        identity: { state: 'stale', worker_id: 'worker' } });
+    disconnect();
+    assert.equal(latest(), 'pending');
+    store.getState().upsertSession(sessions[0]);
+    store.getState().applySnapshot({ session: sessions[0], transcript: [] });
+    emit('steer', 'parent', { status: 'committed', request_ids: first });
+    assert.equal(latest(), 'committed');
+    emit('run_started', 'parent');
+    follow();
+    disconnect();
+    socket.receive({ type: 'connection', session: 'demo', connected: true,
+        identity: { state: 'live', worker_id: 'replacement' } });
+    assert.equal(latest(), 'unknown');
+    emit('ready', '', { active: false }, 'replacement');
+    emit('run_started', 'next', {}, 'replacement');
+    emit('run_finished', 'next', { status: 'completed' }, 'replacement');
+    assert.equal(latest(), 'unknown');
+    assert.equal(socket.sent.filter(frame => frame.operation === 'steer').length, 2);
+});
+
+test('a rejected retry cannot overwrite an acknowledged steer or duplicate its bubble', async t => {
+    const { store, client, socket, emit } = await setup(t, true);
+    emit('input_admitted', 'parent', { operation: 'message' });
+    assert.ok(client.sendInput('demo', [{ type: 'text', modality: 'text', raw: 'only once' }],
+        'steer', undefined, undefined, undefined, 'run'));
+    const request_ids = [socket.sent.at(-1).request_id];
+    emit('steer', 'parent', { status: 'pending', request_ids });
+    emit('steer', '', { status: 'rejected', request_ids, message: 'Duplicate request ID.' }, 'worker', '');
+    const items = () => store.getState().view('demo').items;
+    assert.equal(items().find(item => item.kind === 'outbox').steer.status, 'pending');
+    emit('steer', 'parent', { status: 'committed', request_ids });
+    emit('steer', 'parent', { status: 'committed', request_ids });
+    const entries = buildRounds(items(), new Map())[0].timeline.filter(e => e.kind === 'steer');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].items[0].state, 'admitted');
 });
 
 test('steering declines stale, compact and cancelling sessions and refunds unsent drafts', async t => {

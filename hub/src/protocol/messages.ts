@@ -7,6 +7,7 @@
  * still surfaced as-is, and this module never rewrites a settled request.
  */
 import { answerQuery, type AnswerSource } from '../../shared/answers.ts';
+import type { HistoryInputCursor } from '../../ui/index.ts';
 import { randomUUID } from 'node:crypto';
 
 /** Input content encodings accepted by the worker. */
@@ -63,6 +64,7 @@ export interface NormalizedOptions {
 
 /** The `data` of a payload envelope. */
 export interface PayloadData {
+    user_cursor?: HistoryInputCursor;
     source?: AnswerSource;
     part?: number;
     offset?: number;
@@ -199,6 +201,7 @@ export function normalizeOptions(options: unknown): NormalizedOptions | undefine
 
 /** What `buildPayload` accepts. */
 export interface PayloadInput {
+    user_cursor?: HistoryInputCursor;
     source?: AnswerSource;
     part?: number;
     offset?: number;
@@ -214,7 +217,7 @@ export interface PayloadInput {
 
 /** Build a payload for a message, continuation, context compaction, or history query. */
 export function buildPayload({
-    operation = 'message', requestId, content, options, start, step, limit, source, part, offset,
+    operation = 'message', requestId, content, options, start, step, limit, source, part, offset, user_cursor,
 }: PayloadInput): PayloadEnvelope {
     if (!(INPUT_OPERATIONS as readonly unknown[]).includes(operation)) {
         throw new ProtocolError(`operation must be one of ${INPUT_OPERATIONS.join(', ')}`);
@@ -229,6 +232,14 @@ export function buildPayload({
         throw new ProtocolError('answer cursors are only accepted for answer queries');
     }
     const data: PayloadData = { operation, request_id: requestId };
+    if (user_cursor !== undefined) {
+        if (operation !== 'history' || !user_cursor
+            || !Number.isSafeInteger(user_cursor.part) || user_cursor.part < 0
+            || !Number.isSafeInteger(user_cursor.offset) || user_cursor.offset < 0) {
+            throw new ProtocolError('history user_cursor requires a nonnegative part and byte offset');
+        }
+        data.user_cursor = { part: user_cursor.part, offset: user_cursor.offset };
+    }
 
     if (operation === 'answer') {
         if (content !== undefined || options !== undefined || start !== undefined
