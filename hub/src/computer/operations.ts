@@ -12,23 +12,45 @@ export function isDirectDesktopRpc(route: string): boolean {
 }
 
 export interface Rect { x: number; y: number; width: number; height: number }
-export interface Frame {
-    id: string;
-    coordinateSpace: 'pixels' | 'normalized';
+export interface View {
     width: number;
     height: number;
     bounds: Rect;
+}
+export interface Frame extends View {
+    id: string;
+    coordinateSpace: 'pixels' | 'normalized';
+    views?: View[];
     layout: string;
     expires: number;
 }
 export type Action =
     | { action: 'move' | 'click' | 'double_click'; x: number; y: number; button: string }
     | { action: 'scroll'; dx: number; dy: number }
-    | { action: 'key'; key: string; modifiers: string[] }
+    | { action: 'key'; key: string; modifiers: string[]; holdMs?: number }
     | { action: 'type'; text: string };
 
-export interface Job { maxEdge: number; input?: Action; region?: Rect; layout?: string; expires?: number }
-export type Capture = Pick<Frame, 'width' | 'height' | 'bounds' | 'layout'> & { png: Buffer; sampledAt: number };
+export interface VisualWait { region: Rect; timeoutMs: number; stableMs: number }
+export interface Job {
+    maxEdge: number;
+    input?: Action;
+    region?: Rect;
+    regions?: Rect[];
+    layout?: string;
+    expires?: number;
+    waitMs?: number;
+    waitFor?: VisualWait;
+    /** true binds the foreground window. Only the Hub can supply a saved identity. */
+    window?: true | string;
+}
+export type ImageView = View & { png: Buffer };
+export type Capture = ImageView & {
+    layout: string;
+    views?: ImageView[];
+    sampledAt: number;
+    window?: string;
+    waitStatus?: 'stable' | 'timeout' | 'unchanged';
+};
 
 /** Legacy pixel coordinates refer to the center of the corresponding PNG cell. */
 function sourcePixel(index: number, pixels: number, source: number): number {
@@ -65,9 +87,7 @@ function integer(value: unknown, min: number, max: number): number {
     return value;
 }
 
-export function observation(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> {
-    fields(args, 'frame_id', 'region');
-    const area = args.region;
+function rectangle(area: unknown, frame: Frame): Rect {
     check(area && typeof area === 'object' && !Array.isArray(area));
     const rect = area as Record<string, unknown>;
     fields(rect, 'left', 'top', 'width', 'height');
@@ -75,8 +95,41 @@ export function observation(args: Record<string, unknown>, frame: Frame): Omit<J
     const b = frame.bounds;
     const [left, w] = span(rect.left, rect.width, frame.width, b.width, normalized);
     const [top, h] = span(rect.top, rect.height, frame.height, b.height, normalized);
-    return { layout: frame.layout, expires: frame.expires,
-        region: { x: b.x + left, y: b.y + top, width: w, height: h } };
+    return { x: b.x + left, y: b.y + top, width: w, height: h };
+}
+
+export function observation(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> {
+    if (args.regions !== undefined) {
+        fields(args, 'frame_id', 'regions');
+        check(Array.isArray(args.regions) && args.regions.length >= 1 && args.regions.length <= 4);
+        return { layout: frame.layout, expires: frame.expires,
+            regions: args.regions.map(area => rectangle(area, frame)) };
+    }
+    fields(args, 'frame_id', 'region');
+    return { layout: frame.layout, expires: frame.expires, region: rectangle(args.region, frame) };
+}
+
+/** View 0 is the primary image. Additional views share its one-use frame. */
+export function selectView(frame: Frame, viewId: unknown): Frame {
+    if (viewId === undefined || viewId === 0) return frame;
+    const views = frame.views ?? [];
+    const index = integer(viewId, 1, views.length);
+    return { ...frame, ...views[index - 1]! };
+}
+
+export function actionJob(args: Record<string, unknown>, frame: Frame): Omit<Job, 'maxEdge'> & { input: Action } {
+    const { wait_ms = 150, wait_for, ...action } = args;
+    const waitMs = integer(wait_ms, 0, 5000);
+    const job = { input: input(action, frame), layout: frame.layout, expires: frame.expires, waitMs };
+    if (wait_for === undefined) return job;
+    check(wait_for && typeof wait_for === 'object' && !Array.isArray(wait_for));
+    const wait = wait_for as Record<string, unknown>;
+    fields(wait, 'timeout_ms', 'stable_ms', 'region');
+    const timeoutMs = integer(wait.timeout_ms === undefined ? 2500 : wait.timeout_ms, 200, 5000);
+    const stableMs = integer(wait.stable_ms === undefined ? 200 : wait.stable_ms, 50, 1000);
+    check(waitMs + stableMs <= timeoutMs);
+    const region = wait.region === undefined ? frame.bounds : rectangle(wait.region, frame);
+    return { ...job, waitFor: { region, timeoutMs, stableMs } };
 }
 
 export function input(args: Record<string, unknown>, frame: Frame): Action {
@@ -102,12 +155,13 @@ export function input(args: Record<string, unknown>, frame: Frame): Action {
             return { action, dx, dy };
         }
         case 'key': {
-            fields(args, 'frame_id', 'action', 'key', 'modifiers');
+            fields(args, 'frame_id', 'action', 'key', 'modifiers', 'hold_ms');
             const { key, modifiers = [] } = args;
             check(typeof key === 'string' && /^(?:[a-z0-9]|f[1-9]|f1[0-2]|backspace|delete|enter|tab|escape|space|up|down|right|left|home|end|pageup|pagedown)$/.test(key));
             check(Array.isArray(modifiers) && modifiers.length <= 4 && new Set(modifiers).size === modifiers.length
                 && modifiers.every(m => ['shift', 'control', 'alt', 'command'].includes(m)));
-            return { action, key, modifiers };
+            return { action, key, modifiers,
+                ...(args.hold_ms === undefined ? {} : { holdMs: integer(args.hold_ms, 1, 500) }) };
         }
         case 'type': {
             fields(args, 'frame_id', 'action', 'text');

@@ -112,6 +112,32 @@ BOOST_AUTO_TEST_CASE(declared_calls_settle_defaults_and_validate_before_approval
     }
 }
 
+BOOST_AUTO_TEST_CASE(array_limits_apply_to_object_items_and_string_list_defaults_before_approval)
+{
+    auto entry = sample();
+    auto& items = entry["argument_schema"]["properties"]["items"];
+    items["maxItems"] = 2;
+    auto set = configured(Json::array({entry}));
+    model_io::InvokeQuery query;
+    query.name = "lookup";
+    query.arguments = Json::parse(R"({"key":"x","items":[{},{}]})");
+    BOOST_REQUIRE(set.prepare(query));
+    query.arguments["items"].push_back(Json::object());
+    BOOST_CHECK_THROW((void)set.prepare(query), tools::InvokeException);
+
+    for (const auto& invalid : {Json(-1), Json(1.5), Json(0), Json("2")}) {
+        items["maxItems"] = invalid; // minItems is 1 in sample().
+        BOOST_CHECK_THROW(configured(Json::array({entry})), std::exception);
+    }
+    items = Json::parse(R"({"type":"array","description":"Names","items":{"type":"string"},
+                            "maxItems":1,"default":["one","two"]})");
+    BOOST_CHECK_THROW(configured(Json::array({entry})), std::exception);
+    items["default"] = Json::array({"one"});
+    BOOST_CHECK_NO_THROW(configured(Json::array({entry})));
+    entry["argument_schema"]["properties"]["key"]["maxItems"] = 1;
+    BOOST_CHECK_THROW(configured(Json::array({entry})), std::exception);
+}
+
 BOOST_AUTO_TEST_CASE(declared_anyof_checks_the_final_argument_object)
 {
     auto entry = sample();

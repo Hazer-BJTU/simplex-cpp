@@ -21,6 +21,9 @@ and screenshot folder.
 or [build them together](../building/local.md). For direct return, use
 builds that include `computer-use-direct.yaml` and a worker with direct
 image support. The v1.5.1 worker supports reference mode only.
+For new profiles using the bundled multi-region schemas, upgrade both
+components together. Workers through v1.5.2 cannot load the `maxItems`
+field in those schemas.
 
 <details>
 <summary>Using an older release?</summary>
@@ -57,6 +60,9 @@ Use `npm.cmd` in PowerShell if needed.
 ```sh
 npm install --prefix "$HOME/.simplex/hub/computer-use" --ignore-scripts --no-save robotjs@0.9.1 pngjs@7.0.0
 ```
+
+To **bind a window on Windows**, append `koffi@3.2.1` to the same
+install command. No extra module is needed for ordinary input or waits.
 
 ## Prepare storage and profiles before creating a session
 
@@ -330,6 +336,59 @@ under the Hub's [device settings](../reference/hub-settings.md#computer-use).
 
 ![Computer Use on a narrow screen with keyboard input disabled by the Hub](./assets/desktop-permissions.png)
 
+## Keep input in one window
+
+On Windows, `computer_observe({"bind_window":true})` binds the foreground
+window **when the approved observation runs**. Clicking **Approve** on
+the target desktop can bring the panel to the front and bind it instead.
+
+1. Keep **Ask** enabled. Where possible, approve from a trusted second
+   device while the intended application has focus on the Hub desktop.
+2. Start with observation only. Check the returned screenshot for the
+   intended window and its active control, such as a focused text field.
+   `window_bound: true` only confirms that a window was bound.
+3. If you cannot verify the target, decline input. Clear a mistaken
+   binding with a full observation using `bind_window: false`, then bind
+   again. If the approval panel keeps taking focus, stay in view-only mode.
+
+The Hub checks the foreground window before input and the pointer target
+before each click. If focus changes, restore it and observe again.
+If a double-click stops after the first click, `clicks_dispatched: 1`
+means that click already went out. Check its effect before any further
+input. The Hub never switches focus for you. The binding ends with the run.
+
+This optional check still captures the primary display. Focus can change
+while an input is in progress. Keep using an isolated desktop. If binding
+is unavailable, a request to bind fails without sending input.
+
+## Wait for the result of an action
+
+By default, `computer_act` waits 150 ms after input and returns one image.
+Use `wait_ms` (0–5000) for a different delay. For a slow update, add
+`wait_for` to wait for a visible change to settle. For example, watch
+the bottom quarter for up to three seconds after a short Space press.
+
+```json
+{
+  "frame_id": "<latest frame_id>",
+  "action": "key", "key": "space", "hold_ms": 60,
+  "wait_for": {
+    "region": { "left": 0, "top": 750, "width": 1000, "height": 250 },
+    "timeout_ms": 3000, "stable_ms": 200
+  }
+}
+```
+
+- `hold_ms` (1–500) applies only to a key. RobotJS also pauses for this
+  long after releasing it. Omit it to use the normal tap.
+- `wait_for: {}` watches the latest view for up to 2500 ms, including
+  the initial delay. Leave room for `stable_ms` (default 200) in the timeout.
+  Choose a smaller region to avoid background animation.
+- Local samples stay on the Hub. The final full screenshot reports
+  `wait_status` as `stable`, `unchanged` or `timeout` (change without
+  confirmed stability). Always check the result before acting again.
+  A timeout never causes a second input.
+
 ## Coordinates and detail
 
 If text is too small, ask the agent to take a closer look at that part of
@@ -345,7 +404,7 @@ latest screenshot, including a crop. Each axis runs from 0 to 1000.
 | `(0, 0)` | `(500, 500)` | `(1000, 1000)` |
 
 <details>
-<summary>How to request a crop</summary>
+<summary>How to request one or more crops</summary>
 
 This `computer_observe` call selects the bottom-right quarter of the
 latest screenshot.
@@ -362,6 +421,31 @@ Keep `left + width` and `top + height` within 1000. Use the new
 frame, so the next coordinates refer to the crop. Actions return a full
 view. To scroll, send `dx` or `dy` in wheel steps at the current pointer.
 Omit `x` and `y`. To reposition, move first and use the returned frame.
+
+For details in several places, use `regions` instead of `region`. This
+captures the screen once and returns the full view followed by up to four
+crops in request order. For example, inspect the top and bottom strips.
+
+```json
+{
+  "frame_id": "<latest frame_id>",
+  "regions": [
+    { "left": 0, "top": 0, "width": 1000, "height": 150 },
+    { "left": 0, "top": 800, "width": 1000, "height": 200 }
+  ]
+}
+```
+
+Use the **new** `frame_id` and `view_id: 2` to act within the bottom
+strip. Its center is still `(500, 500)`. Omit `view_id` for the full
+screen. The same selection works for the next crop or wait region.
+All views share one frame. The next capture replaces them together.
+
+Direct mode attaches all images. In reference mode, pass the desired
+paths (`path`, `view_1_path`, `view_2_path`) to `modality_assist` in one
+array. Keep enough cache space for all images including the full view.
+They share the 8 MiB PNG budget. For maximum detail in one area, use
+`region` alone.
 
 Older sessions with `coordinate_space` set to `pixels` use the PNG's own
 pixels. If you maintain inline declarations, update both desktop tools

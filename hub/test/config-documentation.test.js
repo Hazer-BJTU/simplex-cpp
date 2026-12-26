@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import { defaultConfig, mergeConfig, parseConfigText, validateConfig } from '../src/config.ts';
@@ -15,7 +15,7 @@ const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 function examples(page, language) {
     const markdown = readFileSync(new URL(`../../docs/${page}.md`, import.meta.url), 'utf8');
-    const blocks = [...markdown.matchAll(/^```(json|yaml)\n([\s\S]*?)^```$/gm)]
+    const blocks = [...markdown.matchAll(/^```(json|yaml)\r?\n([\s\S]*?)^```$/gm)]
         .filter(([, name]) => name === language);
     assert.ok(blocks.length, `${page} must contain a ${language} example`);
     return blocks.map(([, , source]) => language === 'json' ? JSON.parse(source) : parse(source));
@@ -32,6 +32,13 @@ test('configuration reference examples apply to current Hub and library template
     const docker = parseConfigText(store.read('launch', 'docker').text, 'Docker template');
     for (const fragment of examples('reference/launch-profiles', 'json')) {
         const launch = fragment.management ? fragment : mergeConfig(docker, fragment);
+        // Give the guide's POSIX local paths a drive on Windows. Docker
+        // screenshot paths still belong to the target and must stay POSIX.
+        if (process.platform === 'win32' && launch.management?.target.kind === 'local') {
+            for (const key of ['cwd', 'root']) {
+                if (launch.management[key].startsWith('/')) launch.management[key] = resolve(launch.management[key]);
+            }
+        }
         store.validate('launch', JSON.stringify(launch));
     }
     for (const page of ['getting-started/configuration', 'reference/worker-settings']) {
@@ -104,7 +111,7 @@ test('retained Docker examples forward the bundled worker credential before cont
     assert.equal(credential, 'MODEL_API_KEY');
     const tutorial = readFileSync(new URL('../../docs/deployment/hub.md', import.meta.url), 'utf8');
     for (const text of [tutorial, readme]) {
-        const shell = [...text.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]).join('\n');
+        const shell = [...text.matchAll(/```sh\r?\n([\s\S]*?)```/g)].map(match => match[1]).join('\n');
         const commands = shell.match(/docker run -d --name simplex-worker[^`]+?simplex-worker:latest/g);
         assert.ok(commands?.length);
         for (const command of commands) assert.ok(command.includes(`-e ${credential}`));

@@ -3,8 +3,8 @@ import { desktopAccess } from './access.ts';
 import type { Logger } from '../log.ts';
 import { ToolFailure, type ToolContext } from '../worker/tool-context.ts';
 import { RemoteResultBuilder, type RemoteResult } from '../worker/remote-result.ts';
-import { input, isDirectDesktopRpc, observation, type Frame, type Job } from './operations.ts';
-import { InputReleaseUnknown, robotDesktop, type Desktop } from './desktop.ts';
+import { actionJob, isDirectDesktopRpc, observation, selectView, type Frame, type Job } from './operations.ts';
+import { InputReleaseUnknown, PartialClick, robotDesktop, type Desktop } from './desktop.ts';
 import { clearOrphans, ScreenshotCleanup, screenshotRoot, Screenshots, workerDirectory } from './screenshots.ts';
 
 interface Lease {
@@ -19,6 +19,9 @@ export class ComputerService {
     private readonly log: Logger;
     private readonly desktop: Desktop;
     private lease: Lease | undefined;
+    // Focus loss consumes the frame, but a new observation in this run must
+    // not silently switch to a different window.
+    private readonly windows = new WeakMap<AbortSignal, string>();
     private releaseUnknown = false;
     private pending: Promise<RemoteResult> | undefined;
     private readonly lifetime = new AbortController();
@@ -93,11 +96,13 @@ export class ComputerService {
         }
         // The worker fills in "normalized" before confirmation for the bundled tools.
         // Older snapshots omit the field and use PNG pixels.
-        const { coordinate_space: coordinateSpace = 'pixels', ...args } = request.arguments;
+        const { coordinate_space: coordinateSpace = 'pixels', view_id: viewId, ...args } = request.arguments;
         if (coordinateSpace !== 'pixels' && coordinateSpace !== 'normalized') {
             throw new ToolFailure('invalid_arguments', 'unknown coordinate space');
         }
         const job: Job = { maxEdge: policy.screenshots.maxEdge };
+        const bound = this.windows.get(run);
+        if (bound) job.window = bound;
         const frame = this.lease?.current;
         const requireFrame = () => {
             if (!frame || frame.id !== args.frame_id || frame.expires <= Date.now()) {
@@ -109,18 +114,22 @@ export class ComputerService {
             if (frame.direct !== direct) {
                 throw new ToolFailure('invalid_arguments', 'use the delivery mode of the referenced frame');
             }
-            return frame;
+            return selectView(frame, viewId);
         };
         if (act) {
-            const current = requireFrame();
-            job.input = input(args, current);
-            job.layout = current.layout;
-            job.expires = current.expires;
-            const keyboard = job.input.action === 'key' || job.input.action === 'type';
+            const action = actionJob(args, requireFrame());
+            Object.assign(job, action);
+            const keyboard = action.input.action === 'key' || action.input.action === 'type';
             if (!(keyboard ? access.keyboard : access.mouse)) {
                 throw new ToolFailure('permission_denied', 'desktop input is disabled for this device');
             }
-        } else if (Object.keys(args).length) {
+        } else if (Object.hasOwn(args, 'bind_window')) {
+            if (viewId !== undefined || Object.keys(args).length !== 1 || typeof args.bind_window !== 'boolean') {
+                throw new ToolFailure('invalid_arguments', 'bind_window requires a full observation');
+            }
+            if (args.bind_window) job.window = bound ?? true;
+            else delete job.window;
+        } else if (viewId !== undefined || Object.keys(args).length) {
             Object.assign(job, observation(args, requireFrame()));
         }
         if (!this.lease) {
@@ -150,50 +159,82 @@ export class ComputerService {
                 if (job.layout) requireFrame();
             }, () => { dispatched = true; });
             validate();
-            const { id, path } = await lease.files.publish(shot.png, validate);
+            if (job.window && (!shot.window || (job.window !== true && shot.window !== job.window))) {
+                throw new ToolFailure('focus_lost', 'could not verify the target window');
+            }
+            const views = shot.views ?? [];
+            if (views.length !== (job.regions?.length ?? 0)) throw new Error('incomplete desktop capture');
+            const pngs = [shot.png, ...views.map(view => view.png)];
+            const { id, paths } = await lease.files.publish(pngs, validate);
             validate();
+            if (shot.window) this.windows.set(lease.run, shot.window);
+            else this.windows.delete(lease.run);
             const policy = this.config.computerUse;
             const { bounds, layout, width, height, sampledAt } = shot;
             const expires = sampledAt + 1000 * policy.frameTtlSeconds;
             // Encoding, IPC and writing the file all count against input
             // freshness. Retain an old image for comparison only.
             const expired = !Number.isFinite(expires) || Date.now() >= expires;
-            lease.current = { id, coordinateSpace, direct, bounds, layout, width, height, expires: expired ? 0 : expires };
+            lease.current = { id, coordinateSpace, direct, bounds, layout, width, height, expires: expired ? 0 : expires,
+                views: views.map(({ bounds, width, height }) => ({ bounds, width, height })) };
             const units = coordinateSpace === 'normalized'
                 ? 'as normalized integers from (0,0) at top left to (1000,1000) at bottom right'
                 : 'in PNG pixels from the top left';
-            const fields = { input_dispatched: dispatched, frame_id: id, path, width, height,
-                coordinate_space: coordinateSpace, frame_expired: expired };
+            const fields: Record<string, string | number | boolean> = {
+                input_dispatched: dispatched, frame_id: id, path: paths[0]!, width, height,
+                coordinate_space: coordinateSpace, frame_expired: expired,
+                ...(shot.window ? { window_bound: true } : {}),
+                ...(shot.waitStatus ? { wait_status: shot.waitStatus } : {}) };
+            for (const [i, view] of views.entries()) {
+                const name = 'view_' + (i + 1);
+                fields[name + '_path'] = paths[i + 1]!;
+                fields[name + '_width'] = view.width;
+                fields[name + '_height'] = view.height;
+            }
+            const viewHint = views.length ? ' View 0 is the full screen. Views 1 through ' + views.length
+                + ' are the requested regions in order. Use view_id for coordinates within that image.'
+                + ' All views share one frame_id. A new capture replaces them all.' : '';
+            const waitHint = shot.waitStatus && shot.waitStatus !== 'stable'
+                ? ' No settled change confirmed. Observe again if needed. Never repeat input automatically.' : '';
             const stale = 'This image is for comparison only. Observe again before acting or cropping.';
+            const guidance = (expired ? stale : 'Use only this frame_id. Use target centers ' + units
+                + '. Verify the effect before acting again.') + viewHint + waitHint;
             if (direct) {
-                const hint = 'Inspect the attached screenshot directly. The temporary cached PNG is at the path above. '
-                    + (expired ? stale : 'Use only this frame_id. Use target centers ' + units
-                        + '. Verify the effect before acting again.');
+                const hint = (views.length ? 'Inspect the attached images directly. The temporary cached PNG paths are above. '
+                    : 'Inspect the attached screenshot directly. The temporary cached PNG is at the path above. ') + guidance;
                 const metadata = Object.entries({ operation, ...fields }).map(([key, value]) =>
                     `[[${key}]]: ${value}`).join('\n');
                 return { content: {
                     type: 'text', modality: 'text', raw: metadata + '\n\n' + hint,
-                    extras: { 'simplex.additional_content': [{
-                        type: 'external_ref', modality: 'image', raw: 'data:image/png;base64,' + shot.png.toString('base64'),
-                    }] },
+                    extras: { 'simplex.additional_content': pngs.map(png => ({
+                        type: 'external_ref', modality: 'image', raw: 'data:image/png;base64,' + png.toString('base64'),
+                    })) },
                 } };
             }
             for (const [key, value] of Object.entries(fields)) result.field(key, value);
-            return result.block('hint', expired ? stale
-                : 'Use modality_assist with path as a one-element array. Ask for target centers '
-                    + units + '. Use only this frame_id. Verify the effect before acting again.').build();
+            const inspect = views.length ? 'Use modality_assist with the desired paths in one array. '
+                : 'Use modality_assist with path as a one-element array. ';
+            return result.block('hint', (expired ? '' : inspect) + guidance).build();
         } catch (error) {
             if (error instanceof InputReleaseUnknown) {
                 this.releaseUnknown = true;
                 this.log.error('Desktop access suspended. Check for held keys or buttons before restarting the Hub.');
                 throw error;
             }
-            if (error instanceof ToolFailure && error.code === 'pointer_moved_only') {
-                return result.field('pointer_move_dispatched', true).field('click_dispatched', false)
-                    .field('screenshot_available', false).field('reason', 'stale_frame')
-                    .block('hint', 'Pointer movement was dispatched. No click was sent. Observe again before acting.').build();
+            if (error instanceof PartialClick) {
+                const effect = error.clicks === 1 ? 'Only the first click was sent.' : 'The pointer moved. No click was sent.';
+                const focus = error.code === 'focus_lost' ? ' Restore focus to the target window.' : '';
+                return result.field('pointer_move_dispatched', true).field('click_dispatched', error.clicks === 1)
+                    .field('clicks_dispatched', error.clicks).field('partial_delivery', true)
+                    .field('screenshot_available', false).field('reason', error.code)
+                    .block('hint', effect + focus + ' Observe again before acting. Do not repeat input automatically.').build();
             }
             if (dispatched) {
+                if (error instanceof ToolFailure && error.code === 'focus_lost') {
+                    return result.field('input_dispatched', true).field('screenshot_available', false)
+                        .field('reason', 'focus_lost').block('hint',
+                            'Input was dispatched. Restore focus and observe again. Do not repeat input automatically.').build();
+                }
                 return result.field('input_dispatched', true).field('screenshot_available', false)
                     .block('hint', 'Input was dispatched but capture failed. Observe again before any further action.').build();
             }
