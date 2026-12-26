@@ -723,7 +723,7 @@ export function createPanelApi({
     /** Build and send a signal on behalf of the panel. */
     function sendSignal(
         session: Session,
-        body: { operation: string; run_id?: unknown },
+        body: Extract<PanelMessage, { type: 'signal' }>,
     ): { ok: true } | SendFailure {
         const connection = session.connection;
         if (session.closing) return { ok: false, error: 'worker lifecycle is stopping' };
@@ -733,10 +733,16 @@ export function createPanelApi({
             : (body.operation === 'cancel' ? session.lastRunId : undefined);
         let signal: SignalEnvelope;
         try {
-            signal = buildSignal({
-                operation: body.operation as 'status' | 'options' | 'cancel' | 'shutdown',
-                runId,
-            });
+            if (body.operation === 'steer') {
+                const caps = session.workerCapabilities;
+                if (!caps || caps.workerId !== session.identity.workerId || !caps.names.includes('steer')) {
+                    return { ok: false, error: 'the current worker does not support steer' };
+                }
+                if (!runId || session.activeRunId !== runId || session.runSignal().aborted) {
+                    return { ok: false, error: 'the target run is no longer accepting input' };
+                }
+                signal = buildSignal({ operation: 'steer', runId, requestId: body.request_id, content: body.content });
+            } else signal = buildSignal({ operation: body.operation, runId });
         } catch (error) {
             return { ok: false, error: error instanceof Error ? error.message : String(error) };
         }
@@ -1220,6 +1226,7 @@ export function createPanelApi({
                 send(client, {
                     type: 'accepted', action: 'signal',
                     operation: message.operation, session: target.id,
+                    ...(message.operation === 'steer' ? { request_id: message.request_id } : {}),
                 });
                 return;
             }

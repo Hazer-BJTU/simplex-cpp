@@ -114,7 +114,10 @@ running until its sessions have been deleted. See
    configuration and your saved worker YAML, then select **Start**.
 2. Wait for the worker to connect and become ready. Send a short message to
    verify the provider configuration.
-3. Use **Cancel run** to interrupt a request or **Stop** to shut down the
+3. To add instructions during a task, type in the same box and press
+   **Enter** or **Send**. The worker reads them after the current step.
+   With an older worker the panel keeps the draft for the next task.
+4. With an empty box, use **Cancel run** to interrupt a request or **Stop** to shut down the
    worker. Starting the same session again reuses its saved configuration and
    state. Once a managed session has an allocation, create a new session to use
    a different configuration pair.

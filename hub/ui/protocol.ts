@@ -68,6 +68,8 @@ export const CAPABILITIES = [
     'answer-pages',
     /** Worker context compaction through an input operation. */
     'context-compact',
+    /** Append user input at a settled boundary in a running task. */
+    'steer',
     /** Headless delegation routes and operator-owned safety policy. */
     'headless-subagents',
 ] as const;
@@ -759,6 +761,15 @@ export type PanelMessage =
         operation: 'status' | 'options' | 'cancel' | 'shutdown';
         /** Worker run identifier; distinct from the input request and transcript sequence. */
         run_id?: string;
+    }
+    | {
+        v?: number;
+        type: 'signal';
+        session: SessionId;
+        operation: 'steer';
+        run_id: string;
+        request_id: string;
+        content: ContentPart[];
     }
     | { v?: number; type: 'history'; session: SessionId; request_id?: string;
         /** Starting turn/cursor position requested by the consumer. */

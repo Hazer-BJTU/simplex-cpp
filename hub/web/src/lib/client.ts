@@ -83,6 +83,7 @@ export interface PanelClient {
         options?: PayloadOptions,
         recovery?: SkillRecovery,
         display?: string,
+        steerRunId?: string,
     ): boolean;
     /** Ask the hub for a session's captured worker output. */
     refreshLogs(sessionId: SessionId, limit?: number): boolean;
@@ -526,6 +527,17 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                 if (message.envelope.event === 'options') {
                     optionsRequested.delete(message.session);
                 }
+                if (freshEvent && message.envelope.event === 'steer') {
+                    // Receipts contain IDs only. Another panel may have supplied
+                    // some or all of the user turn. Fetch its bounded projection.
+                    const receipt = message.envelope.data as { status?: unknown; request_ids?: unknown } | null;
+                    if (receipt?.status === 'committed' && Array.isArray(receipt.request_ids)) {
+                        const items = store.getState().views.get(message.session)?.items ?? [];
+                        const own = new Set(items.flatMap(item => item.kind === 'outbox'
+                            && item.steer?.status === 'committed' ? [item.requestId] : []));
+                        if (receipt.request_ids.some(id => !own.has(id))) requestHistory(message.session);
+                    }
+                }
                 if (freshEvent && message.envelope.event === 'input_rejected'
                     && (message.envelope.data as { code?: unknown } | null)?.code === 'invalid_options'
                     && message.envelope.worker_id === store.getState().sessions.get(message.session)?.identity.worker_id) {
@@ -676,8 +688,13 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                     }
                 }
                 const refusedSignal = message.request as {
-                    type?: unknown; operation?: unknown; session?: unknown;
+                    type?: unknown; operation?: unknown; session?: unknown; request_id?: unknown;
                 } | undefined;
+                if (refusedSignal?.type === 'signal' && refusedSignal.operation === 'steer'
+                    && typeof refusedSignal.session === 'string' && typeof refusedSignal.request_id === 'string') {
+                    store.getState().failInput(refusedSignal.session, refusedSignal.request_id,
+                        message.message || 'The current run could not accept this message.');
+                }
                 if (refusedSignal?.type === 'signal' && refusedSignal.operation === 'options'
                     && typeof refusedSignal.session === 'string') {
                     optionsRequested.delete(refusedSignal.session);
@@ -823,7 +840,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             socket.send({ type: 'list_sessions' });
         },
 
-        sendInput(sessionId, parts, operation = 'message', options, recovery, display) {
+        sendInput(sessionId, parts, operation = 'message', options, recovery, display, steerRunId) {
             // A session can exist before its worker starts. Do not create an
             // outbox entry or send an input frame until a worker is attached.
             reconcileExecutions();
@@ -831,8 +848,22 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             const session = state.sessions.get(sessionId);
             const view = state.views.get(sessionId);
             if (!session?.connected || session.kind === 'headless'
-                || state.connection.state !== 'open' || view?.runActive
-                || state.pendingExecutions.has(sessionId)) return false;
+                || state.connection.state !== 'open' || state.pendingExecutions.has(sessionId)) return false;
+            if (operation === 'steer') {
+                // A stale composer must never turn steering into a new task or target a replacement run.
+                if (!view?.runActive || view.cancelPending || !steerRunId || view.lastRunId !== steerRunId
+                    || !state.hasCapability('steer') || !session.worker_capabilities?.includes('steer')
+                    || !parts.length || (view.latestEvents.input_admitted?.data as { operation?: string })?.operation === 'compact') {
+                    return false;
+                }
+                const requestId = newRequestId();
+                state.beginInput(sessionId, requestId, parts, operation, recovery, display);
+                const sent = socket.send({ type: 'signal', operation, session: sessionId, run_id: steerRunId,
+                    request_id: requestId, content: [...parts] });
+                if (!sent) store.getState().failInput(sessionId, requestId, 'the panel socket is not connected');
+                return sent;
+            }
+            if (view?.runActive) return false;
             if (operation === 'compact' && (!store.getState().hasCapability('context-compact')
                 || !session.worker_capabilities?.includes('context-compact'))) return false;
             // Read current choices here, not from a component render captured

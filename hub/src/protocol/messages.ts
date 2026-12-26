@@ -26,7 +26,7 @@ export const CONTENT_MODALITIES = ['text', 'image', 'audio', 'video', 'document'
 export const CONFIRMATION_MODES = ['ask', 'approve', 'deny'] as const;
 
 /** Signal operations accepted by the worker. */
-export const SIGNAL_OPERATIONS = ['status', 'options', 'cancel', 'shutdown'] as const;
+export const SIGNAL_OPERATIONS = ['status', 'options', 'cancel', 'shutdown', 'steer'] as const;
 
 /** Input operations accepted by the worker. */
 export const INPUT_OPERATIONS = ['message', 'continue', 'compact', 'history', 'answer'] as const;
@@ -84,7 +84,7 @@ export interface PayloadEnvelope {
 /** A signal envelope, ready to write to a worker socket. */
 export interface SignalEnvelope {
     type: 'signal';
-    data: { operation: SignalOperation; run_id?: string };
+    data: { operation: SignalOperation; run_id?: string; request_id?: string; content?: NormalizedContentPart[] };
 }
 
 /** The identifiers a confirmation response has to echo back. */
@@ -288,14 +288,24 @@ export function buildPayload({
 /** What `buildSignal` accepts. */
 export interface SignalInput {
     operation: SignalOperation;
-    /** Required for `cancel`; absent for every other operation. */
+    /** Cancel and steer must be directed at a specific run. */
     runId?: string | undefined;
+    requestId?: unknown;
+    content?: unknown;
 }
 
 /** Build a `signal` envelope. */
-export function buildSignal({ operation, runId }: SignalInput): SignalEnvelope {
+export function buildSignal({ operation, runId, requestId, content }: SignalInput): SignalEnvelope {
     if (!(SIGNAL_OPERATIONS as readonly unknown[]).includes(operation)) {
         throw new ProtocolError(`signal operation must be one of ${SIGNAL_OPERATIONS.join(', ')}`);
+    }
+    if (operation === 'steer') {
+        if (typeof runId !== 'string' || !runId) throw new ProtocolError('steer requires a nonempty run_id');
+        if (typeof requestId !== 'string') throw new ProtocolError('steer requires a request_id');
+        const parts = buildPayload({ operation: 'message', requestId, content }).data.content!;
+        const data = { operation, request_id: requestId, run_id: runId, content: parts };
+        if (utf8Length(JSON.stringify(data)) > 256 * 1024) throw new ProtocolError('steer exceeds 256 KiB');
+        return { type: 'signal', data };
     }
     if (operation === 'cancel') {
         if (typeof runId !== 'string' || runId.length === 0) {

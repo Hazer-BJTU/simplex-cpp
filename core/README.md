@@ -137,6 +137,11 @@ in-memory turns. It can be answered during a model wait and does not start a
 run or reveal the full restorable snapshot. The worker protocol specifies its
 cursor and clipping limits.
 
+With the `steer` capability, an active task can receive additional user
+messages on the signal channel. The worker groups them in memory until
+the next task request and preserves the current run's budgets.
+See [adding input to a running task](../docs/core/worker-protocol.md#adding-input-to-a-running-task).
+
 ## Confirmation and cancellation
 
 The worker owns one authoritative InvokeConfirmEvent subscription on the

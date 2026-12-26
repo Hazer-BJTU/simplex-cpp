@@ -164,11 +164,27 @@ export function reconcileHistory(
         linkedInputs.add(turn.index);
     }
     const restored = restoreResponses(history, runs, baseline, worker, true);
+    // A steering turn has its own input ID but shares the parent execution
+    // for all assistant replies. Place that input at its receipt, never at the top.
+    const inputs = new Map(history.flatMap(turn => turn.source && !turn.internal_input
+        ? [[identity(turn.source), turn] as const] : []));
+    const restoredRuns = restored.rounds.map(round => {
+        if (!round.timeline.some(entry => entry.kind === 'steer')) return round;
+        const timeline = round.timeline.map(entry => {
+            if (entry.kind !== 'steer' || !entry.source) return entry;
+            const key = identity(entry.source);
+            const turn = inputs.get(key);
+            if (!turn || sources.get(key) !== 1) return entry;
+            linkedInputs.add(turn.index);
+            return { ...entry, historical: turn };
+        });
+        return { ...round, timeline };
+    });
     return {
         olderHistory: restored.history.filter(turn => turn.steps.length > 0 || turn.omitted_steps > 0
             || !turn.internal_input && !linkedInputs.has(turn.index)),
         historyForRun: mapped,
-        restoredRuns: restored.rounds,
+        restoredRuns,
         linkedInputs,
     };
 }

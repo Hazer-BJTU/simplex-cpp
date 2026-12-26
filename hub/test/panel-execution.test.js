@@ -4,20 +4,23 @@ import { test } from 'node:test';
 import { createPanelClient } from '../web/src/lib/client.ts';
 import { memoryStorage } from '../web/src/lib/token.ts';
 import { createPanelStore } from '../web/src/state/store.ts';
+import { buildRounds } from '../web/src/app/rounds.ts';
+import { reconcileHistory } from '../web/src/app/history-rounds.ts';
 
-async function setup(t) {
+async function setup(t, steering = false) {
+    const capabilities = steering ? ['context-compact', 'steer'] : ['context-compact'];
     const store = createPanelStore();
     const sessions = ['demo', 'other'].map(session_id => ({
         session_id, created_at: '', spec: {}, connected: true,
         identity: { state: 'live', worker_id: 'worker', since: null },
-        worker_capabilities: ['context-compact'],
+        worker_capabilities: capabilities,
         stats: { events: 0, gaps: 0, duplicates: 0, protocolErrors: 0, incarnations: 1 },
         last_run_id: '', last_event_at: null, last_event: null,
         confirmations: [], process: null, requests: [],
     }));
     const hub = { name: 'simplex-hub', version: 'test',
         protocol: { name: 'simplex-hub-panel', version: 1 }, worker_protocol: '1',
-        capabilities: ['context-compact'], transcript_epoch: 'epoch' };
+        capabilities, transcript_epoch: 'epoch' };
     let socket;
     class Socket {
         readyState = 0;
@@ -51,6 +54,64 @@ async function setup(t) {
     const inputs = () => socket.sent.filter(frame => frame.type === 'input');
     return { store, client, socket, sessions, emit, inputs };
 }
+
+test('steering keeps one execution and restores the user turn at its receipt on replay', async t => {
+    const { store, client, socket, emit, inputs } = await setup(t, true);
+    const send = (raw, target = 'run') => client.sendInput('demo', [{ type: 'text', raw, modality: 'text' }],
+        'steer', undefined, undefined, undefined, target);
+    assert.equal(send('idle'), false);
+    emit('input_admitted', 'original', { operation: 'message' });
+    emit('run_started', 'original');
+    assert.equal(send('wrong', 'old'), false);
+    assert.ok(send('one') && send('two'));
+    const ids = socket.sent.filter(m => m.operation === 'steer').map(m => m.request_id);
+    assert.equal(new Set(ids).size, 2);
+    assert.equal(inputs().length, 0);
+    assert.equal(store.getState().pendingExecutions.size, 0);
+    for (const id of ids) emit('steer', 'original', { status: 'pending', request_ids: [id] });
+    const items = () => store.getState().view('demo').items;
+    const outbox = () => items().filter(item => item.kind === 'outbox');
+    assert.deepEqual(outbox().map(item => item.steer.status), ['pending', 'pending']);
+    emit('model_response', 'original', { content: [{ type: 'text', raw: 'first' }], commit_sequence: '1' });
+    emit('steer', 'original', { status: 'committed', request_ids: ids });
+    emit('model_response', 'original', { content: [{ type: 'text', raw: 'follow-up' }], commit_sequence: '2' });
+    emit('run_finished', 'original', { status: 'completed' });
+    const rounds = buildRounds(items(), new Map());
+    assert.equal(rounds.length, 1);
+    const entries = rounds[0].timeline.filter(e => ['steer', 'assistant'].includes(e.kind));
+    assert.deepEqual(entries.map(e => e.kind), ['assistant', 'steer', 'assistant']);
+    assert.deepEqual(entries[1].items.map(m => m.parts[0].raw), ['one', 'two']);
+    const replay = buildRounds(items().filter(item => item.kind !== 'outbox'), new Map());
+    const history = ['original', ids[0]].map((request_id, index) => ({
+        index, steps: [], user: [{ type: 'text', raw: index ? 'one two' : 'original' }],
+        source: { worker_id: 'worker', run_id: 'run', request_id },
+    }));
+    const restored = reconcileHistory(history, replay, 20, 'worker');
+    assert.equal(restored.olderHistory.length, 0);
+    assert.equal(restored.restoredRuns[0].timeline.find(e => e.kind === 'steer').historical, history[1]);
+    assert.equal(restored.historyForRun.get(replay[0].key), history[0]);
+});
+
+test('steering declines stale, compact and cancelling sessions and refunds unsent drafts', async t => {
+    const { store, client, socket, emit } = await setup(t, true);
+    const send = () => client.sendInput('demo', [{ type: 'text', raw: 'draft', modality: 'text' }],
+        'steer', undefined, undefined, undefined, 'run');
+    emit('input_admitted', 'manual', { operation: 'compact' });
+    assert.equal(send(), false);
+    emit('run_finished', 'manual', { status: 'completed' });
+    emit('input_admitted', 'task', { operation: 'message' });
+    assert.ok(send());
+    const request = socket.sent.at(-1);
+    socket.receive({ type: 'error', error: 'signal_not_sent', request, message: 'expired' });
+    assert.equal(store.getState().failedInput.parts[0].raw, 'draft');
+    assert.ok(send());
+    const id = socket.sent.at(-1).request_id;
+    assert.ok(client.sendSignal('demo', 'cancel'));
+    assert.equal(send(), false);
+    emit('steer', 'task', { status: 'cancelled', request_ids: [id], message: 'Cancelled' });
+    emit('run_finished', 'task', { status: 'cancelled' });
+    assert.equal(store.getState().view('demo').items.find(item => item.kind === 'outbox').steer.status, 'cancelled');
+});
 
 test('all execution paths snapshot current options and reserve admission synchronously', async t => {
     const { store, client, socket, emit, inputs } = await setup(t);

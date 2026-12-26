@@ -47,7 +47,9 @@ enum class EnvelopeType { event, payload, signal, confirmation_request, confirma
 
 enum class InputOperation { message, continue_request, compact, history, answer };
 
-enum class SignalOperation { status, options, cancel, shutdown };
+enum class SignalOperation { status, options, cancel, shutdown, steer };
+
+enum class SteerStatus { pending, committed, cancelled, rejected };
 
 enum class ContentType { text, binary, external_ref };
 
@@ -65,7 +67,7 @@ enum class EventName {
     ready, status, options, history, answer, answer_error, history_error,
     input_admitted, input_rejected, run_started, input_committed, model_response,
     tool_calls, tool_results, persisted, compact_finished, export_error, error,
-    run_finished,
+    run_finished, steer,
 };
 
 enum class LoopStatus { idle, running, completed, cancelled, exchange_limit, failed,
@@ -87,7 +89,7 @@ enum class FailureStage { model_request, other };
 enum class ToolStatus { succeeded, rejected };
 
 /** Known capability names for producers; status accepts additional names as strings. */
-enum class Capability { session_history, context_compact, auto_compact, answer_pages, direct_tool_images };
+enum class Capability { session_history, context_compact, auto_compact, answer_pages, direct_tool_images, steer };
 
 template <>
 struct EnumTraits<EnvelopeType> {
@@ -125,6 +127,18 @@ struct EnumTraits<SignalOperation> {
         EnumValue{SignalOperation::options, "options"},
         EnumValue{SignalOperation::cancel, "cancel"},
         EnumValue{SignalOperation::shutdown, "shutdown"},
+        EnumValue{SignalOperation::steer, "steer"},
+    };
+};
+
+template <>
+struct EnumTraits<SteerStatus> {
+    static constexpr std::string_view name = "SteerStatus";
+    static constexpr std::array values{
+        EnumValue{SteerStatus::pending, "pending"},
+        EnumValue{SteerStatus::committed, "committed"},
+        EnumValue{SteerStatus::cancelled, "cancelled"},
+        EnumValue{SteerStatus::rejected, "rejected"},
     };
 };
 
@@ -204,6 +218,7 @@ struct EnumTraits<EventName> {
         EnumValue{EventName::input_rejected, "input_rejected"},
         EnumValue{EventName::run_started, "run_started"},
         EnumValue{EventName::input_committed, "input_committed"},
+        EnumValue{EventName::steer, "steer"},
         EnumValue{EventName::model_response, "model_response"},
         EnumValue{EventName::tool_calls, "tool_calls"},
         EnumValue{EventName::tool_results, "tool_results"},
@@ -311,6 +326,7 @@ struct EnumTraits<Capability> {
         EnumValue{Capability::auto_compact, "auto-compact"},
         EnumValue{Capability::answer_pages, "answer-pages"},
         EnumValue{Capability::direct_tool_images, "direct-tool-images"},
+        EnumValue{Capability::steer, "steer"},
     };
 };
 
@@ -817,21 +833,25 @@ struct PayloadRequest {
     friend SIMPLEX_PROTOCOL_API std::span<const std::string_view> wire_forbidden_fields(const PayloadRequest&);
 };
 
-/** One control signal. Signals have no request ID of their own. */
+/** Only steer carries a separate user message identity. */
 struct SignalRequest {
     SignalOperation operation = SignalOperation::status;
     std::optional<std::string> run_id;
+    std::optional<std::string> request_id = std::nullopt;
+    std::optional<std::vector<RequestContent>> content = std::nullopt;
 
     friend constexpr std::string_view wire_name(const SignalRequest&) { return "SignalRequest"; }
     friend constexpr std::string_view wire_summary(const SignalRequest&) {
-        return "Control signal; additional fields are ignored and no request ID is echoed.";
+        return "Run control or a user message for the current run.";
     }
     friend auto wire_fields(const SignalRequest&) {
         return std::tuple{
             enumeration<SignalOperation>("operation", &SignalRequest::operation,
-                                         "status, options, cancel or shutdown."),
+                                         "status, options, cancel, shutdown or steer."),
             text("run_id", &SignalRequest::run_id,
-                 "Required for cancel and rejected otherwise; a stale ID changes nothing."),
+                 "Required for cancel and steer. A stale ID changes nothing."),
+            text("request_id", &SignalRequest::request_id, "Identity of a steer submission."),
+            records<RequestContent>("content", &SignalRequest::content, "Ordered user parts for steer."),
         };
     }
     friend SIMPLEX_PROTOCOL_API std::span<const Rule> wire_rules(const SignalRequest&);
@@ -1152,6 +1172,25 @@ struct InputAdmittedData {
         return std::tuple{
             enumeration<InputOperation>("operation", &InputAdmittedData::operation,
                                         "message, continue or compact."),
+        };
+    }
+};
+
+/** A steer receipt never echoes private input or replaces the run identity. */
+struct SteerData {
+    SteerStatus status = SteerStatus::pending;
+    std::vector<std::string> request_ids;
+    std::optional<std::string> message = std::nullopt;
+
+    friend constexpr std::string_view wire_name(const SteerData&) { return "SteerData"; }
+    friend constexpr std::string_view wire_summary(const SteerData&) {
+        return "Progress of one submission or a batch committed as one user turn.";
+    }
+    friend auto wire_fields(const SteerData&) {
+        return std::tuple{
+            enumeration<SteerStatus>("status", &SteerData::status, "Disposition of the submitted messages."),
+            texts("request_ids", &SteerData::request_ids, "Submission IDs in arrival order."),
+            text("message", &SteerData::message, "Reason a submission could not be applied."),
         };
     }
 };

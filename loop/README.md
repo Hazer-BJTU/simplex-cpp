@@ -124,7 +124,7 @@ The bus is an explicitly injected synchronous `EventBus`. Callbacks run in subsc
 | Event | Access and timing |
 |---|---|
 | `RunStarted` | Read-only; after admission. |
-| `BeforeInput` | Writable candidate user message; must remain `UserInput` without tool calls or returns. |
+| `BeforeInput` | Writable candidate user message, including a pending steering batch. It must remain `UserInput` without tool calls or returns. |
 | `InputCommitted` | Read-only; user message committed. |
 | `BeforeModel` | Writable candidate `system_prompt`, `tools`, and `extras`; history and recovery metadata are read-only. |
 | `ModelCommitted` | Read-only; model response committed. |

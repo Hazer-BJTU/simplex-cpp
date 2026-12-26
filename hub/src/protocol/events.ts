@@ -44,6 +44,7 @@ export const EVENT_TABLE = {
     input_rejected: { tone: 'warn', note: 'input failed validation or queue admission' },
     run_started: { tone: 'info', note: 'loop admitted the invocation', run: true },
     input_committed: { tone: 'info', note: 'user input integrated in memory' },
+    steer: { tone: 'info', note: 'additional input for a running task' },
     model_response: { tone: 'assistant', note: 'committed model response display' },
     tool_calls: { tone: 'tool', note: 'calls proposed for a batch', array: true },
     tool_results: { tone: 'tool', note: 'returned batch display', array: true },

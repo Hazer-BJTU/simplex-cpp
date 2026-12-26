@@ -544,9 +544,15 @@ that session's `process` in `hub.json` to `null`. Restart the Hub and start
 the same session. Its allocation and SQLite data stay in place. See the
 [management command examples](https://github.com/Hazer-BJTU/simplex-cpp/blob/main/docs/reference/cli.md#manage-worker-storage).
 
-The panel composer always sends messages; it has no command mode or Alt+Enter
-switch. During an active run, **Send** becomes **Cancel run** and preserves the
-draft. Sending “Continue” as text creates a **new message and turn**. To resume
+To add instructions while the worker is busy, type in the same box and
+press **Enter** or **Send**. The worker finishes the current step first.
+Messages sent together are read in order as one user turn. With an empty
+box the button shows **Cancel run**. To cancel while keeping a draft,
+use **Cancel the active run** in the Ctrl/Cmd+K palette.
+
+Both the Hub and the worker must support `steer`. During manual compaction
+or with an older worker, the panel keeps your draft for the next request.
+Sending “Continue” as text creates a **new message and turn**. To resume
 saved worker state without adding a message, choose **Continue run** in the
 Ctrl/Cmd+K palette. This is available for connected idle workers, including
 after cancellation, an exchange limit or history restoration; the worker

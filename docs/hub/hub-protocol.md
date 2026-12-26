@@ -93,7 +93,7 @@ a `type` discriminator. The Hub announces its protocol and capabilities in
 | `worker` | `session`, `action`: `start`\|`stop`\|`restart`\|`force-kill`. Force kill requires the captured `lifecycle_id`. Start and restart accept `spec`. | answers with `accepted` (carrying the result) or `worker_action_failed` |
 | `input` | `session`, `operation?`: `message` \| `continue` \| `compact`, optional `content`, `request_id`, `options` | Omitted `operation` means `message`. `message` requires content; `continue` and `compact` omit it. Validates, sends a payload, answers with `accepted` and `request_id` |
 | `history` | `session`, optional `request_id`, `start`, `step`, `limit` | if the current worker advertises `session-history`, sends a read-only payload; otherwise returns `input_not_sent`. The response arrives as a transient `history` worker event |
-| `signal` | `session`, `operation`: `status`\|`options`\|`cancel`\|`shutdown`, optional `run_id` | answers with `accepted` or `signal_not_sent` |
+| `signal` | `session`, `operation`: `status`\|`options`\|`cancel`\|`shutdown`\|`steer`. For `steer`, send the current `run_id`, a new `request_id` and message `content`. | `accepted` confirms forwarding. Check the worker's `steer` event for the outcome. A refusal returns `signal_not_sent`. |
 | `confirmation` | `session`, `confirmation_id`, `decision`, optional `reason`, `request_id` | answers with `accepted` or `confirmation_rejected` |
 | `question_answer` | `session`, `question_id`, `answer` with exactly one of `text` or `option_index` | answers with `accepted` or `unknown_question` / `invalid_answer`; removes the pending question |
 | `logs` | `session`, optional `limit` | answers with a bounded tail of captured worker lines |
@@ -163,6 +163,7 @@ a `type` discriminator. The Hub announces its protocol and capabilities in
 | `answer-pages` | read exact worker answer content through authenticated bounded pages |
 | `session-history` | panel can query a worker's simplified conversation history |
 | `context-compact` | panel can request worker context compaction and display the result |
+| `steer` | send a follow-up to an active task when its worker also advertises `steer` |
 | `headless-subagents` | authenticated parent delegation and headless operator safety controls |
 
 ## Predefined skill library

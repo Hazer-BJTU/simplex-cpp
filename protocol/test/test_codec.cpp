@@ -241,6 +241,19 @@ BOOST_AUTO_TEST_CASE(signal_cancel_requires_its_run_identity) {
                       ValidationError);
 }
 
+BOOST_AUTO_TEST_CASE(steer_requires_correlated_user_content) {
+    Json signal = {{"operation", "steer"}, {"run_id", "r"}, {"request_id", "s"},
+                   {"content", Json::array({{{"type", "text"}, {"modality", "text"}, {"raw", "stop here"}}})}};
+    BOOST_CHECK_NO_THROW(protocol::from_json<SignalRequest>(signal));
+    for (const auto* key : {"request_id", "run_id", "content"}) {
+        auto broken = signal;
+        broken.erase(key);
+        BOOST_CHECK_THROW(protocol::from_json<SignalRequest>(broken), ValidationError);
+    }
+    signal["operation"] = "cancel";
+    BOOST_CHECK_THROW(protocol::from_json<SignalRequest>(signal), ValidationError);
+}
+
 BOOST_AUTO_TEST_CASE(tool_response_is_result_or_rejection_never_both) {
     Json base{{"worker_id", "w"}, {"session_id", "s"}, {"run_id", "r"},
               {"request_id", "q"}, {"route", "plan/read"}};

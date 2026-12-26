@@ -524,6 +524,24 @@ boost::asio::awaitable<RunResult> run(
                 result.experimental_reason = reason;
                 break;
             }
+            // Apply the entire batch just before the next task request. A
+            // preceding automatic compaction therefore sees none of its text.
+            if (options.steering) {
+                if (const auto* pending = options.steering->pending()) {
+                    Item next = *pending;
+                    events.publish(BeforeInput{next});
+                    if (next.type != Kind::UserInput || next.invokes || next.invoke_return) {
+                        throw std::invalid_argument("input hook produced an invalid steering message");
+                    }
+                    auto candidate = state;
+                    model.integrate(candidate, next);
+                    if (stop.stop_requested() || !options.steering->commit(state, std::move(candidate))) {
+                        result.status = RunStatus::Cancelled;
+                        break;
+                    }
+                    events.publish(InputCommitted{state});
+                }
+            }
             ModelContext context{state.system_prompt, state.tools, state.extras};
             events.publish(BeforeModel{state, context});
             // Validate prompt structure before committing writable hook changes.
@@ -637,7 +655,8 @@ boost::asio::awaitable<RunResult> run(
                 [](const auto& content) { return !content.raw.empty(); });
             // Commit empty responses normally, then apply the same cancellation
             // and budget boundaries as any exchange that needs another request.
-            if (!has_calls && (!options.empty_advance || has_answer)) {
+            if (!has_calls && (!options.empty_advance || has_answer)
+                && !(options.steering && options.steering->pending())) {
                 result.status = RunStatus::Completed;
                 break;
             }

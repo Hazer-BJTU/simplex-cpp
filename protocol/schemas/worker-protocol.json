@@ -20,7 +20,8 @@
         "context-compact",
         "auto-compact",
         "answer-pages",
-        "direct-tool-images"
+        "direct-tool-images",
+        "steer"
       ]
     },
     "ConfirmationDecision": {
@@ -60,6 +61,7 @@
         "input_rejected",
         "run_started",
         "input_committed",
+        "steer",
         "model_response",
         "tool_calls",
         "tool_results",
@@ -151,7 +153,16 @@
         "status",
         "options",
         "cancel",
-        "shutdown"
+        "shutdown",
+        "steer"
+      ]
+    },
+    "SteerStatus": {
+      "spellings": [
+        "pending",
+        "committed",
+        "cancelled",
+        "rejected"
       ]
     },
     "StorageKind": {
@@ -253,6 +264,11 @@
       "data": "StatusData",
       "name": "status"
     },
+    "steer": {
+      "array": false,
+      "data": "SteerData",
+      "name": "steer"
+    },
     "tool_calls": {
       "array": true,
       "data": "Call",
@@ -271,7 +287,7 @@
     "an unrecognized event name is not an envelope failure; a hub must tolerate future events",
     "the manifest describes built-in shapes only; it is not a claim that a configured provider or plugin capability is enabled"
   ],
-  "fingerprint": "1365bda7c4f95634aa9e004b17d2ecc80a51fbc77998cd3ff8806ee264c1f0c8",
+  "fingerprint": "ae93ad007934a52c5fe0a5905d43ec2a83103186363ccd3bfd6ca660b19121ef",
   "fingerprint_scope": [
     "certified: field names, kinds, presence, nullability, closed vocabularies, record references, the event registry and the message registry",
     "not certified: ordering and delivery guarantees, backpressure and admission policy, resource limits, accepted option categories/values, argument and reply size budgets, cancellation and shutdown behaviour, confirmation deadlines, authorization and security judgement, persistence atomicity, and every explanatory sentence"
@@ -516,7 +532,8 @@
           "context-compact",
           "auto-compact",
           "answer-pages",
-          "direct-tool-images"
+          "direct-tool-images",
+          "steer"
         ],
         "type": "string"
       },
@@ -827,6 +844,7 @@
           "input_rejected",
           "run_started",
           "input_committed",
+          "steer",
           "model_response",
           "tool_calls",
           "tool_results",
@@ -1996,13 +2014,50 @@
           "status",
           "options",
           "cancel",
-          "shutdown"
+          "shutdown",
+          "steer"
         ],
         "type": "string"
       },
       "SignalRequest": {
         "additionalProperties": true,
         "allOf": [
+          {
+            "if": {
+              "properties": {
+                "operation": {
+                  "const": "steer"
+                }
+              },
+              "required": [
+                "operation"
+              ]
+            },
+            "then": {
+              "properties": {
+                "content": {
+                  "items": {
+                    "$ref": "#/$defs/RequestContent"
+                  },
+                  "type": "array"
+                },
+                "operation": {
+                  "$ref": "#/$defs/SignalOperation"
+                },
+                "request_id": {
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "run_id",
+                "request_id",
+                "content"
+              ]
+            }
+          },
           {
             "if": {
               "properties": {
@@ -2015,9 +2070,32 @@
               ]
             },
             "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "request_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "content"
+                    ]
+                  }
+                ]
+              },
               "properties": {
+                "content": {
+                  "items": {
+                    "$ref": "#/$defs/RequestContent"
+                  },
+                  "type": "array"
+                },
                 "operation": {
                   "$ref": "#/$defs/SignalOperation"
+                },
+                "request_id": {
+                  "type": "string"
                 },
                 "run_id": {
                   "type": "string"
@@ -2046,12 +2124,31 @@
                     "required": [
                       "run_id"
                     ]
+                  },
+                  {
+                    "required": [
+                      "request_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "content"
+                    ]
                   }
                 ]
               },
               "properties": {
+                "content": {
+                  "items": {
+                    "$ref": "#/$defs/RequestContent"
+                  },
+                  "type": "array"
+                },
                 "operation": {
                   "$ref": "#/$defs/SignalOperation"
+                },
+                "request_id": {
+                  "type": "string"
                 },
                 "run_id": {
                   "type": "string"
@@ -2077,12 +2174,31 @@
                     "required": [
                       "run_id"
                     ]
+                  },
+                  {
+                    "required": [
+                      "request_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "content"
+                    ]
                   }
                 ]
               },
               "properties": {
+                "content": {
+                  "items": {
+                    "$ref": "#/$defs/RequestContent"
+                  },
+                  "type": "array"
+                },
                 "operation": {
                   "$ref": "#/$defs/SignalOperation"
+                },
+                "request_id": {
+                  "type": "string"
                 },
                 "run_id": {
                   "type": "string"
@@ -2108,12 +2224,31 @@
                     "required": [
                       "run_id"
                     ]
+                  },
+                  {
+                    "required": [
+                      "request_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "content"
+                    ]
                   }
                 ]
               },
               "properties": {
+                "content": {
+                  "items": {
+                    "$ref": "#/$defs/RequestContent"
+                  },
+                  "type": "array"
+                },
                 "operation": {
                   "$ref": "#/$defs/SignalOperation"
+                },
+                "request_id": {
+                  "type": "string"
                 },
                 "run_id": {
                   "type": "string"
@@ -2122,10 +2257,19 @@
             }
           }
         ],
-        "description": "Control signal; additional fields are ignored and no request ID is echoed.",
+        "description": "Run control or a user message for the current run.",
         "properties": {
+          "content": {
+            "items": {
+              "$ref": "#/$defs/RequestContent"
+            },
+            "type": "array"
+          },
           "operation": {
             "$ref": "#/$defs/SignalOperation"
+          },
+          "request_id": {
+            "type": "string"
           },
           "run_id": {
             "type": "string"
@@ -2191,6 +2335,38 @@
           "capabilities"
         ],
         "type": "object"
+      },
+      "SteerData": {
+        "additionalProperties": true,
+        "description": "Progress of one submission or a batch committed as one user turn.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "request_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/$defs/SteerStatus"
+          }
+        },
+        "required": [
+          "status",
+          "request_ids"
+        ],
+        "type": "object"
+      },
+      "SteerStatus": {
+        "enum": [
+          "pending",
+          "committed",
+          "cancelled",
+          "rejected"
+        ],
+        "type": "string"
       },
       "StorageKind": {
         "enum": [
@@ -4223,19 +4399,48 @@
           "kind": "enumeration",
           "name": "operation",
           "required": true,
-          "summary": "status, options, cancel or shutdown."
+          "summary": "status, options, cancel, shutdown or steer."
         },
         {
           "kind": "text",
           "name": "run_id",
           "required": false,
-          "summary": "Required for cancel and rejected otherwise; a stale ID changes nothing."
+          "summary": "Required for cancel and steer. A stale ID changes nothing."
+        },
+        {
+          "kind": "text",
+          "name": "request_id",
+          "required": false,
+          "summary": "Identity of a steer submission."
+        },
+        {
+          "kind": "records",
+          "name": "content",
+          "record": "RequestContent",
+          "required": false,
+          "summary": "Ordered user parts for steer."
         }
       ],
       "rules": [
         {
           "closed": false,
           "forbids": [],
+          "ignores": [],
+          "requires": [
+            "run_id",
+            "request_id",
+            "content"
+          ],
+          "when": {
+            "operation": "steer"
+          }
+        },
+        {
+          "closed": false,
+          "forbids": [
+            "request_id",
+            "content"
+          ],
           "ignores": [],
           "requires": [
             "run_id"
@@ -4247,7 +4452,9 @@
         {
           "closed": false,
           "forbids": [
-            "run_id"
+            "run_id",
+            "request_id",
+            "content"
           ],
           "ignores": [],
           "requires": [],
@@ -4258,7 +4465,9 @@
         {
           "closed": false,
           "forbids": [
-            "run_id"
+            "run_id",
+            "request_id",
+            "content"
           ],
           "ignores": [],
           "requires": [],
@@ -4269,7 +4478,9 @@
         {
           "closed": false,
           "forbids": [
-            "run_id"
+            "run_id",
+            "request_id",
+            "content"
           ],
           "ignores": [],
           "requires": [],
@@ -4278,7 +4489,7 @@
           }
         }
       ],
-      "summary": "Control signal; additional fields are ignored and no request ID is echoed.",
+      "summary": "Run control or a user message for the current run.",
       "unknown_fields": "ignore"
     },
     "StatusData": {
@@ -4361,6 +4572,31 @@
         }
       ],
       "summary": "State snapshot. Optional fields are omitted by older workers and must be tolerated.",
+      "unknown_fields": "ignore"
+    },
+    "SteerData": {
+      "fields": [
+        {
+          "enumeration": "SteerStatus",
+          "kind": "enumeration",
+          "name": "status",
+          "required": true,
+          "summary": "Disposition of the submitted messages."
+        },
+        {
+          "kind": "texts",
+          "name": "request_ids",
+          "required": true,
+          "summary": "Submission IDs in arrival order."
+        },
+        {
+          "kind": "text",
+          "name": "message",
+          "required": false,
+          "summary": "Reason a submission could not be applied."
+        }
+      ],
+      "summary": "Progress of one submission or a batch committed as one user turn.",
       "unknown_fields": "ignore"
     },
     "ToolError": {

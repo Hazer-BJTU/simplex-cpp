@@ -314,7 +314,10 @@ function UserMessage({ item }: { item: OutboxItem }) {
             )}
             {item.state !== 'admitted' && (
                 <p className="mt-1 text-xs text-ink-faint">
-                    {item.state === 'rejected' ? 'rejected by the worker — not executed'
+                    {item.steer ? item.steer.message ?? (item.steer.status === 'pending'
+                        ? 'Waiting for the current step to finish' : item.steer.status === 'unknown'
+                            ? 'Delivery unconfirmed. Check conversation history.' : 'Sending…')
+                        : item.state === 'rejected' ? 'rejected by the worker — not executed'
                         : 'sent, not yet admitted'}
                 </p>
             )}
@@ -335,10 +338,15 @@ function AdmittedPlaceholder() {
     );
 }
 
+/** The worker can already have inserted a blank line between steering messages. */
+function historyInput(turn: HistoryTurn): string {
+    return turn.user.map(contentText).filter(part => part.trim()).join('\n\n');
+}
+
 /** Recover the user's text for a detailed run replayed from hub events. */
 function RestoredUserMessage({ turn }: { turn: HistoryTurn }) {
     if (turn.internal_input) return null;
-    const text = turn.user.map(contentText).filter(Boolean).join('\n\n');
+    const text = historyInput(turn);
     return (
         <article data-testid="restored-user-message" className="ml-auto w-fit max-w-full
             rounded-lg bg-subtle px-4 py-3 text-ink">
@@ -354,7 +362,7 @@ const HistoryRound = memo(function HistoryRound({ turn, open, onToggle, inputLin
     turn: HistoryTurn; open: boolean; onToggle: (index: number, expanded: boolean) => void;
     inputLinked?: boolean;
 }) {
-    const user = turn.user.map(contentText).filter(Boolean).join('\n\n');
+    const user = historyInput(turn);
     const calls = turn.steps.reduce((count, step) => count + step.tool_calls, 0);
     return (
         <section data-testid="history-turn" className="min-w-0 space-y-4 py-3">
@@ -589,7 +597,14 @@ const RoundBody = memo(function RoundBody({ round, historicalInput, actionableFa
 
             {round.timeline.map((entry) => {
                 let content: ReactNode = null;
-                if (entry.kind === 'compact') {
+                if (entry.kind === 'steer') {
+                    if (entry.historical && entry.items.length !== entry.batchSize) {
+                        content = <RestoredUserMessage turn={entry.historical} />;
+                    } else if (entry.items.length) {
+                        content = <div className="space-y-2">{entry.items.map(item =>
+                            <UserMessage key={item.id} item={item} />)}</div>;
+                    } else content = <p className="text-xs text-ink-muted">Additional user input received.</p>;
+                } else if (entry.kind === 'compact') {
                     const result = round.compactResult;
                     content = result ? (
                         <section data-testid="compact-result"
@@ -657,7 +672,7 @@ const TRANSCRIPT_SCHEDULING = {
         const last = view?.items.at(-1);
         if (last === old?.items.at(-1)) return false;
         return last?.kind !== 'event' || ['input_admitted', 'run_started', 'run_finished',
-            'error', 'input_rejected', 'compact_finished'].includes(last.envelope.event);
+            'error', 'input_rejected', 'steer', 'compact_finished'].includes(last.envelope.event);
     },
 };
 

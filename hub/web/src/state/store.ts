@@ -607,6 +607,26 @@ function foldEnvelope(view: ViewState, envelope: WorkerEnvelope): ViewState {
         // renders the outbox text instead of a duplicate admission placeholder.
     }
     next = append(next, eventItem(next, envelope));
+    if (envelope.event === 'steer' || view.runActive && !next.runActive) {
+        const data = envelope.data as Record<string, unknown> | null;
+        const ids = new Set(envelope.event === 'steer' && Array.isArray(data?.request_ids) ? data.request_ids : []);
+        next = { ...next, items: next.items.map(item => {
+            if (item.kind !== 'outbox' || !item.steer || item.state !== 'pending'
+                || item.steer.worker !== envelope.worker_id) return item;
+            const status = ids.has(item.requestId) ? data?.status : undefined;
+            if (status === 'rejected' || status === 'cancelled') {
+                return { ...item, state: 'rejected' as const, steer: { ...item.steer, status,
+                    ...(typeof data?.message === 'string' ? { message: data.message } : {}) } };
+            }
+            if (item.steer.run !== envelope.run_id) return item;
+            if (status === 'committed') {
+                return { ...item, state: 'admitted' as const, steer: { ...item.steer, status } };
+            }
+            if (status === 'pending') return { ...item, steer: { ...item.steer, status } };
+            if (!next.runActive) return { ...item, steer: { ...item.steer, status: 'unknown' as const } };
+            return item;
+        }) };
+    }
     if (envelope.event === 'input_rejected') {
         const rejected = (envelope.data as Record<string, unknown> | null)?.request_id;
         if (typeof rejected === 'string') {
@@ -1440,6 +1460,7 @@ export function createPanelStore() {
 
         // ------------------------------------------------------------ input --
         beginInput(sessionId, requestId, parts, operation, recovery, display) {
+            const state = get();
             const item: OutboxItem = {
                 kind: 'outbox',
                 id: nextItemId('out'),
@@ -1447,6 +1468,10 @@ export function createPanelStore() {
                 parts,
                 operation,
                 state: 'pending',
+                ...(operation === 'steer' ? { steer: {
+                    worker: state.sessions.get(sessionId)?.identity.worker_id ?? '',
+                    run: state.view(sessionId).lastRunId, status: 'sent' as const,
+                } } : {}),
                 ...(display === undefined ? {} : { display }),
                 ...(recovery ? { recovery } : {}),
             };

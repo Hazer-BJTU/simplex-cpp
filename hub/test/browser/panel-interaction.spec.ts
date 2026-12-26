@@ -361,6 +361,49 @@ test('an unattached worker cannot receive a message from the composer', async ({
     }).toBe(1);
 });
 
+test('one composer sends follow-ups by Enter or click and cancels only with an empty draft', async ({ page }) => {
+    await open(page);
+    await withSession(page, { ...runningSession('demo'), worker_capabilities: ['steer'] });
+    await page.reload();
+    await page.getByTestId('session-row').click();
+    await emit(page, 'input_admitted', { operation: 'message' });
+    await emit(page, 'run_started', {});
+    const message = page.getByLabel('message');
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const cancel = page.getByRole('button', { name: 'Cancel run', exact: true });
+    await expect(cancel).toBeVisible();
+    await message.fill('   ');
+    await message.press('Enter');
+    await expect(cancel).toBeEnabled();
+    await message.fill('First change');
+    await expect(cancel).toHaveCount(0);
+    await send.click();
+    await expect(message).toHaveValue('');
+    await expect(cancel).toBeVisible();
+    await message.fill('Second change');
+    await message.press('Shift+Enter');
+    await expect(send).toBeEnabled();
+    await message.press('Enter');
+    await expect(message).toHaveValue('');
+    await expect(cancel).toBeEnabled();
+    const sent = async () => (await (await page.request.get(STUB + '/__stub/received')).json()).received
+        .filter((entry: { type: string; operation?: string }) => entry.type === 'input'
+            || entry.operation === 'steer' || entry.operation === 'cancel');
+    await expect.poll(async () => (await sent()).length).toBe(2);
+    const signals = await sent();
+    for (const signal of signals) {
+        expect(signal).toMatchObject({ type: 'signal', operation: 'steer', run_id: 'stub-run' });
+        expect(signal.options).toBeUndefined();
+    }
+    const request_ids = signals.map((m: { request_id: string }) => m.request_id);
+    expect(new Set(request_ids).size).toBe(2);
+    await emit(page, 'steer', { status: 'committed', request_ids });
+    await expect(page.getByTestId('outbox-item').filter({ hasText: 'First change' })).toHaveCount(1);
+    await expect(page.getByTestId('outbox-item').filter({ hasText: 'Second change' })).toHaveCount(1);
+    await cancel.click();
+    await expect.poll(async () => (await sent()).at(-1)?.operation).toBe('cancel');
+});
+
 test('the primary composer button cancels an active run and keeps the draft', async ({ page }) => {
     await open(page);
     await page.getByTestId('session-row').click();
