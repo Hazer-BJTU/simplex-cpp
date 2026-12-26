@@ -55,6 +55,7 @@ import {
     type Problem,
     type Round,
     type RunFailure,
+    type TimelineEntry,
     type ToolCall,
 } from './rounds.ts';
 
@@ -314,7 +315,10 @@ function UserMessage({ item }: { item: OutboxItem }) {
             )}
             {item.state !== 'admitted' && (
                 <p className="mt-1 text-xs text-ink-faint">
-                    {item.state === 'rejected' ? 'rejected by the worker — not executed'
+                    {item.steer ? item.steer.message ?? (item.steer.status === 'pending'
+                        ? 'Waiting for the current step to finish' : item.steer.status === 'unknown'
+                            ? 'Delivery unconfirmed. Check conversation history.' : 'Sending…')
+                        : item.state === 'rejected' ? 'rejected by the worker — not executed'
                         : 'sent, not yet admitted'}
                 </p>
             )}
@@ -335,18 +339,56 @@ function AdmittedPlaceholder() {
     );
 }
 
+/** The worker can already have inserted a blank line between steering messages. */
+function historyInput(turn: HistoryTurn): string {
+    return turn.user.map(contentText).filter(part => part.trim()).join('\n\n');
+}
+
+function InputOmissions({ turn }: { turn: HistoryTurn }) {
+    const count = turn.omitted_user_parts;
+    return count ? <p className="mt-1 text-xs text-warn">
+        History omitted {count} input {count === 1 ? 'part' : 'parts'}.
+    </p> : null;
+}
+
 /** Recover the user's text for a detailed run replayed from hub events. */
 function RestoredUserMessage({ turn }: { turn: HistoryTurn }) {
     if (turn.internal_input) return null;
-    const text = turn.user.map(contentText).filter(Boolean).join('\n\n');
+    const text = historyInput(turn);
     return (
         <article data-testid="restored-user-message" className="ml-auto w-fit max-w-full
             rounded-lg bg-subtle px-4 py-3 text-ink">
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">
                 {text || '(empty input)'}
             </p>
+            <InputOmissions turn={turn} />
         </article>
     );
+}
+
+/** Older workers may return only the first few parts of a shared batch. */
+function SteeringMessage({ entry }: { entry: Extract<TimelineEntry, { kind: 'steer' }> }) {
+    const { historical: turn, items, requestIds } = entry;
+    const local = items.length ? <div className="space-y-2">{items.map(item =>
+        <UserMessage key={item.id} item={item} />)}</div> : null;
+    if (!turn) return local ?? <p className="text-xs text-ink-muted">Additional user input received.</p>;
+    if (!requestIds || !local) return <RestoredUserMessage turn={turn} />;
+    if (items.length === requestIds.length) return local;
+    if (!turn.omitted_user_parts && !turn.user.some(part => part.truncated || part.omitted)) {
+        return <RestoredUserMessage turn={turn} />;
+    }
+    // Exactly one part per submission plus the worker's separators gives
+    // each request ID a known position, including repeated identical text.
+    if (turn.user.length + (turn.omitted_user_parts ?? 0) === requestIds.length * 2 - 1) {
+        const own = new Map(items.map(item => [item.requestId, item.parts]));
+        const user = requestIds.flatMap((id, index) => own.get(id) ?? turn.user.slice(index * 2, index * 2 + 1));
+        return <RestoredUserMessage turn={{ ...turn, user }} />;
+    }
+    // Multipart submissions cannot be aligned from a partial preview alone.
+    return <>{local}<details className="mt-1 text-xs text-ink-muted">
+        <summary>Incomplete history from all panels</summary>
+        <RestoredUserMessage turn={turn} />
+    </details></>;
 }
 
 /** Compact history projection; tool arguments and results never enter it. */
@@ -354,7 +396,7 @@ const HistoryRound = memo(function HistoryRound({ turn, open, onToggle, inputLin
     turn: HistoryTurn; open: boolean; onToggle: (index: number, expanded: boolean) => void;
     inputLinked?: boolean;
 }) {
-    const user = turn.user.map(contentText).filter(Boolean).join('\n\n');
+    const user = historyInput(turn);
     const calls = turn.steps.reduce((count, step) => count + step.tool_calls, 0);
     return (
         <section data-testid="history-turn" className="min-w-0 space-y-4 py-3">
@@ -372,6 +414,7 @@ const HistoryRound = memo(function HistoryRound({ turn, open, onToggle, inputLin
                         <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">
                             {user || '(empty input)'}
                         </p>
+                        <InputOmissions turn={turn} />
                     </div>
                 </Line>}
                 {turn.steps.map((step) => {
@@ -589,7 +632,9 @@ const RoundBody = memo(function RoundBody({ round, historicalInput, actionableFa
 
             {round.timeline.map((entry) => {
                 let content: ReactNode = null;
-                if (entry.kind === 'compact') {
+                if (entry.kind === 'steer') {
+                    content = <SteeringMessage entry={entry} />;
+                } else if (entry.kind === 'compact') {
                     const result = round.compactResult;
                     content = result ? (
                         <section data-testid="compact-result"
@@ -657,7 +702,7 @@ const TRANSCRIPT_SCHEDULING = {
         const last = view?.items.at(-1);
         if (last === old?.items.at(-1)) return false;
         return last?.kind !== 'event' || ['input_admitted', 'run_started', 'run_finished',
-            'error', 'input_rejected', 'compact_finished'].includes(last.envelope.event);
+            'error', 'input_rejected', 'steer', 'compact_finished'].includes(last.envelope.event);
     },
 };
 

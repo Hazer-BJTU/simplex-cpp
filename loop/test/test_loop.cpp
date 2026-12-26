@@ -180,6 +180,7 @@ struct Fixture {
     loop::ExperimentalControl experimental;
     bool empty_advance = true;
     loop::MultimodalTrimming trimming;
+    const loop::Steering* steering = nullptr;
     std::shared_ptr<Set> set = std::make_shared<Set>();
 
     /// Registers the fixture tool before any model exchange is attempted.
@@ -202,7 +203,7 @@ struct Fixture {
             state,
             has_message,
             std::move(message),
-            {budget, threshold, {}, experimental, has_message, false, empty_advance, trimming},
+            {budget, threshold, {}, experimental, has_message, false, empty_advance, trimming, steering},
             stop);
         auto future = asio::co_spawn(io, std::move(task), asio::use_future);
         io.restart();
@@ -251,6 +252,54 @@ BOOST_AUTO_TEST_CASE(normal_cycle_and_event_order) {
     BOOST_CHECK_EQUAL(
         f.state.turns[0].agent_loop_step[0].invoke_returns->at(0).content[0].raw,
         "effect completed");
+}
+
+BOOST_AUTO_TEST_CASE(steering_waits_for_the_whole_batch_and_preserves_the_exchange_limit) {
+    Fixture f;
+    f.model.call_count = 2;
+    Item extra = input();
+    bool pending = false;
+    auto requested = f.bus.subscribe<loop::BeforeToolBatch>([&](const auto&) { pending = true; });
+    int inputs = 0;
+    auto observed = f.bus.subscribe<loop::InputCommitted>([&](const auto&) { ++inputs; });
+    const loop::Steering steering{
+        [&]() -> const Item* { return pending ? &extra : nullptr; },
+        [&](State& current, State&& draft) {
+            BOOST_REQUIRE_EQUAL(current.turns.size(), 1u);
+            BOOST_REQUIRE_EQUAL(current.turns.back().agent_loop_step.back().invoke_returns->size(), 2u);
+            BOOST_REQUIRE_EQUAL(draft.turns.size(), 2u);
+            current = std::move(draft);
+            pending = false;
+            return true;
+        }};
+    f.steering = &steering;
+    const auto result = f.run(true, input(), 1, {}, 100000);
+    BOOST_CHECK(result.status == loop::RunStatus::AutoCompactRequired);
+    BOOST_CHECK(pending);
+    BOOST_CHECK_EQUAL(inputs, 1);
+    BOOST_CHECK(f.run(false).status == loop::RunStatus::Completed);
+    BOOST_CHECK_EQUAL(inputs, 2);
+    BOOST_CHECK(!pending);
+    BOOST_CHECK_EQUAL(f.set->tool->count, 2);
+}
+
+BOOST_AUTO_TEST_CASE(cancellation_during_steering_does_not_commit_the_candidate_or_replay_tools) {
+    Fixture f;
+    Item extra = input();
+    bool pending = false;
+    auto requested = f.bus.subscribe<loop::BeforeToolBatch>([&](const auto&) { pending = true; });
+    const loop::Steering steering{
+        [&]() -> const Item* { return pending ? &extra : nullptr; },
+        [](State&, State&& candidate) {
+            BOOST_CHECK_EQUAL(candidate.turns.size(), 2u);
+            return false;
+        }};
+    f.steering = &steering;
+    const auto result = f.run();
+    BOOST_CHECK(result.status == loop::RunStatus::Cancelled);
+    BOOST_CHECK_EQUAL(f.state.turns.size(), 1u);
+    BOOST_CHECK_EQUAL(f.model.exchanges, 1);
+    BOOST_CHECK_EQUAL(f.set->tool->count, 1);
 }
 
 BOOST_AUTO_TEST_CASE(writable_hooks_are_ordered_and_reach_model) {

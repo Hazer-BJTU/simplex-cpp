@@ -57,6 +57,34 @@ it('restores each Continue response to its execution without repeating the origi
     assert.deepEqual(result.olderHistory, []);
 });
 
+it('keeps every steering turn before its own reply even when replay starts mid-run', () => {
+    const followUp = { ...A, request_id: 'steer' };
+    const history = [turn(0, A, 'Original', [step(0, A, 'First reply', '1')]),
+        turn(1, followUp, 'Follow-up', [step(0, A, 'Second reply', '2')])];
+    const events = [
+        event(1, 'model_response', A, { content: [part('First reply')], commit_sequence: '1' }),
+        event(2, 'steer', A, { status: 'committed', request_ids: ['steer'] }),
+        event(3, 'model_response', A, { content: [part('Second reply')], commit_sequence: '2' }),
+        event(4, 'persisted', A), event(5, 'run_finished', A, { status: 'completed' }),
+    ];
+    for (const retained of [5, 4, 3, 2, 1]) {
+        const result = reconcile(history, events.slice(-retained));
+        const run = result.restoredRuns[0];
+        const sequence = [result.historyForRun.get(run.key)?.user[0].raw, ...run.timeline.flatMap(entry => {
+            if (entry.kind === 'assistant') return [run.assistant.find(a => a.key === entry.key)?.text];
+            if (entry.kind === 'steer') return [entry.historical?.user[0].raw];
+            return [];
+        })];
+        assert.deepEqual(sequence, ['Original', 'First reply', 'Follow-up', 'Second reply'], String(retained));
+        assert.deepEqual(result.olderHistory, []);
+    }
+    assert.deepEqual(reconcile(history, []).olderHistory, history);
+    const ambiguous = turn(1, followUp, 'Follow-up', [step(1, A, 'Later reply', '3')]);
+    const result = reconcile([history[0], ambiguous], events.slice(-1));
+    assert.deepEqual(result.olderHistory, [ambiguous]);
+    assert.deepEqual(result.restoredRuns[0].assistant.map(block => block.text), ['First reply']);
+});
+
 it('matches unanswered and empty inputs by source without needing a model response', () => {
     const history = [turn(0, A, '')];
     const result = reconcile(history, [event(1, 'input_admitted', A, { operation: 'message' }),
@@ -145,6 +173,29 @@ it('rejects changed source/user, worker or sequence while a turn is fragmented',
         assert.equal(apply(store, incoming, sequence, worker), false);
         assert.deepEqual(store.getState().view('demo').history, []);
     }
+});
+
+it('resumes steering input by part and UTF-8 byte before appending step pages', () => {
+    const store = createPanelStore();
+    const zero = { part: 0, offset: 0 }, split = { part: 0, offset: 3 }, done = { part: 3, offset: 0 };
+    const first = page(0, 1, [{ ...turn(0, A, ''), user: [{ ...part('你'), truncated: true, bytes: 6 }],
+        omitted_steps: 2, omitted_user_parts: 2 }], { next: 0, user_cursor: zero, next_user_cursor: split });
+    for (const bad of [zero, { part: 0, offset: 1 }, { part: 1, offset: 3 }, { part: -1, offset: 0 }]) {
+        assert.equal(parseHistoryPage({ ...first, next_user_cursor: bad }), null);
+    }
+    assert.equal(apply(store, first, 1), true);
+    const middle = page(0, 1, [{ ...turn(0, A, '', [step(0, A, 'answer', '1')]),
+        user: [part('好'), part('\n\n'), part('more')], omitted_steps: 1, omitted_user_parts: 0 }],
+    { next: 0, next_step: 1, user_cursor: split, next_user_cursor: done });
+    assert.equal(apply(store, { ...middle, user_cursor: { part: 0, offset: 2 } }, 2), false);
+    assert.equal(apply(store, middle, 3), true);
+    assert.deepEqual(store.getState().view('demo').history, []);
+    const last = page(0, 1, [{ ...turn(0, A, '', [step(1, A, 'last', '2')]), user: [], omitted_user_parts: 0 }],
+        { step: 1, user_cursor: done });
+    assert.equal(apply(store, last, 4), true);
+    const restored = store.getState().view('demo').history[0];
+    assert.deepEqual(restored.user, [part('你好'), part('\n\n'), part('more')]);
+    assert.deepEqual(restored.steps.map(s => s.content[0].raw), ['answer', 'last']);
 });
 
 it('validates ordinary input source metadata without requiring it from older snapshots', () => {

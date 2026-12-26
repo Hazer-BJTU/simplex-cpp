@@ -8,7 +8,7 @@ one run at a time.
 | --- | --- |
 | Worker protocol identifier | `simplex-worker` |
 | Manifest format | `simplex.worker-protocol/1` |
-| Structural SHA-256, first 12 digits | `1365bda7c4f9` |
+| Structural SHA-256, first 12 digits | `a30870709cec` |
 
 Run `simplex protocol` for the installed worker's complete manifest and
 `simplex protocol --hash` for its full fingerprint. The format version describes
@@ -42,10 +42,11 @@ routes. [Security boundaries](../security.md)
 | Payload | `message` | Fresh `request_id`, nonempty ordered `content` | Starts a turn on admission. |
 | Payload | `continue` | Fresh `request_id` | Continues from eligible state, including saved compaction memory. |
 | Payload | `compact` | Fresh `request_id` | Runs a summary exchange and publishes the replacement state on success. |
-| Payload | `history` | `request_id`, optional `start`, `step`, `limit` | Read-only display page or `history_error`. |
+| Payload | `history` | `request_id`, optional `start`, `step`, `limit`, `user_cursor` | Read-only display page or `history_error`. |
 | Payload | `answer` | `request_id`, `source`, `part`, `offset` | Read-only exact answer page or `answer_error`. |
 | Signal | `status` | None | Current worker state and capabilities. |
 | Signal | `options` | None | Available choices and current selections. |
+| Signal | `steer` | Current `run_id`, fresh `request_id`, nonempty `content` | Adds user input at the next task boundary. Requires the `steer` capability. |
 | Signal | `cancel` | Target `run_id` | Requests cooperative cancellation and emits status. |
 | Signal | `shutdown` | None | Requests worker shutdown. Observe process exit through the supervisor. |
 
@@ -62,6 +63,7 @@ and answer queries can be served while a run is active.
 | `ready`, `status`, `options` | Initialization finished, current state was reported, or choices were returned. `ready` is emitted once per worker instance. |
 | `input_admitted`, `input_rejected` | The request acquired a run ID or was refused. Use `input_rejected.data.request_id` for the rejected input. |
 | `run_started`, `input_committed` | The loop admitted the invocation, or a new user message entered in-memory history. |
+| `steer` | `data.status` is `pending`, `committed`, `cancelled` or `rejected`. Match submissions by `data.request_ids` in arrival order. |
 | `model_response`, `tool_calls`, `tool_results` | A committed model response, proposed batch, or projected batch of results. Results follow call order. Denied and skipped calls can have results. |
 | `history`, `history_error`, `answer`, `answer_error` | Query reply. Match the query's own `data.request_id`. |
 | `persisted`, `compact_finished` | A checkpoint completed, or compact replacement committed. Invalidate cached history on replacement. |
@@ -74,6 +76,22 @@ and answer queries can be served while a run is active.
 | `request_id` / `run_id` | The Hub assigns the request ID. The worker assigns a run ID on admission. Event envelopes can refer to the active or most recently admitted run. |
 | `sequence` | Worker event counter within one incarnation. Preserve unsigned 64-bit integer precision. |
 | `confirmation_id` / call `id` | One approval exchange / one model tool call. Echo approval correlation even when several prompts are pending. |
+
+### Adding input to a running task
+
+Send a `steer` signal with the active run ID and the same content format as
+a message. Leave out model and confirmation options. The worker buffers up
+to 64 submissions and 256 KiB of signal data per batch in memory. Several
+submissions become one user turn after the current tool batch or reply,
+before the next task model request. Pending messages stay out of automatic
+summaries. Manual compaction does not accept extra input.
+
+The run and its budgets stay in place. The original request ID continues
+to identify the execution. The first submission ID identifies the new
+turn's input source in history. A `committed` receipt means in-memory
+integration. Normal checkpoints govern durability. Cancellation discards
+uncommitted input. It never schedules a new run. Check history on reconnect
+before retrying a submission whose outcome is unknown.
 
 ### Remote tool requests
 
@@ -113,6 +131,14 @@ Read from `start: 0, step: 0`, following the returned `next` and `next_step`
 until `next == total` and `next_step == 0`. Keep one worker ID, revision and
 total for the entire refresh. Restart the read if they change. Match turns and
 steps to observed requests by their execution identity when available.
+
+To read long steering batches, include `"user_cursor": {"part": 0, "offset": 0}`.
+Copy `next_user_cursor` into the next query alongside `next` and `next_step`.
+Reset both input fields to zero when the cursor is absent. A nonzero offset
+continues the last text part at that UTF-8 byte position. Append the remaining
+parts in order. A page can advance the input cursor alone before returning
+replies. Without this option, check `omitted_user_parts` and `truncated` for
+incomplete previews. Binary data stays omitted.
 
 ### Complete answer pages
 

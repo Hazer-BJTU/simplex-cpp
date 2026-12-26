@@ -130,6 +130,10 @@ export interface RunFailure {
  * rendered inline; they remain essential for replay and execution identity.
  */
 export type TimelineEntry =
+    | { readonly kind: 'steer'; readonly key: string; readonly items: readonly OutboxItem[];
+        readonly requestIds?: readonly string[];
+        readonly source?: { worker_id: string; request_id: string; run_id: string };
+        readonly historical?: HistoryTurn }
     | { readonly kind: 'compact'; readonly key: string }
     | { readonly kind: 'protocol'; readonly key: string }
     | { readonly kind: 'assistant'; readonly key: string }
@@ -772,9 +776,21 @@ export function buildRounds(
     }
 
     const groups = new RoundGrouping();
+    const steering = new Map<string, OutboxItem>();
+    const committedBatches = new Set<string>();
 
     for (const item of items) {
         if (item.kind === 'outbox') {
+            if (item.steer) {
+                if (item.steer.status === 'committed') {
+                    steering.set(item.requestId, item);
+                } else {
+                    const run = groups.bookkeeping();
+                    run.sourceKeys.push(sourceKey(item));
+                    run.timeline.push({ kind: 'steer', key: item.id, items: [item] });
+                }
+                continue;
+            }
             const pending = groups.input(item);
             pending.sourceKeys.push(sourceKey(item));
             if (item.operation === 'continue') pending.continued = true;
@@ -802,6 +818,27 @@ export function buildRounds(
 
         const { envelope } = item;
         const name = str(envelope.event);
+
+        if (name === 'steer') {
+            const data = obj(envelope.data);
+            if (data?.status !== 'committed' || !Array.isArray(data.request_ids)
+                || !data.request_ids.length || !data.request_ids.every(id => typeof id === 'string')) continue;
+            const batch = JSON.stringify([envelope.worker_id, envelope.run_id, data.request_ids[0]]);
+            if (committedBatches.has(batch)) continue;
+            committedBatches.add(batch);
+            const run = groups.execution(envelope);
+            track(run, item);
+            run.protocol.push(item);
+            const messages = data.request_ids.flatMap(id => {
+                const message = steering.get(id);
+                return message?.steer?.run === envelope.run_id && message.steer.worker === envelope.worker_id
+                    ? [message] : [];
+            });
+            run.timeline.push({ kind: 'steer', key: item.id, items: messages, requestIds: data.request_ids,
+                source: { worker_id: envelope.worker_id, run_id: envelope.run_id,
+                    request_id: data.request_ids[0]! } });
+            continue;
+        }
 
         if (name === 'input_admitted') {
             const run = groups.execution(envelope);
@@ -1070,7 +1107,7 @@ export function buildRounds(
         || draft.admitted !== null || draft.continued || draft.compacting
         || draft.assistant.length > 0 || draft.calls.length > 0
         || draft.protocol.length > 0 || draft.problems.length > 0
-        || draft.notes.length > 0 || draft.requests.length > 0
+        || draft.notes.length > 0 || draft.requests.length > 0 || draft.timeline.some(entry => entry.kind === 'steer')
     ).map((draft) => ({
         key: presentationKey(draft),
         sourceKeys: draft.sourceKeys,

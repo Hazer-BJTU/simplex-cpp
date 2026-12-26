@@ -15,6 +15,7 @@ import type { SkillRecovery } from '../app/skillInput.ts';
  */
 import type {
     ContentPart,
+    HistoryInputCursor,
     HubMessage,
     PayloadOptions,
     SessionId,
@@ -29,7 +30,7 @@ import { createConfirmationDecisions, type ConfirmationDecisions } from './confi
 import { ApiError, createRest, type RestClient, type WorkerAction } from './rest.ts';
 import { createPanelSocket, type PanelSocket } from './socket.ts';
 import { createTokenStore, type HistoryLike, type KeyValueStorage, type LocationLike, type TokenStore } from './token.ts';
-import { parseHistoryPage } from '../state/history.ts';
+import { parseHistoryPage, sameInputCursor } from '../state/history.ts';
 import { parseCompactResult } from '../state/compact.ts';
 
 /** Query parameter carrying the selected session, so a view can be linked to. */
@@ -83,6 +84,7 @@ export interface PanelClient {
         options?: PayloadOptions,
         recovery?: SkillRecovery,
         display?: string,
+        steerRunId?: string,
     ): boolean;
     /** Ask the hub for a session's captured worker output. */
     refreshLogs(sessionId: SessionId, limit?: number): boolean;
@@ -299,6 +301,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
 
     const historyRequests = new Map<SessionId, {
         id: string; start: number; step: number;
+        userCursor?: HistoryInputCursor;
         revision: number | null; retries: number;
     }>();
     const subscribedSessions = new Set<SessionId>();
@@ -345,18 +348,20 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
     }
 
     function requestHistory(sessionId: SessionId, start = 0, step = 0,
-        revision: number | null = null, retries = 0): boolean {
+        revision: number | null = null, retries = 0, userCursor?: HistoryInputCursor): boolean {
         if (!store.getState().hasCapability('session-history')
             || !subscribedSessions.has(sessionId)
             || !workerSupportsHistory(sessionId)) return false;
         const requestId = newRequestId();
+        const steering = store.getState().sessions.get(sessionId)?.worker_capabilities?.includes('steer');
         const sent = socket.send({ type: 'history', session: sessionId,
-            request_id: requestId, start, step, limit: 10 });
+            request_id: requestId, start, step, limit: 10,
+            ...(steering && { user_cursor: userCursor ?? { part: 0, offset: 0 } }) });
         if (sent) {
             historyRequests.set(sessionId, {
-                id: requestId, start, step, revision, retries,
+                id: requestId, start, step, revision, retries, ...(userCursor && { userCursor }),
             });
-            if (start === 0 && step === 0) store.getState().beginHistory(sessionId);
+            if (start === 0 && step === 0 && !userCursor) store.getState().beginHistory(sessionId);
         }
         return sent;
     }
@@ -526,6 +531,18 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                 if (message.envelope.event === 'options') {
                     optionsRequested.delete(message.session);
                 }
+                if (freshEvent && message.envelope.event === 'steer') {
+                    // Receipts contain IDs only. Another panel may have supplied
+                    // some or all of the user turn. Fetch its bounded projection.
+                    const receipt = message.envelope.data as { status?: unknown; request_ids?: unknown } | null;
+                    if (receipt?.status === 'committed' && Array.isArray(receipt.request_ids)) {
+                        const items = store.getState().views.get(message.session)?.items ?? [];
+                        const own = new Set(items.flatMap(item => item.kind === 'outbox'
+                            && item.steer?.status === 'committed' && item.steer.worker === message.envelope.worker_id
+                            && item.steer.run === message.envelope.run_id ? [item.requestId] : []));
+                        if (receipt.request_ids.some(id => !own.has(id))) requestHistory(message.session);
+                    }
+                }
                 if (freshEvent && message.envelope.event === 'input_rejected'
                     && (message.envelope.data as { code?: unknown } | null)?.code === 'invalid_options'
                     && message.envelope.worker_id === store.getState().sessions.get(message.session)?.identity.worker_id) {
@@ -567,10 +584,11 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                             return;
                         }
                         if (page.start !== pending.start || page.step !== pending.step
+                            || !sameInputCursor(page.user_cursor, pending.userCursor)
                             || (page.next < page.total || page.next_step > 0)
                                 && (page.next < pending.start
                                     || page.next === pending.start
-                                        && page.next_step <= pending.step)) {
+                                        && page.next_step <= pending.step && !page.next_user_cursor)) {
                             failHistory(message.session,
                                 'Worker returned an invalid conversation history page.');
                             return;
@@ -583,7 +601,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                         }
                         if (page.next < page.total || page.next_step > 0) {
                             if (!requestHistory(message.session, page.next,
-                                page.next_step, page.revision, pending.retries)) {
+                                page.next_step, page.revision, pending.retries, page.next_user_cursor)) {
                                 failHistory(message.session,
                                     'Could not continue conversation history loading.');
                             }
@@ -599,7 +617,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                     const pending = historyRequests.get(message.session);
                     if (pending && pending.id === data?.request_id) {
                         if (pending.revision !== null
-                            && (pending.start > 0 || pending.step > 0)) {
+                            && (pending.start > 0 || pending.step > 0 || pending.userCursor)) {
                             restartHistory(message.session, pending.retries);
                         } else {
                             failHistory(message.session,
@@ -676,8 +694,13 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
                     }
                 }
                 const refusedSignal = message.request as {
-                    type?: unknown; operation?: unknown; session?: unknown;
+                    type?: unknown; operation?: unknown; session?: unknown; request_id?: unknown;
                 } | undefined;
+                if (refusedSignal?.type === 'signal' && refusedSignal.operation === 'steer'
+                    && typeof refusedSignal.session === 'string' && typeof refusedSignal.request_id === 'string') {
+                    store.getState().failInput(refusedSignal.session, refusedSignal.request_id,
+                        message.message || 'The current run could not accept this message.');
+                }
                 if (refusedSignal?.type === 'signal' && refusedSignal.operation === 'options'
                     && typeof refusedSignal.session === 'string') {
                     optionsRequested.delete(refusedSignal.session);
@@ -823,7 +846,7 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             socket.send({ type: 'list_sessions' });
         },
 
-        sendInput(sessionId, parts, operation = 'message', options, recovery, display) {
+        sendInput(sessionId, parts, operation = 'message', options, recovery, display, steerRunId) {
             // A session can exist before its worker starts. Do not create an
             // outbox entry or send an input frame until a worker is attached.
             reconcileExecutions();
@@ -831,8 +854,22 @@ export function createPanelClient(options: PanelClientOptions = {}): PanelClient
             const session = state.sessions.get(sessionId);
             const view = state.views.get(sessionId);
             if (!session?.connected || session.kind === 'headless'
-                || state.connection.state !== 'open' || view?.runActive
-                || state.pendingExecutions.has(sessionId)) return false;
+                || state.connection.state !== 'open' || state.pendingExecutions.has(sessionId)) return false;
+            if (operation === 'steer') {
+                // A stale composer must never turn steering into a new task or target a replacement run.
+                if (!view?.runActive || view.cancelPending || !steerRunId || view.lastRunId !== steerRunId
+                    || !state.hasCapability('steer') || !session.worker_capabilities?.includes('steer')
+                    || !parts.length || (view.latestEvents.input_admitted?.data as { operation?: string })?.operation === 'compact') {
+                    return false;
+                }
+                const requestId = newRequestId();
+                state.beginInput(sessionId, requestId, parts, operation, recovery, display);
+                const sent = socket.send({ type: 'signal', operation, session: sessionId, run_id: steerRunId,
+                    request_id: requestId, content: [...parts] });
+                if (!sent) store.getState().failInput(sessionId, requestId, 'the panel socket is not connected');
+                return sent;
+            }
+            if (view?.runActive) return false;
             if (operation === 'compact' && (!store.getState().hasCapability('context-compact')
                 || !session.worker_capabilities?.includes('context-compact'))) return false;
             // Read current choices here, not from a component render captured

@@ -7,6 +7,7 @@
  * still surfaced as-is, and this module never rewrites a settled request.
  */
 import { answerQuery, type AnswerSource } from '../../shared/answers.ts';
+import type { HistoryInputCursor } from '../../ui/index.ts';
 import { randomUUID } from 'node:crypto';
 
 /** Input content encodings accepted by the worker. */
@@ -26,7 +27,7 @@ export const CONTENT_MODALITIES = ['text', 'image', 'audio', 'video', 'document'
 export const CONFIRMATION_MODES = ['ask', 'approve', 'deny'] as const;
 
 /** Signal operations accepted by the worker. */
-export const SIGNAL_OPERATIONS = ['status', 'options', 'cancel', 'shutdown'] as const;
+export const SIGNAL_OPERATIONS = ['status', 'options', 'cancel', 'shutdown', 'steer'] as const;
 
 /** Input operations accepted by the worker. */
 export const INPUT_OPERATIONS = ['message', 'continue', 'compact', 'history', 'answer'] as const;
@@ -63,6 +64,7 @@ export interface NormalizedOptions {
 
 /** The `data` of a payload envelope. */
 export interface PayloadData {
+    user_cursor?: HistoryInputCursor;
     source?: AnswerSource;
     part?: number;
     offset?: number;
@@ -84,7 +86,7 @@ export interface PayloadEnvelope {
 /** A signal envelope, ready to write to a worker socket. */
 export interface SignalEnvelope {
     type: 'signal';
-    data: { operation: SignalOperation; run_id?: string };
+    data: { operation: SignalOperation; run_id?: string; request_id?: string; content?: NormalizedContentPart[] };
 }
 
 /** The identifiers a confirmation response has to echo back. */
@@ -199,6 +201,7 @@ export function normalizeOptions(options: unknown): NormalizedOptions | undefine
 
 /** What `buildPayload` accepts. */
 export interface PayloadInput {
+    user_cursor?: HistoryInputCursor;
     source?: AnswerSource;
     part?: number;
     offset?: number;
@@ -214,7 +217,7 @@ export interface PayloadInput {
 
 /** Build a payload for a message, continuation, context compaction, or history query. */
 export function buildPayload({
-    operation = 'message', requestId, content, options, start, step, limit, source, part, offset,
+    operation = 'message', requestId, content, options, start, step, limit, source, part, offset, user_cursor,
 }: PayloadInput): PayloadEnvelope {
     if (!(INPUT_OPERATIONS as readonly unknown[]).includes(operation)) {
         throw new ProtocolError(`operation must be one of ${INPUT_OPERATIONS.join(', ')}`);
@@ -229,6 +232,14 @@ export function buildPayload({
         throw new ProtocolError('answer cursors are only accepted for answer queries');
     }
     const data: PayloadData = { operation, request_id: requestId };
+    if (user_cursor !== undefined) {
+        if (operation !== 'history' || !user_cursor
+            || !Number.isSafeInteger(user_cursor.part) || user_cursor.part < 0
+            || !Number.isSafeInteger(user_cursor.offset) || user_cursor.offset < 0) {
+            throw new ProtocolError('history user_cursor requires a nonnegative part and byte offset');
+        }
+        data.user_cursor = { part: user_cursor.part, offset: user_cursor.offset };
+    }
 
     if (operation === 'answer') {
         if (content !== undefined || options !== undefined || start !== undefined
@@ -288,14 +299,24 @@ export function buildPayload({
 /** What `buildSignal` accepts. */
 export interface SignalInput {
     operation: SignalOperation;
-    /** Required for `cancel`; absent for every other operation. */
+    /** Cancel and steer must be directed at a specific run. */
     runId?: string | undefined;
+    requestId?: unknown;
+    content?: unknown;
 }
 
 /** Build a `signal` envelope. */
-export function buildSignal({ operation, runId }: SignalInput): SignalEnvelope {
+export function buildSignal({ operation, runId, requestId, content }: SignalInput): SignalEnvelope {
     if (!(SIGNAL_OPERATIONS as readonly unknown[]).includes(operation)) {
         throw new ProtocolError(`signal operation must be one of ${SIGNAL_OPERATIONS.join(', ')}`);
+    }
+    if (operation === 'steer') {
+        if (typeof runId !== 'string' || !runId) throw new ProtocolError('steer requires a nonempty run_id');
+        if (typeof requestId !== 'string') throw new ProtocolError('steer requires a request_id');
+        const parts = buildPayload({ operation: 'message', requestId, content }).data.content!;
+        const data = { operation, request_id: requestId, run_id: runId, content: parts };
+        if (utf8Length(JSON.stringify(data)) > 256 * 1024) throw new ProtocolError('steer exceeds 256 KiB');
+        return { type: 'signal', data };
     }
     if (operation === 'cancel') {
         if (typeof runId !== 'string' || runId.length === 0) {

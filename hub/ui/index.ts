@@ -15,6 +15,7 @@ export type {
     ContentPart,
     ExecutionIdentity,
     HistoryTurn,
+    HistoryInputCursor,
     HistoryPage,
     PayloadOptions,
     SessionSpec,

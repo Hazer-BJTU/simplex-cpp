@@ -57,6 +57,7 @@ function SessionComposer() {
     const clearFailedInput = usePanel((state) => state.clearFailedInput);
     const connectionState = usePanel((state) => state.connection.state);
     const hubCompactSupported = usePanel((state) => state.hasCapability('context-compact'));
+    const hubSteer = usePanel(state => state.hasCapability('steer'));
     const mode = usePanel((state) => (state.selected
         ? state.confirmMode.get(state.selected) ?? 'ask'
         : 'ask'));
@@ -156,6 +157,8 @@ function SessionComposer() {
     const compactActive = runActive
         && (view?.latestEvents.input_admitted?.data as { operation?: string } | undefined)?.operation === 'compact';
     const compactBusy = compactPending || compactActive;
+    const steer = runActive && canSend && !compactBusy && !cancelPending && !!view?.lastRunId
+        && hubSteer && session.worker_capabilities?.includes('steer');
     const compactUnavailable = connectionState !== 'open' || !connected || runActive
         || executionPending || !compactSupported;
 
@@ -188,18 +191,19 @@ function SessionComposer() {
     }
 
     function send(operation: 'message' | 'compact' = 'message'): void {
-        if (connectionState !== 'open' || !connected || runActive || executionPending
+        if (connectionState !== 'open' || !connected || (runActive && !steer) || executionPending
             || (operation === 'compact' && !compactSupported) || (operation === 'message' && (!canSend || skill.error))) return;
         const sent = client.sendInput(
             sessionId,
             operation === 'message' ? parts() : [],
-            operation,
+            steer ? 'steer' : operation,
             undefined,
             operation === 'message' && (draft.includes('@{skill:'))
                 ? { draft, skills: skill.skills } : undefined,
             // The wire payload expands skill text; the transcript keeps the
             // draft so the operator's own sentence stays readable.
             operation === 'message' && skill.ids.length > 0 ? draft : undefined,
+            steer ? view.lastRunId : undefined,
         );
         // Clear only when the frame actually left; otherwise the store has
         // already handed the text back and clearing here would lose it.
@@ -493,8 +497,9 @@ function SessionComposer() {
                     </Popover>
 
                     <div className="ml-auto flex items-center gap-2">
-                        {runActive ? (
+                        {runActive && !steer ? (
                             <Button
+                                type="button"
                                 variant="danger"
                                 size="md"
                                 disabled={!connected || cancelPending}
@@ -510,6 +515,7 @@ function SessionComposer() {
                             <Button
                                 type="submit"
                                 variant="primary"
+                                title={steer ? 'Send to the current run after the current step' : undefined}
                                 size="md"
                                 disabled={connectionState !== 'open' || !connected || executionPending || !canSend || Boolean(skill.error)}
                                 className={PRIMARY_ACTION_CLASS}
@@ -532,7 +538,8 @@ function SessionComposer() {
                 )}
                 {!connected && <span>no worker attached</span>}
                 <span className="flex-1" />
-                <span className="hidden sm:inline">{cancelPending ? '' : runActive ? 'Draft kept for your next request' : 'Enter to send'}</span>
+                <span className="hidden sm:inline">{cancelPending ? '' : steer ? 'Enter to send to this run'
+                    : runActive ? 'Draft kept for your next request' : 'Enter to send'}</span>
             </div>
         </form>
     );

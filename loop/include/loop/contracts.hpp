@@ -100,6 +100,14 @@ struct MultimodalTrimming {
     std::size_t min_keep_messages = 1;
 };
 
+/** Optional, invocation-scoped input at settled exchange boundaries. Both
+ * callbacks run synchronously on the loop executor. The host can decline
+ * the final state swap if cancellation wins during integration. */
+struct Steering {
+    std::function<const model_io::MessageItem*()> pending;
+    std::function<bool(model_io::AgentInputState&, model_io::AgentInputState&&)> commit;
+};
+
 /** Limits one invocation; it does not change model generation configuration. */
 struct Options {
     /// A present cap must be positive; nullopt is reserved for uncapped hosts.
@@ -126,6 +134,7 @@ struct Options {
     /// Single-request operations such as compact must explicitly disable this.
     bool empty_advance = true;
     MultimodalTrimming multimodal_trimming{};
+    const Steering* steering = nullptr;
 };
 
 } // namespace loop

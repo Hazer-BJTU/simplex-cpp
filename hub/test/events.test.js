@@ -19,7 +19,7 @@ describe('event vocabulary', () => {
         const documented = [
             'ready', 'status', 'options', 'history', 'history_error', 'answer', 'answer_error',
             'input_admitted', 'input_rejected',
-            'run_started', 'input_committed', 'model_response', 'tool_calls',
+            'run_started', 'input_committed', 'steer', 'model_response', 'tool_calls',
             'tool_results', 'persisted', 'compact_finished', 'export_error', 'error', 'run_finished',
         ];
         for (const name of documented) {

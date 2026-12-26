@@ -23,6 +23,8 @@ describe('panel API', () => {
     before(async () => {
         ctx = await startTestHub({
             worker: { bin: FIXTURE, stopTimeoutMs: 200, sigtermGraceMs: 200, sigkillGraceMs: 1000 },
+            ...(process.platform === 'win32' ? { launcher: { kind: 'command',
+                command: [process.execPath, FIXTURE, '--config', '{config}', '--session', '{session}'] } } : {}),
         });
     });
 
@@ -62,6 +64,33 @@ describe('panel API', () => {
         await until(() => session.identity.state === IDENTITY.live, { label: 'live identity' });
         return worker;
     }
+
+    it('only forwards steering for the connected, capable worker and the targeted live run', async () => {
+        const session = ctx.hub.registry.create('steer-session');
+        const worker = await identify(session);
+        const socket = await panel();
+        const request = { type: 'signal', operation: 'steer', session: session.id, request_id: 'first',
+            run_id: 'run', content: [{ type: 'text', modality: 'text', raw: 'follow up' }] };
+        socket.send(request);
+        const unsupported = await socket.waitFor(m => m.error === 'signal_not_sent');
+        assert.match(unsupported.message, /support steer/);
+        worker.send(workerEvent({ session: session.id, worker: 'panel-worker', event: 'status', sequence: 2,
+            runId: 'run', data: { active: true, capabilities: ['steer'] } }));
+        await until(() => session.activeRunId === 'run');
+        socket.send({ ...request, request_id: 'stale', run_id: 'old-run' });
+        await socket.waitFor(m => m.error === 'signal_not_sent' && m.request?.request_id === 'stale');
+        socket.send({ ...request, request_id: 'empty', content: [] });
+        await socket.waitFor(m => m.error === 'signal_not_sent' && m.request?.request_id === 'empty');
+        socket.send({ ...request, request_id: 'current' });
+        const signal = await worker.waitFor(m => m.type === 'signal' && m.data.operation === 'steer');
+        assert.deepEqual(signal.data, { operation: 'steer', run_id: 'run',
+            request_id: 'current', content: request.content });
+        assert.equal(session.requests.size, 0);
+        socket.send({ type: 'signal', session: session.id, operation: 'cancel', run_id: 'run' });
+        socket.send({ ...request, request_id: 'late' });
+        await socket.waitFor(m => m.error === 'signal_not_sent' && m.request?.request_id === 'late');
+        assert.equal(worker.messages.filter(m => m.data?.operation === 'steer').length, 1);
+    });
 
     it('welcomes a panel client with metadata and the session list', async () => {
         const session = ctx.hub.registry.create('welcome-session');

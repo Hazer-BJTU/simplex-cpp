@@ -66,6 +66,9 @@ inline EventOutbox::Kind classify_event(protocol::EventName name,
         case EventName::input_committed:
         case EventName::run_finished:
             return EventOutbox::Kind::Lifecycle;
+        case EventName::steer:
+            return data.value("status", std::string()) == "committed"
+                ? EventOutbox::Kind::Preview : EventOutbox::Kind::Feedback;
         case EventName::input_rejected:
             return EventOutbox::Kind::Feedback;
     }

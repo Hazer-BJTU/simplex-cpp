@@ -29,11 +29,11 @@ void require(bool condition, std::string_view path, std::string_view message) {
 std::span<const Rule> wire_rules(const PayloadRequest&) {
     static const std::array<std::string_view, 1> content{"content"};
     static const std::array<std::string_view, 2> history_forbidden{"content", "options"};
-    static const std::array<std::string_view, 5> answer_forbidden{"content", "options", "start",
-                                                                  "step", "limit"};
+    static const std::array<std::string_view, 6> answer_forbidden{"content", "options", "start",
+                                                                  "step", "limit", "user_cursor"};
     static const std::array<std::string_view, 1> source{"source"};
-    static const std::array<std::string_view, 6> message_ignored{
-        "start", "step", "limit", "source", "part", "offset"};
+    static const std::array<std::string_view, 7> message_ignored{
+        "start", "step", "limit", "source", "part", "offset", "user_cursor"};
     static const std::array<std::string_view, 3> history_ignored{"source", "part", "offset"};
     static const Rule table[] = {
         {"operation", "message", content, {}, false, message_ignored},
@@ -55,11 +55,14 @@ std::span<const std::string_view> wire_forbidden_fields(const PayloadRequest&) {
 
 std::span<const Rule> wire_rules(const SignalRequest&) {
     static const std::array<std::string_view, 1> run_id{"run_id"};
+    static const std::array<std::string_view, 2> input{"request_id", "content"};
+    static const std::array<std::string_view, 3> all{"run_id", "request_id", "content"};
     static const Rule table[] = {
-        {"operation", "cancel", run_id, {}},
-        {"operation", "status", {}, run_id},
-        {"operation", "options", {}, run_id},
-        {"operation", "shutdown", {}, run_id},
+        {"operation", "steer", all, {}},
+        {"operation", "cancel", run_id, input},
+        {"operation", "status", {}, all},
+        {"operation", "options", {}, all},
+        {"operation", "shutdown", {}, all},
     };
     return table;
 }
@@ -112,6 +115,7 @@ std::span<const EventDataSpec> event_data_registry() {
         {EventName::input_rejected, &describe_record<InputRejectedData>()},
         {EventName::run_started, &describe_record<EmptyData>()},
         {EventName::input_committed, &describe_record<EmptyData>()},
+        {EventName::steer, &describe_record<SteerData>()},
         {EventName::model_response, &describe_record<ResponseProjection>()},
         {EventName::tool_calls, &describe_record<Call>(), true},
         {EventName::tool_results, &describe_record<ToolResultMessage>(), true},
@@ -149,6 +153,9 @@ void validate_event_data(const EventEnvelope& envelope) {
             return;
         case EventName::input_rejected:
             protocol::from_json<InputRejectedData>(envelope.data, prefix);
+            return;
+        case EventName::steer:
+            protocol::from_json<SteerData>(envelope.data, prefix);
             return;
         case EventName::run_started:
         case EventName::input_committed:

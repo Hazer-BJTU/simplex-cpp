@@ -44,7 +44,9 @@ describe('worker contract conformance', () => {
             check('PayloadEnvelope', buildPayload({ operation, requestId: 'q', ...extra }));
         }
         for (const operation of SIGNAL_OPERATIONS) {
-            check('SignalEnvelope', buildSignal({ operation, runId: 'r' }));
+            const extra = operation === 'steer'
+                ? { requestId: 's', content: [{ type: 'text', modality: 'text', raw: 'follow up' }] } : {};
+            check('SignalEnvelope', buildSignal({ operation, runId: 'r', ...extra }));
         }
         for (const type of CONTENT_TYPES) for (const modality of CONTENT_MODALITIES) {
             check('PayloadEnvelope', buildPayload({ requestId: 'q', content: [{ type, modality, raw: 'x' }] }));
@@ -79,6 +81,7 @@ describe('worker contract conformance', () => {
     });
     it('validates projected events before exercising the tolerant Hub normalizer', () => {
         const fixtures = [envelope('run_started', {}), envelope('tool_calls', [call, marker]),
+            envelope('steer', { status: 'committed', request_ids: ['s1', 's2'] }),
             envelope('history', { request_id: 'q', revision: 1, start: 0, step: 0, next: 0,
                 next_step: 0, total: 0, turns: [] }),
             envelope('model_response', { index: 0, type: 'model_response', role: 'assistant', content: [],

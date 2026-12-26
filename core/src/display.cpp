@@ -194,6 +194,43 @@ std::vector<protocol::Content> display_parts(const std::vector<model_io::Content
     return result;
 }
 
+/** A batch can contain 64 instructions plus separators. Page text without
+ * changing the model input or relaxing the attachment and binary limits. */
+protocol::HistoryInputCursor steering_input(protocol::HistoryTurn& turn,
+    const std::vector<model_io::Content>& parts, protocol::HistoryInputCursor cursor) {
+    std::size_t remaining = 96 * 1024;
+    while (cursor.part < parts.size() && turn.user.size() < 128 && remaining >= 1024) {
+        const auto& part = parts[cursor.part];
+        const bool text = part.type == model_io::ContentType::Text && part.modality == model_io::Modality::Text;
+        if (cursor.offset && (!text || cursor.offset >= part.raw.size()
+            || (static_cast<unsigned char>(part.raw[cursor.offset]) & 0xc0) == 0x80)) {
+            throw std::invalid_argument("invalid history input byte offset");
+        }
+        protocol::Content item;
+        if (text) {
+            item.raw = encoded_prefix(part.raw.substr(cursor.offset), remaining - 256);
+            if (cursor.offset + item.raw.size() < part.raw.size()) {
+                item.truncated = true;
+                item.bytes = part.raw.size();
+            }
+        } else {
+            item = display_content(part);
+        }
+        const auto bytes = protocol::to_json(item).dump().size() + 1;
+        if (bytes > remaining) break;
+        remaining -= bytes;
+        turn.user.push_back(std::move(item));
+        if (text && turn.user.back().truncated) {
+            cursor.offset += turn.user.back().raw.size();
+            break;
+        }
+        ++cursor.part;
+        cursor.offset = 0;
+    }
+    turn.omitted_user_parts = parts.size() - cursor.part - (cursor.offset ? 1 : 0);
+    return cursor;
+}
+
 /** Answer preview budget counts escaped JSON across all parts, not each field. */
 protocol::HistoryStep display_step(const model_io::MessageItem& response,
                                    std::size_t index, std::size_t answer_budget = 96 * 1024) {
@@ -398,6 +435,10 @@ Json history_page(const model_io::AgentInputState& state,
     if (request.start >= state.turns.size() && request.step != 0)
         throw std::invalid_argument("history step is outside the available turns");
     const auto start = std::min(request.start, state.turns.size());
+    const auto input = request.user_cursor.value_or(protocol::HistoryInputCursor{});
+    const bool continuing_input = input.part || input.offset;
+    if (continuing_input && start == state.turns.size())
+        throw std::invalid_argument("history input is outside the available turns");
     const auto end = start + std::min(request.limit, state.turns.size() - start);
     // Reserve the widest possible returned cursors. Final cursor values and
     // omission counts can only make this conservative serialized total smaller.
@@ -410,8 +451,11 @@ Json history_page(const model_io::AgentInputState& state,
     page.step = request.step;
     page.next = state.turns.size();
     page.next_step = std::numeric_limits<std::size_t>::max();
+    page.user_cursor = request.user_cursor;
+    if (request.user_cursor) page.next_user_cursor = protocol::HistoryInputCursor{page.next_step, page.next_step};
     page.total = state.turns.size();
     auto page_bytes = protocol::to_json(page).dump().size();
+    page.next_user_cursor.reset();
     if (page_bytes > history_page_max_bytes)
         throw std::length_error("history page metadata exceeds the display budget");
     auto next = start;
@@ -423,9 +467,6 @@ Json history_page(const model_io::AgentInputState& state,
             throw std::invalid_argument("history step is outside the selected turn");
         protocol::HistoryTurn projected;
         projected.index = index;
-        projected.user = display_parts(turn.user_input.content);
-        projected.omitted_user_parts = turn.user_input.content.size()
-            - std::min<std::size_t>(turn.user_input.content.size(), 4);
         projected.omitted_steps = turn.agent_loop_step.size() - first_step;
         // Only host-owned MessageItem metadata can hide an internal input.
         // Content extras supplied by a user never participate in this check.
@@ -434,17 +475,36 @@ Json history_page(const model_io::AgentInputState& state,
             projected.source = protocol::from_json<protocol::ExecutionIdentity>(
                 metadata->at("simplex.source"), "source");
         }
-        if (metadata && metadata->is_object()
-            && metadata->value("simplex.internal_input", "") == "auto_compact_continue") {
-            projected.user.clear();
+        const auto& parts = turn.user_input.content;
+        const bool internal = metadata && metadata->is_object()
+            && metadata->value("simplex.internal_input", "") == "auto_compact_continue";
+        const bool steering = !internal && metadata && metadata->contains("simplex.steer_ids");
+        auto cursor = index == start ? input : protocol::HistoryInputCursor{};
+        if ((cursor.part || cursor.offset) && (!steering || (first_step
+            ? cursor.part != parts.size() || cursor.offset : cursor.part >= parts.size()))) {
+            throw std::invalid_argument("invalid history input cursor");
+        }
+        if (internal) {
             projected.omitted_user_parts = 0;
             projected.internal_input = "auto_compact_continue";
+        } else if (steering) {
+            cursor = steering_input(projected, parts, cursor);
+        } else {
+            projected.user = display_parts(parts);
+            projected.omitted_user_parts = parts.size() - projected.user.size();
         }
         auto turn_bytes = protocol::to_json(projected).dump().size();
         const auto separator_bytes = page.turns.empty() ? 0u : 1u;
         if (page_bytes + separator_bytes + turn_bytes > history_page_max_bytes) {
             if (page.turns.empty())
                 throw std::length_error("history turn exceeds the display budget");
+            break;
+        }
+        if (steering && request.user_cursor && cursor.part < parts.size()) {
+            if (first_step) throw std::invalid_argument("incomplete history input before steps");
+            page.turns.push_back(std::move(projected));
+            page.next_user_cursor = cursor;
+            next = index;
             break;
         }
         std::size_t step_index = first_step;
@@ -483,6 +543,7 @@ Json history_page(const model_io::AgentInputState& state,
         if (step_index < turn.agent_loop_step.size()) {
             next = index;
             next_step = step_index;
+            if (steering && request.user_cursor) page.next_user_cursor = cursor;
             break;
         }
         next = index + 1;

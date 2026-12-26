@@ -33,6 +33,7 @@
 #include <unordered_set>
 #include <deque>
 #include <iostream>
+#include <iterator>
 #include <type_traits>
 #include <algorithm>
 #include <limits>
@@ -511,6 +512,15 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
     std::mutex control_mutex;
     std::shared_ptr<ConfirmationScope> scope;
     std::stop_source run_stop;
+    // Only the application strand touches the batch. Cancellation can close
+    // the commit gate from the signal thread without waiting for a model/tool.
+    bool steer_open = false; // guarded by control_mutex
+    struct PendingSteer {
+        std::vector<std::string> ids;
+        model_io::MessageItem message;
+        std::size_t bytes = 0;
+    };
+    std::optional<PendingSteer> pending_steer;
     std::string run_id;
     std::string request_id;
     bool stopping = false;
@@ -536,6 +546,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         {
             std::lock_guard lock(control_mutex);
             if (!expected.empty() && expected != run_id) return;
+            steer_open = false;
             current = scope;
             source = run_stop;
         }
@@ -656,7 +667,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                              "context-compact",
                              "auto-compact",
                              "answer-pages",
-                             "direct-tool-images"};
+                             "direct-tool-images", "steer"};
         if (state.loop) value.loop = loop_progress(*state.loop);
         return value;
     }
@@ -980,7 +991,12 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         subscriptions.emplace_back(events.subscribe<loop::InputCommitted>([this](const auto&) {
             ++history_revision;
             const auto& message = state.turns.back().user_input;
-            if (!message.extras || message.extras->value("simplex.internal_input", "")
+            if (pending_steer && message.extras && message.extras->contains("simplex.steer_ids")) {
+                auto batch = std::move(*pending_steer);
+                pending_steer.reset();
+                emit(protocol::EventName::steer,
+                    protocol::SteerData{protocol::SteerStatus::committed, std::move(batch.ids)});
+            } else if (!message.extras || message.extras->value("simplex.internal_input", "")
                 != "auto_compact_continue") {
                 emit(protocol::EventName::input_committed, protocol::EmptyData{});
             }
@@ -1073,6 +1089,55 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         }));
     }
 
+    void remember_request(const std::string& id) {
+        if (request_order.size() == 4096) {
+            requests.erase(request_order.front());
+            request_order.pop_front();
+        }
+        requests.insert(id);
+        request_order.push_back(id);
+    }
+
+    void steer(const protocol::SignalRequest& signal, std::size_t bytes) {
+        using protocol::SteerData;
+        using protocol::SteerStatus;
+        const auto& id = *signal.request_id;
+        const auto reject = [&](const char* message) {
+            emit(protocol::EventName::steer, SteerData{SteerStatus::rejected,
+                {id.size() <= 128 ? id : std::string()}, message}, "", "");
+        };
+        if (id.empty() || id.size() > 128) return reject("Invalid steer request ID.");
+        bool open;
+        {
+            std::lock_guard lock(control_mutex);
+            open = steer_open && signal.run_id == run_id;
+        }
+        if (!active || !open) return reject("The target run is no longer accepting input.");
+        if (requests.contains(id)) return reject("Duplicate request ID.");
+        if (signal.content->empty() || std::any_of(signal.content->begin(), signal.content->end(),
+            [](const auto& part) { return part.raw.empty(); })) return reject("Empty steer content.");
+        // One bounded batch, independent of the size of the conversation.
+        constexpr std::size_t limit = 256 * 1024;
+        if (bytes > limit || (pending_steer && (pending_steer->ids.size() >= 64
+            || pending_steer->bytes > limit - bytes))) return reject("Pending input limit reached.");
+        std::vector<model_io::Content> parts;
+        parts.reserve(signal.content->size() + 1);
+        if (pending_steer) {
+            model_io::Content separator;
+            separator.raw = "\n\n";
+            parts.push_back(std::move(separator));
+        }
+        for (const auto& part : *signal.content) parts.push_back(model_content(part));
+        auto& batch = pending_steer ? *pending_steer : pending_steer.emplace();
+        batch.message.role = "user";
+        auto& content = batch.message.content;
+        content.insert(content.end(), std::make_move_iterator(parts.begin()), std::make_move_iterator(parts.end()));
+        batch.ids.push_back(id);
+        batch.bytes += bytes;
+        remember_request(id);
+        emit(protocol::EventName::steer, SteerData{SteerStatus::pending, {id}});
+    }
+
     /** Drain only metadata/control requests; cancellation never waits for this task. */
     asio::awaitable<void> process_control() {
         for (;;) {
@@ -1088,6 +1153,9 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                     throw std::invalid_argument(error.what());
                 }
                 switch (request.operation) {
+                    case protocol::SignalOperation::steer:
+                        steer(request, signal.dump().size());
+                        break;
                     case protocol::SignalOperation::cancel:
                         if (!request.run_id || request.run_id->empty()) {
                             throw std::invalid_argument("cancel requires run_id");
@@ -1613,6 +1681,24 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
         }
         ExecutionModel execution_model(strand, *driver_model,
             {{"worker_id", worker_id}, {"request_id", request_id}, {"run_id", run_id}}, config);
+        const loop::Steering steering{
+            [this]() -> const model_io::MessageItem* {
+                return pending_steer ? &pending_steer->message : nullptr;
+            },
+            [this](model_io::AgentInputState& committed, model_io::AgentInputState&& draft) {
+                // Keep later model responses under the original execution, but
+                // give the new user turn a unique source for history replay.
+                auto& extras = *draft.turns.back().user_input.extras;
+                extras["simplex.source"]["request_id"] = pending_steer->ids.front();
+                extras["simplex.steer_ids"] = pending_steer->ids;
+                draft.meta.updated_at = persistence::utc_timestamp();
+                std::lock_guard lock(control_mutex);
+                if (!steer_open || shutdown_requested.load()) return false;
+                // Destroy the previous history outside the cancellation lock.
+                static_assert(std::is_nothrow_swappable_v<model_io::AgentInputState>);
+                std::swap(committed, draft);
+                return true;
+            }};
         for (;;) {
             failure_operation = "task";
             run_saved = false;
@@ -1645,7 +1731,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                                 break;
                         }
                     }, config.experimental, reset_budget, false, config.empty_advance,
-                    config.multimodal_trimming}, run_stop.get_token());
+                    config.multimodal_trimming, &steering}, run_stop.get_token());
             reset_budget = false;
             add_exchanges(task_exchanges, result.completed_exchanges);
             if (result.status != loop::RunStatus::AutoCompactRequired) co_return result;
@@ -1808,12 +1894,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                 continue;
             }
             request_id = input->request_id;
-            if (request_order.size() == 4096) {
-                requests.erase(request_order.front());
-                request_order.pop_front();
-            }
-            requests.insert(request_id);
-            request_order.push_back(request_id);
+            remember_request(request_id);
             {
                 std::lock_guard lock(control_mutex);
                 // Pair admission with cancel()'s snapshot under the same lock.
@@ -1826,6 +1907,7 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                 scope = std::make_shared<ConfirmationScope>(confirmation_options.mode());
                 run_stop = std::stop_source();
                 run_id = new_identity();
+                steer_open = input->operation != InputOperation::Compact;
             }
             active = true;
             if (input->operation != InputOperation::Compact) {
@@ -1852,6 +1934,15 @@ struct Application::Impl : std::enable_shared_from_this<Impl> {
                 result.status = loop::RunStatus::Failed;
                 result.error = error.what();
                 if (input->operation != InputOperation::Compact) finish_controller(result);
+            }
+            {
+                std::lock_guard lock(control_mutex);
+                steer_open = false;
+            }
+            if (pending_steer) {
+                emit(protocol::EventName::steer, protocol::SteerData{protocol::SteerStatus::cancelled,
+                    std::move(pending_steer->ids), "The run ended before the input was applied."});
+                pending_steer.reset();
             }
             std::size_t total_exchanges = task_exchanges;
             add_exchanges(total_exchanges, compact_exchanges);

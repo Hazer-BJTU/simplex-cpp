@@ -403,6 +403,57 @@ BOOST_AUTO_TEST_CASE(history_query_projects_turns_without_tool_data_or_binary_by
         {"request_id", "bad"}, {"options", Json::object()}}), std::invalid_argument);
 }
 
+BOOST_AUTO_TEST_CASE(history_keeps_a_full_batch_of_short_steering_inputs_in_order) {
+    model_io::AgentInputState state;
+    auto& turn = state.turns.emplace_back();
+    turn.user_input.extras = Json{{"simplex.steer_ids", Json::array()}};
+    for (int i = 0; i < 64; ++i) {
+        if (i) turn.user_input.content.push_back(display_text("\n\n"));
+        turn.user_input.content.push_back(display_text(std::to_string(i)));
+    }
+    const auto page = core::history_page(state, {"short"});
+    check_history_size(page);
+    const auto& projected = page.at("turns").at(0);
+    BOOST_TEST(projected.at("omitted_user_parts") == 0);
+    BOOST_REQUIRE_EQUAL(projected.at("user").size(), 127u);
+    for (std::size_t i = 0; i < 127; ++i)
+        BOOST_TEST(projected.at("user")[i]["raw"] == turn.user_input.content[i].raw);
+    BOOST_TEST(!page.contains("next_user_cursor"));
+}
+
+BOOST_AUTO_TEST_CASE(history_pages_long_steering_inputs_before_their_replies) {
+    model_io::AgentInputState state;
+    auto& turn = state.turns.emplace_back();
+    turn.user_input.extras = Json{{"simplex.steer_ids", Json::array({"first", "second"})}};
+    std::string text;
+    for (int i = 0; i < 30000; ++i) text += "\xe2\x9c\x93\n\"";
+    turn.user_input.content = {display_text(text), display_text("\n\n"), display_text("last")};
+    for (int i = 0; i < 4; ++i)
+        turn.agent_loop_step.emplace_back().model_response.content = {display_text(std::string(93000, 'x'))};
+    Json query = {{"operation", "history"}, {"request_id", "paged"},
+        {"user_cursor", {{"part", 0}, {"offset", 0}}}};
+    std::string input;
+    std::size_t steps = 0;
+    for (int i = 0; i < 10; ++i) {
+        const auto page = core::history_page(state, core::parse_history_request(query), 9);
+        check_history_size(page);
+        BOOST_TEST(page.at("user_cursor") == query.at("user_cursor"));
+        const auto& item = page.at("turns").at(0);
+        for (const auto& part : item.at("user")) input += part.at("raw").get<std::string>();
+        if (!item.at("steps").empty()) BOOST_TEST(input == text + "\n\nlast");
+        steps += item.at("steps").size();
+        if (page.at("next") == 1) break;
+        query["step"] = page.at("next_step");
+        query["user_cursor"] = page.at("next_user_cursor");
+    }
+    BOOST_TEST(steps == 4u);
+    query["step"] = 0;
+    query["user_cursor"] = {{"part", 0}, {"offset", 1}};
+    BOOST_CHECK_THROW(core::history_page(state, core::parse_history_request(query)), std::invalid_argument);
+    query["user_cursor"] = {{"part", 3}, {"offset", 0}};
+    BOOST_CHECK_THROW(core::history_page(state, core::parse_history_request(query)), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_CASE(history_query_pages_within_a_long_turn) {
     model_io::AgentInputState state;
     model_io::UserLoopStep turn;

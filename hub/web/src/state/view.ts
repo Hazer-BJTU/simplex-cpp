@@ -24,6 +24,7 @@ import type {
     ConfirmationPrompt,
     ContentPart,
     HistoryTurn,
+    HistoryInputCursor,
     RequestRecord,
     SessionId,
     TranscriptEpoch,
@@ -135,6 +136,9 @@ export interface OutboxItem {
     readonly recovery?: SkillRecovery;
     readonly operation: string;
     readonly state: 'pending' | 'admitted' | 'rejected';
+    /** Steering stays in the existing run, including while awaiting a receipt. */
+    readonly steer?: { worker: string; run: string; status: 'sent' | 'pending' | 'committed'
+        | 'cancelled' | 'rejected' | 'unknown'; message?: string };
     readonly admittedSequence?: number;
     readonly admittedWorker?: string;
 }
@@ -158,6 +162,7 @@ export interface HistoryLoad {
     readonly sequence: number;
     readonly next: number;
     readonly nextStep: number;
+    readonly nextUserCursor?: HistoryInputCursor;
     readonly truncated: boolean;
 }
 

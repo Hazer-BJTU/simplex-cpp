@@ -361,6 +361,96 @@ test('an unattached worker cannot receive a message from the composer', async ({
     }).toBe(1);
 });
 
+test('one composer sends follow-ups by Enter or click and cancels only with an empty draft', async ({ page }) => {
+    await open(page);
+    await withSession(page, { ...runningSession('demo'), worker_capabilities: ['steer'] });
+    await page.reload();
+    await page.getByTestId('session-row').click();
+    await emit(page, 'input_admitted', { operation: 'message' });
+    await emit(page, 'run_started', {});
+    const message = page.getByLabel('message');
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const cancel = page.getByRole('button', { name: 'Cancel run', exact: true });
+    await expect(cancel).toBeVisible();
+    await message.fill('   ');
+    await message.press('Enter');
+    await expect(cancel).toBeEnabled();
+    await message.fill('First change');
+    await expect(cancel).toHaveCount(0);
+    await send.click();
+    await expect(message).toHaveValue('');
+    await expect(cancel).toBeVisible();
+    await message.fill('Second change');
+    await message.press('Shift+Enter');
+    await expect(send).toBeEnabled();
+    await message.press('Enter');
+    await expect(message).toHaveValue('');
+    await expect(cancel).toBeEnabled();
+    const sent = async () => (await (await page.request.get(STUB + '/__stub/received')).json()).received
+        .filter((entry: { type: string; operation?: string }) => entry.type === 'input'
+            || entry.operation === 'steer' || entry.operation === 'cancel');
+    await expect.poll(async () => (await sent()).length).toBe(2);
+    const signals = await sent();
+    for (const signal of signals) {
+        expect(signal).toMatchObject({ type: 'signal', operation: 'steer', run_id: 'stub-run' });
+        expect(signal.options).toBeUndefined();
+    }
+    const request_ids = signals.map((m: { request_id: string }) => m.request_id);
+    expect(new Set(request_ids).size).toBe(2);
+    await emit(page, 'steer', { status: 'committed', request_ids });
+    await expect(page.getByTestId('outbox-item').filter({ hasText: 'First change' })).toHaveCount(1);
+    await expect(page.getByTestId('outbox-item').filter({ hasText: 'Second change' })).toHaveCount(1);
+    await cancel.click();
+    await expect.poll(async () => (await sent()).at(-1)?.operation).toBe('cancel');
+});
+
+test('two panels keep all three follow-ups on commit and reload, even with a partial preview', async ({ page, context }) => {
+    await open(page);
+    await withSession(page, { ...runningSession('demo'), worker_capabilities: ['steer', 'session-history'] });
+    const settings = (data: unknown) => page.request.post(STUB + '/__stub/settings', { data });
+    await settings({ historyEnabled: true, historyTurns: [] });
+    const other = await context.newPage();
+    for (const panel of [page, other]) {
+        await panel.goto('/?session=demo');
+        await expect(panel.getByText('connected', { exact: true })).toBeVisible();
+    }
+    await emit(page, 'input_admitted', { operation: 'message' });
+    await emit(page, 'run_started', {});
+    const texts = ['Change one', 'Change two', 'Change three'];
+    const signals = async () => (await (await page.request.get(STUB + '/__stub/received')).json()).received
+        .filter((entry: { operation?: string }) => entry.operation === 'steer');
+    for (const [index, text] of texts.entries()) {
+        const panel = index < 2 ? other : page;
+        await expect(panel.getByRole('button', { name: 'Cancel run', exact: true })).toBeVisible();
+        const message = panel.getByLabel('message');
+        await message.fill(text);
+        await message.press('Enter');
+        await expect.poll(async () => (await signals()).length).toBe(index + 1);
+        await emit(panel, 'steer', { status: 'pending', request_ids: [(await signals())[index].request_id] });
+    }
+    const request_ids = (await signals()).map((entry: { request_id: string }) => entry.request_id);
+    const user = [texts[0], '\n\n', texts[1], '\n\n', texts[2]].map(raw => ({ type: 'text', modality: 'text', raw }));
+    const turn = { index: 0, source: { worker_id: 'stub-worker', run_id: 'stub-run', request_id: request_ids[0] },
+        user, steps: [], omitted_steps: 0, omitted_user_parts: 0 };
+    // A legacy worker omits exactly the message the second panel just sent.
+    await settings({ historyTurns: [{ ...turn, user: user.slice(0, 4), omitted_user_parts: 1 }] });
+    await emit(page, 'steer', { status: 'committed', request_ids });
+    const verify = async (panel: typeof page) => {
+        const bubble = panel.getByTestId('restored-user-message');
+        await expect(bubble).toContainText(/Change one\s+Change two\s+Change three/);
+        await expect(panel.getByTestId('transcript')).not.toContainText('Waiting for the current step');
+    };
+    await verify(page);
+    await expect(page.getByTestId('transcript')).toContainText('History omitted 1 input part');
+    await settings({ historyTurns: [turn] });
+    await emit(page, 'run_finished', { status: 'completed' });
+    for (const panel of [page, other]) {
+        await panel.reload();
+        await verify(panel);
+        await expect(panel.getByTestId('transcript')).not.toContainText('History omitted');
+    }
+});
+
 test('the primary composer button cancels an active run and keeps the draft', async ({ page }) => {
     await open(page);
     await page.getByTestId('session-row').click();

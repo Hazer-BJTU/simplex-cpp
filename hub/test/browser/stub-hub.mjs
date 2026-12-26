@@ -118,7 +118,7 @@ function meta() {
         capabilities: [
             'worker-events', 'confirmations', 'supervisor', 'transcript-replay',
             'snapshot-view', 'transcript-epoch', 'global-confirmations',
-            'context-compact',
+            'context-compact', 'steer',
             ...(settings.historyEnabled ? ['session-history'] : []),
         ],
         transcript_epoch: epoch,
